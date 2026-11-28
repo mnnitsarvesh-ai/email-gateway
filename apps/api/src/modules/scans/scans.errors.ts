@@ -128,3 +128,24 @@ export const threatIndicatorNotFound = (): CodedHttpException =>
     THREAT_INDICATOR_NOT_FOUND,
     'No platform threat indicator with that id',
   );
+
+/** Step ATP-1 TI13 (docs/plan/steps/39-atp-threat-intelligence.md §6.2): feed-managed rows. */
+export const TI_INDICATOR_FEED_MANAGED = 'ti_indicator_feed_managed';
+export const TI_HASH_FEED_MANAGED = 'ti_hash_feed_managed';
+
+/** A feed (or other non-analyst) row cannot be deleted: suppress it instead (TI13). */
+export const indicatorFeedManaged = (source: string): CodedHttpException =>
+  new CodedHttpException(
+    HttpStatus.CONFLICT,
+    TI_INDICATOR_FEED_MANAGED,
+    'The indicator is managed by its feed source; suppress it instead of deleting it',
+    { source },
+  );
+
+/** Only the analyst row of a hash can be deleted; feed and sandbox rows are suppressed (TI13). */
+export const hashFeedManaged = (): CodedHttpException =>
+  new CodedHttpException(
+    HttpStatus.CONFLICT,
+    TI_HASH_FEED_MANAGED,
+    'The hash has no analyst row; its feed or sandbox rows can only be suppressed',
+  );

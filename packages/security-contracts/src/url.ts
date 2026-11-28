@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { SettingsViolation } from './settings';
+import { TI_GATES, TI_SCOPES, TI_TRUST_TIERS } from './threat-intel';
 
 /**
  * Contracts of the URL engine, the rewriter and the time-of-click service
  * (docs/plan/steps/11-url-protection.md U1, U4, U7, U10, U11, U13, U14, U16; ADR-0029–0031):
- * URL verdicts, the bounded reason-code enum of the verdict map `url-map/1` (also the metric label
+ * URL verdicts, the bounded reason-code enum of the verdict map `url-map/2` (also the metric label
  * set of `scan_url_findings_total`), click decisions, rewrite skip reasons, threat categories, the
  * platform/tenant settings with their pure resolver, and the normalized per-URL result that
  * `url_scan_results` rows and the scans read API carry. URLs, hashes, hosts, codes, counts and
@@ -12,8 +13,11 @@ import type { SettingsViolation } from './settings';
  * invariant 3).
  */
 
-/** Mapping version of the URL verdict map (U10). */
-export const URL_MAPPING_VERSION = 'url-map/1';
+/**
+ * Mapping version of the URL verdict map (U10; step ATP-1 TI6, ADR-0109: `url-map/2` gates
+ * local-feed answers by source trust and confidence and adds the tenant-indicator codes).
+ */
+export const URL_MAPPING_VERSION = 'url-map/2';
 
 /** Verdict of one URL (U10): `malicious > suspicious > unknown > clean` (Prisma `UrlVerdict`). */
 export const URL_VERDICTS = ['clean', 'suspicious', 'malicious', 'unknown'] as const;
@@ -39,7 +43,7 @@ export const urlVerdictRank = (verdict: UrlVerdict): number => URL_VERDICT_RANK[
  * the 4.1 failure codes of the email-worker.
  */
 export const URL_REASON_CODES = [
-  // M1: local feed hit (high/critical).
+  // M1′ (url-map/2): platform local-feed answer, gate `malicious` (legacy answers: high/critical).
   'url.feed_malicious',
   // M2: DNSBL phishing / malware / c2.
   'url.dnsbl_phishing',
@@ -51,6 +55,8 @@ export const URL_REASON_CODES = [
   'url.tenant_blocked',
   // M5 (click time): dynamic phishing.
   'url.dynamic_phishing',
+  // M6 (url-map/2, TI6): tenant indicator of severity high/critical.
+  'url.tenant_indicator_malicious',
   // S1: lookalikes (U7 L1, L2, L3, L4, tenant L5).
   'url.lookalike_homoglyph',
   'url.lookalike_edit_distance',
@@ -67,7 +73,7 @@ export const URL_REASON_CODES = [
   'url.many_redirects',
   // S5 (and S9): redirect into a blocked address or name.
   'url.redirect_blocked_internal',
-  // S6: feed low/medium, DNSBL spam/scam/other.
+  // S6 / S6′: feed gate `suspicious` (legacy answers: low/medium), DNSBL spam/scam/other.
   'url.feed_suspicious',
   'url.dnsbl_spam',
   // S7: URL structure.
@@ -84,6 +90,8 @@ export const URL_REASON_CODES = [
   // S9 (click time): dynamic signals.
   'url.dynamic_download',
   'url.dynamic_cross_origin_form',
+  // S10 (url-map/2, TI6): tenant indicator of severity low/medium.
+  'url.tenant_indicator_suspicious',
   // U1: fetch attempted and not completed; required fetch not performed.
   'url.fetch_timeout',
   'url.fetch_dns_error',
@@ -109,6 +117,8 @@ export const URL_REASON_CODES = [
   'url.allowlisted',
   'url.charset_guess',
   'url.fetch_skipped_limit',
+  // R-TI (url-map/2, TI6): platform local-feed answer below the suspicious gate.
+  'url.intel_low_confidence',
   // C1: clean.
   'clean.no_findings',
   // Engine level: U0 (no URLs), E1 (incomplete content), message codes (U4), invalid IDN (U5).
@@ -153,6 +163,7 @@ export const URL_INFORMATIONAL_CODES = Object.freeze([
   'url.allowlisted',
   'url.charset_guess',
   'url.fetch_skipped_limit',
+  'url.intel_low_confidence',
 ] as const satisfies readonly UrlReasonCode[]);
 
 /** Decisions of the click-service (U14; Prisma `UrlClickDecision`). */
@@ -741,11 +752,19 @@ const urlReasonCodeList = (max: number) =>
 
 const ENGINE_LEVEL: ReadonlySet<string> = new Set(URL_ENGINE_LEVEL_CODES);
 
+/**
+ * One stored reputation answer. `scope`, `gate`, `confidence` (effective, 0–100) and `trust` are
+ * written by `local_feed/2` (step ATP-1 TI6) and optional: rows stored before ATP-1 stay valid.
+ */
 export const urlReputationAnswerSchema = z.strictObject({
   provider: z.string().regex(PROVIDER_ID_PATTERN, 'Expected a provider id'),
   kind: z.enum(REPUTATION_KINDS),
   status: z.enum(REPUTATION_STATUSES),
   category: threatCategorySchema.nullable(),
+  scope: z.enum(TI_SCOPES).optional(),
+  gate: z.enum(TI_GATES).optional(),
+  confidence: z.number().int().min(0).max(100).optional(),
+  trust: z.enum(TI_TRUST_TIERS).optional(),
 });
 export type UrlReputationAnswer = z.infer<typeof urlReputationAnswerSchema>;
 

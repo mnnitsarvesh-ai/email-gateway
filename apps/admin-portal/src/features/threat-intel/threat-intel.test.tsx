@@ -18,7 +18,7 @@ import {
   addIndicatorSchema,
   lookupSchema,
 } from './schemas';
-import { NOT_OFFERED, ThreatIntelligencePage } from './threat-intelligence-page';
+import { ThreatIntelligencePage } from './threat-intelligence-page';
 
 const SHA = 'a'.repeat(64);
 const hash = (i: number): ListItem<'ThreatHashesController_list_v1'> => ({
@@ -53,7 +53,7 @@ const indicator: ListItem<'ThreatIndicatorsController_list_v1'> = {
 };
 
 describe('Threat intelligence: lookup', () => {
-  it('validates, looks up and shows matches; states what is not offered', async () => {
+  it('validates, looks up and shows the gate, score, sources and matches without source names', async () => {
     let params: URLSearchParams | null = null;
     mockApi({
       ThreatIntelligenceController_lookup_v1: ({ url }) => (
@@ -62,11 +62,32 @@ describe('Threat intelligence: lookup', () => {
           type: 'domain',
           valueSha256: SHA,
           known: true,
+          gate: 'malicious',
+          sources: 2,
+          reputationScore: 95,
           matches: [
             {
               source: 'platform_indicator',
+              scope: 'platform',
+              sourceKind: 'feed',
+              trust: 'high',
+              effectiveConfidence: 90,
+              gate: 'malicious',
               severity: 'high',
               category: 'phishing',
+              firstSeenAt: '2026-11-01T00:00:00.000Z',
+              lastSeenAt: '2026-11-12T00:00:00.000Z',
+              expiresAt: null,
+            },
+            {
+              source: 'tenant_indicator',
+              scope: 'tenant',
+              sourceKind: 'tenant',
+              trust: null,
+              effectiveConfidence: 100,
+              gate: 'malicious',
+              severity: 'critical',
+              category: null,
               firstSeenAt: '2026-11-01T00:00:00.000Z',
               lastSeenAt: '2026-11-12T00:00:00.000Z',
               expiresAt: null,
@@ -78,7 +99,7 @@ describe('Threat intelligence: lookup', () => {
     const { container, user } = renderWithProviders(<ThreatIntelligencePage />, {
       route: '/threat-intelligence',
     });
-    expect(screen.getByText(NOT_OFFERED)).toBeInTheDocument();
+    expect(screen.queryByText(/not offered/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Look up' }));
     expect(await screen.findByText('Enter a value')).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^Value/), 'not a domain!');
@@ -91,7 +112,14 @@ describe('Threat intelligence: lookup', () => {
     expect(params!.get('type')).toBe('domain');
     expect(params!.get('value')).toBe('login.evil-example.test');
     expect(screen.getByText('Platform indicator')).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Hash catalogue' })).not.toBeInTheDocument();
+    expect(screen.getByText('Your indicator')).toBeInTheDocument();
+    expect(screen.getByText('Threat feed')).toBeInTheDocument();
+    expect(screen.getByText('95 / 100')).toBeInTheDocument();
+    expect(screen.getByText('Not gated')).toBeInTheDocument();
+    expect(screen.getAllByText('Malicious').length).toBeGreaterThanOrEqual(2);
+    // Tenant view: platform tabs hidden, the tenant's own indicators offered.
+    expect(screen.getByRole('tab', { name: 'Our indicators' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Platform/ })).not.toBeInTheDocument();
     await expectNoAxeViolations(container);
   });
 
@@ -119,6 +147,30 @@ describe('Threat intelligence: lookup', () => {
     });
     expect(lookupSchema.safeParse({ type: 'url', value: 'ftp://x' }).success).toBe(false);
     expect(lookupSchema.safeParse({ type: 'ip', value: '2001:db8::1' }).success).toBe(true);
+    expect(
+      addIndicatorSchema.safeParse({
+        type: 'cidr',
+        value: '10.0.0.0/8',
+        severity: 'high',
+        category: 'c2',
+        reason: 'r',
+        tags: '',
+        expiresOn: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      addIndicatorBody(
+        addIndicatorSchema.parse({
+          type: 'cidr',
+          value: '198.51.100.0/24',
+          severity: 'high',
+          category: 'c2',
+          reason: 'r',
+          tags: 'Campaign-Kit tlp:amber',
+          expiresOn: '',
+        }),
+      ).tags,
+    ).toEqual(['campaign-kit', 'tlp:amber']);
     expectRequestMatchesContract(
       'ThreatHashesController_add_v1',
       addHashBody(
@@ -141,6 +193,7 @@ describe('Threat intelligence: lookup', () => {
           severity: 'low',
           category: 'scam',
           reason: 'r',
+          tags: 'tlp:green, family:kit',
           expiresOn: '',
         }),
       ),
@@ -159,10 +212,27 @@ describe('Threat intelligence: lookup', () => {
 });
 
 describe('Threat intelligence: platform catalogue', () => {
+  it('platform users see the four platform tabs and no tenant indicators tab', () => {
+    mockApi({ ThreatIntelSourcesController_list_v1: () => okJson({ data: [], nextCursor: null }) });
+    renderWithProviders(<ThreatIntelligencePage />, {
+      route: '/threat-intelligence?tab=feeds',
+      role: 'platform_admin',
+    });
+    const names = screen.getAllByRole('tab').map((t) => t.textContent);
+    expect(names).toEqual([
+      'Lookup',
+      'Platform — Feeds',
+      'Platform — Indicators',
+      'Platform — Hashes',
+      'Platform — Search',
+    ]);
+  });
+
   it('lists hashes with cursors; attacker text is shown as text; adds a hash (legacy Idempotency-Key)', async () => {
     let addBody: unknown = null;
     let key: string | null = null;
     mockApi({
+      ThreatIntelSourcesController_list_v1: () => okJson({ data: [], nextCursor: null }),
       ThreatHashesController_list_v1: ({ url }) =>
         url.searchParams.get('cursor') === 'p2'
           ? okJson({ data: [hash(99)], nextCursor: null })
@@ -196,6 +266,7 @@ describe('Threat intelligence: platform catalogue', () => {
 
   it('shows a duplicate hash (409) in the form', async () => {
     mockApi({
+      ThreatIntelSourcesController_list_v1: () => okJson({ data: [], nextCursor: null }),
       ThreatHashesController_list_v1: () => okJson({ data: [], nextCursor: null }),
       ThreatHashesController_add_v1: () =>
         apiErrorJson(409, 'hash_exists', 'This hash is already catalogued'),
@@ -217,6 +288,7 @@ describe('Threat intelligence: platform catalogue', () => {
     let removed: { id: string; reason: string | null } | null = null;
     const seen: URLSearchParams[] = [];
     mockApi({
+      ThreatIntelSourcesController_list_v1: () => okJson({ data: [], nextCursor: null }),
       ThreatIndicatorsController_list_v1: ({ url }) => (
         seen.push(url.searchParams),
         okJson({ data: [indicator], nextCursor: null })

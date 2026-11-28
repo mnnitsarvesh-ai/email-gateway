@@ -233,7 +233,8 @@ describe('attachment engine: known hashes and YARA (A3, A6 M1/M3/S2, A17)', () =
     expect(codes(hit.rows[0]!.reasonCodes)).toContain('malware.known_hash');
     await att.removeHash(digest);
     const after = await scan([{ bytes: file, filename: 'r.pdf' }]);
-    // The catalog is never cached: the content result is a cache hit, the verdict changes at once.
+    // The catalog cache is generation-invalidated (step ATP-1 TI9): the removal bumped the
+    // generation, so the content result is a cache hit and the verdict changes at once.
     expect(after.rows[0]).toMatchObject({
       verdict: 'clean',
       cacheResult: 'hit',
@@ -249,6 +250,42 @@ describe('attachment engine: known hashes and YARA (A3, A6 M1/M3/S2, A17)', () =
       (zipped.rows[0]!.archive as { findings: Array<{ reasonCodes: string[] }> }).findings[0]!
         .reasonCodes,
     ).toContain('malware.known_hash');
+  });
+
+  it('attachment-map/2 (step ATP-1 TI7): feed hash tiers by gate; analyst and sandbox rows keep their verdicts', async () => {
+    const seed = Date.now() % 100_000;
+    const file = (n: number) => corpus.pdfLike(8 * 1024, (seed + n * 13) % 100_000);
+    // High-trust feed (confidence 90) → malicious; medium trust, even critical → suspicious only.
+    const high = file(1);
+    await att.knownHash(high, 'high', { trust: 'high' });
+    const medium = file(2);
+    await att.knownHash(medium, 'critical', { trust: 'medium', confidence: 100 });
+    // Low confidence → informational: recorded, the attachment stays clean.
+    const weak = file(3);
+    await att.knownHash(weak, 'critical', { trust: 'low', confidence: 20 });
+    // Analyst (100, authoritative) and sandbox-equivalent (90, high) rows: today's verdicts.
+    const analyst = file(4);
+    await att.knownHash(analyst, 'medium');
+    const both = file(5);
+    await att.knownHash(both, 'medium', { trust: 'medium', confidence: 100 });
+    await att.knownHash(both, 'high');
+    const r = async (bytes: Buffer) => (await scan([{ bytes, filename: 'r.pdf' }])).rows[0]!;
+    const h = await r(high);
+    expect(h).toMatchObject({ verdict: 'malicious', knownHashSeverity: 'high' });
+    expect(codes(h.reasonCodes)).toContain('malware.known_hash');
+    const m = await r(medium);
+    expect(m).toMatchObject({ verdict: 'suspicious', knownHashSeverity: 'critical' });
+    expect(codes(m.reasonCodes)).toContain('hash.known_suspicious');
+    expect(codes(m.reasonCodes)).not.toContain('malware.known_hash');
+    const w = await r(weak);
+    expect(w).toMatchObject({ verdict: 'clean', knownHashSeverity: null });
+    expect(codes(w.reasonCodes)).toEqual(['clean.no_findings', 'hash.intel_low_confidence']);
+    const a = await r(analyst);
+    expect(a).toMatchObject({ verdict: 'suspicious', knownHashSeverity: 'medium' });
+    expect(codes(a.reasonCodes)).toContain('hash.known_suspicious');
+    // Two sources: the best row by gate decides (analyst high beats the medium-trust listing).
+    const b = await r(both);
+    expect(b).toMatchObject({ verdict: 'malicious', knownHashSeverity: 'high' });
   });
 
   it('YARA test rules: high marker → malicious yara.high; medium → suspicious yara.medium', async () => {

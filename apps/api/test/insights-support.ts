@@ -278,7 +278,7 @@ export async function createInsightApp(
   } as InsightDoubles['billing'];
   const threatIntel = {
     indicators: () => Promise.resolve([]),
-    signature: () => Promise.resolve(null),
+    signatures: () => Promise.resolve([]),
   } as InsightDoubles['threatIntel'];
   const doubles: InsightDoubles = {
     audit,

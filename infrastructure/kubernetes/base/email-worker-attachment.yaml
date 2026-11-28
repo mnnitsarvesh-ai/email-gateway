@@ -60,6 +60,11 @@ spec:
           envFrom:
             - configMapRef: { name: email-gateway-config }
           env:
+            # Threat intelligence (step ATP-1 TI9): MAC key of the indicator cache entries in Redis
+            # (Secret email-gateway-ti-cache-key; a bad MAC is a cache miss, never a verdict).
+            - name: TI_CACHE_HMAC_KEY
+              valueFrom:
+                secretKeyRef: { name: email-gateway-ti-cache-key, key: hmac-key }
             - { name: HTTP_PORT, value: '3020' }
             - { name: MIME_INGESTION_ENABLED, value: 'false' }
             - { name: SCAN_ENABLED, value: 'true' }

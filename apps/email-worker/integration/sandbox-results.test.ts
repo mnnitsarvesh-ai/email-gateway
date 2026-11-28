@@ -307,6 +307,45 @@ describe('sandbox results consumer (X13 results)', () => {
     ).toHaveLength(1);
   });
 
+  it('publishes a malicious hash with source sandbox, confidence 90 and a platform generation bump (step ATP-1 TI5, X13)', async () => {
+    const pub = new SandboxFixtures(fx, { SANDBOX_PUBLISH_HASHES: 'true' });
+    try {
+      const org = await pub.tenant('publish');
+      const round = await pub.round(org, benignScript('publish'));
+      const { jobs: dispatch } = pub.jobs();
+      await deliver((e) => dispatch.dispatcher.handle(e), round.event);
+      const [analysis] = await pub.analyses(round.sha256);
+      pub.track(analysis!);
+      const generation = async (): Promise<bigint> =>
+        (
+          await pub.prisma.threatIntelGeneration.findUniqueOrThrow({
+            where: { scopeKey: 'platform' },
+          })
+        ).generation;
+      const before = await generation();
+      const built = result(analysis!, { findings: ['static.eicar_test'] });
+      for (const object of built.objects) await pub.putObject(object.key, object.body);
+      const { jobs } = pub.jobs();
+      expect(await jobs.results.handle(pub.resultEvent(org, built.payload))).toBe('handled');
+      const rows = await pub.prisma.malwareSignature.findMany({
+        where: { sha256: round.sha256 },
+        select: { source: true, confidence: true, severity: true, sourceId: true, status: true },
+      });
+      expect(rows).toEqual([
+        { source: 'sandbox', confidence: 90, severity: 'high', sourceId: null, status: 'active' },
+      ]);
+      expect(await generation()).toBeGreaterThan(before);
+      // A second delivery of the result (another delivery id) dedupes per (sha256, 'sandbox')
+      // and does not bump the generation again.
+      const after = await generation();
+      expect(await jobs.results.handle(pub.resultEvent(org, built.payload))).toBe('handled');
+      expect(await pub.prisma.malwareSignature.count({ where: { sha256: round.sha256 } })).toBe(1);
+      expect(await generation()).toBe(after);
+    } finally {
+      await pub.cleanup();
+    }
+  });
+
   it('wires the results consumer on scan.sandbox.results (topology v8 vhost)', async () => {
     const org = await sfx.tenant('results-consumer');
     const round = await sfx.round(org, benignScript('results-consumer'));

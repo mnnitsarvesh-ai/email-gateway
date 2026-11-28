@@ -28,6 +28,10 @@ import { configureApiApp } from '../src/http/configure-api-app';
 import { KeyValueStore } from '../src/kv/key-value-store';
 import { ProviderOwnershipCheckBodySchema } from '../src/modules/domains/dto/domains.schemas';
 import { BulkBodySchema } from '../src/modules/quarantine/dto/quarantine.schemas';
+import {
+  TI_SOURCE_RATE_LIMIT_KEY,
+  TI_SOURCE_SYNC_RATE,
+} from '../src/modules/threat-intel-sources/threat-intel-rate-limit';
 import { isStrictRequestSchema } from '../src/validation/strict-schema';
 import { ZodValidationPipe } from '../src/validation/zod-validation.pipe';
 import { InMemoryKeyValueStore } from './support/in-memory-key-value-store';
@@ -1054,6 +1058,118 @@ describe('route security (e2e, dependencies stubbed)', () => {
       const route = routes.find((r) => `${r.method} ${r.path}` === key)!;
       expect(route.isPublic, key).toBe(true);
       expect(route.requirement, key).toBeUndefined();
+    }
+  });
+
+  it('the step ATP-1 threat-intelligence routes: exact permissions, MFA, users, keys, classes, limits and cursors (§6.2, TI15)', () => {
+    type Flags = {
+      key?: 'transactional' | 'reserved';
+      cursor?: boolean;
+      tenantRead?: boolean;
+      bucket?: string;
+      bulk?: boolean;
+      sync?: boolean;
+    };
+    const P = 'platform:threat_intel_manage';
+    const READ = 'threat_intel:read';
+    const MANAGE = 'threat_intel:manage';
+    const T: Flags = { key: 'transactional' };
+    const expected: Record<string, [string, Flags]> = {
+      'get /api/v1/platform/threat-intel/sources': [P, { cursor: true }],
+      'post /api/v1/platform/threat-intel/sources': [P, T],
+      'get /api/v1/platform/threat-intel/sources/:publicId': [P, {}],
+      'patch /api/v1/platform/threat-intel/sources/:publicId': [P, T],
+      'delete /api/v1/platform/threat-intel/sources/:publicId': [P, T],
+      'put /api/v1/platform/threat-intel/sources/:publicId/credential': [P, T],
+      'delete /api/v1/platform/threat-intel/sources/:publicId/credential': [P, T],
+      'post /api/v1/platform/threat-intel/sources/:publicId/licence-confirmation': [P, T],
+      'post /api/v1/platform/threat-intel/sources/:publicId/enable': [P, T],
+      'post /api/v1/platform/threat-intel/sources/:publicId/disable': [P, T],
+      'post /api/v1/platform/threat-intel/sources/:publicId/sync': [P, { ...T, sync: true }],
+      'get /api/v1/platform/threat-intel/sources/:publicId/sync-runs': [P, { cursor: true }],
+      'get /api/v1/platform/threat-intel/sync-runs/:id': [P, {}],
+      'get /api/v1/platform/threat-intel/search': [P, {}],
+      'post /api/v1/platform/threat-indicators/:id/suppress': [P, { key: 'reserved' }],
+      'post /api/v1/platform/threat-indicators/:id/unsuppress': [P, { key: 'reserved' }],
+      'post /api/v1/platform/threat-hashes/:sha256/sources/:source/suppress': [
+        P,
+        { key: 'reserved' },
+      ],
+      'post /api/v1/platform/threat-hashes/:sha256/sources/:source/unsuppress': [
+        P,
+        { key: 'reserved' },
+      ],
+      'get /api/v1/threat-intelligence/indicators': [READ, { tenantRead: true, cursor: true }],
+      'get /api/v1/threat-intelligence/indicators/:id': [READ, { tenantRead: true }],
+      'get /api/v1/threat-intelligence/summary': [READ, { tenantRead: true }],
+      'post /api/v1/threat-intelligence/indicators': [
+        MANAGE,
+        { ...T, bucket: 'threat-intel-tenant' },
+      ],
+      'post /api/v1/threat-intelligence/indicators/bulk': [
+        MANAGE,
+        { ...T, bucket: 'threat-intel-tenant', bulk: true },
+      ],
+      'patch /api/v1/threat-intelligence/indicators/:id': [
+        MANAGE,
+        { ...T, bucket: 'threat-intel-tenant' },
+      ],
+      'delete /api/v1/threat-intelligence/indicators/:id': [
+        MANAGE,
+        { ...T, bucket: 'threat-intel-tenant' },
+      ],
+    };
+    const ti = routes.filter(
+      (r) =>
+        /^\/api\/v1\/platform\/threat-intel\//.test(r.path) ||
+        /\/(suppress|unsuppress)$/.test(r.path) ||
+        (/^\/api\/v1\/threat-intelligence\//.test(r.path) && !r.path.endsWith('/lookup')),
+    );
+    expect(ti.map((r) => `${r.method} ${r.path}`).sort()).toEqual(Object.keys(expected).sort());
+    for (const [key, [permission, flags]] of Object.entries(expected)) {
+      const route = routes.find((r) => `${r.method} ${r.path}` === key)!;
+      expect(route.isPublic, key).toBe(false);
+      expect(route.requirement, key).toEqual({ mode: 'all', permissions: [permission] });
+      // Platform routes and tenant writes: users only with MFA; tenant reads: API keys allowed.
+      expect(route.requireMfa, key).toBe(!flags.tenantRead);
+      expect(route.userOnly, key).toBe(!flags.tenantRead);
+      expect(route.returnsSecret, key).toBe(false);
+      expect(route.cursor, key).toBe(flags.cursor ? 'v1' : null);
+      expect(route.rateClass, key).toBe(flags.key ? 'sensitive' : null);
+      if (flags.key === 'reserved') {
+        expect(route.idempotency, key).toEqual({ operation: expect.any(String), legacy: false });
+      } else {
+        expect(route.idempotency, key).toBeNull();
+      }
+      const buckets = route.rateLimits.map((l) => [l.bucket, l.limit, l.windowSeconds, l.by]);
+      if (flags.bucket) {
+        expect(buckets, key).toContainEqual([flags.bucket, 30, 60, 'principal']);
+        expect(buckets, key).toHaveLength(flags.bulk ? 2 : 1);
+        if (flags.bulk) {
+          expect(buckets, key).toContainEqual(['threat-intel-tenant-bulk', 5, 60, 'principal']);
+        }
+      }
+      const handler =
+        app
+          .get(DiscoveryService)
+          .getControllers()
+          .map((w) => w.instance as Record<string, unknown> | undefined)
+          .find((i) => i && route.name.startsWith(`${i.constructor.name}.`)) ?? {};
+      const method = handler[route.name.split('.')[1]!] as object | undefined;
+      expect(
+        method ? (Reflect.getMetadata(TI_SOURCE_RATE_LIMIT_KEY, method) ?? null) : null,
+        key,
+      ).toEqual(flags.sync ? TI_SOURCE_SYNC_RATE : null);
+    }
+    // The platform routes of the new controllers share the 60/min bucket at the class level.
+    for (const name of ['ThreatIntelSourcesController', 'ThreatIntelSearchController']) {
+      const controller = app
+        .get(DiscoveryService)
+        .getControllers()
+        .find((w) => (w.metatype as { name?: string } | null)?.name === name)!;
+      expect(Reflect.getMetadata('rateLimit:limits', controller.metatype as object), name).toEqual([
+        { bucket: 'threat-intel-platform', limit: 60, windowSeconds: 60, by: 'principal' },
+      ]);
     }
   });
 

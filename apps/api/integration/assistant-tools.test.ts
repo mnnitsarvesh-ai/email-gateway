@@ -76,6 +76,14 @@
  *   reads (policy, history list and detail; asserted by name); its 6 writes are deferred to
  *   API-3 as well (the write sweep stays 168).
  *
+ * - Step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §5, TI15): 218 enabled reads with
+ *   the 3 tenant threat-indicator reads (list, get, summary; asserted by name, the sweep
+ *   organization's own indicators only) and the 5 platform threat-intelligence reads (sources
+ *   list/get, sync runs list/get, cross-source search; through the executor as a platform
+ *   `super_admin`); 194 enabled writes with the 4 tenant indicator writes (add and bulk end
+ *   `pending_confirmation`, update and delete of a synthetic id fail their precondition read); the
+ *   13 new platform threat-intelligence writes are portal only (never tools).
+ *
  * Synthetic `it-*` organizations only.
  */
 // @covers get /api/v1/assistant/tools
@@ -151,6 +159,20 @@ const API_MODE_READS = [
   'api_mode_onboarding_protection_coverage',
   'api_mode_onboarding_domain_onboarding',
   'api_mode_onboarding_get_scope',
+];
+
+/** Step ATP-1 (design note 39 §5): the tenant and platform threat-intelligence reads. */
+const THREAT_INTEL_TENANT_READS = [
+  'threat_intel_indicators_list',
+  'threat_intel_indicators_get',
+  'threat_intel_indicators_summary',
+];
+const THREAT_INTEL_PLATFORM_READS = [
+  'threat_intel_sources_list',
+  'threat_intel_sources_get',
+  'threat_intel_sources_list_runs',
+  'threat_intel_sources_get_run',
+  'threat_intel_search_search',
 ];
 
 /** Turns per conversation (keeps each replayed segment small). */
@@ -310,10 +332,12 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
     // 6 writes are deferred to API-3 too); step API-3 (design note 37 C15): 395 = 207 reads (+ the
     // 7 clawback, report and settings reads) + 188 writes (the 20 API-mode writes); step API-4
     // (design note 38 B10): 400 = 210 reads (+ the 3 onboarding reads) + 190 writes (+ the
-    // scope put and the provider ownership check).
-    expect(ENABLED_READS).toHaveLength(210);
-    expect(ENABLED_WRITES).toHaveLength(190);
-    expect(ENABLED_TOOLS).toHaveLength(400);
+    // scope put and the provider ownership check); step ATP-1 (design note 39 §5): 412 = 218
+    // reads (+ the 3 tenant and 5 platform threat-intelligence reads) + 194 writes (+ the 4
+    // tenant threat-indicator writes).
+    expect(ENABLED_READS).toHaveLength(218);
+    expect(ENABLED_WRITES).toHaveLength(194);
+    expect(ENABLED_TOOLS).toHaveLength(412);
     expect(ENABLED_TOOLS.filter((t) => t.native).map((t) => [t.name, t.access])).toEqual([
       ['report_generate', 'read'],
       ['report_send_email', 'write'],
@@ -338,6 +362,9 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
       'provider_mail_flow_preview',
       // Step API-1 (D15): the API-mode reads.
       ...API_MODE_READS,
+      // Step ATP-1 (§5): the threat-intelligence reads.
+      ...THREAT_INTEL_TENANT_READS,
+      ...THREAT_INTEL_PLATFORM_READS,
     ]) {
       expect(
         ENABLED_READS.map((t) => t.name),
@@ -404,6 +431,14 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
     ]) {
       expect(swept.find((r) => r.tool === name)?.status, name).toBe('succeeded');
     }
+    // Step ATP-1: the organization's own indicator list and summary answer (a synthetic UUID is
+    // not a decimal indicator id: the single read answers 400).
+    for (const name of ['threat_intel_indicators_list', 'threat_intel_indicators_summary']) {
+      expect(swept.find((r) => r.tool === name)?.status, name).toBe('succeeded');
+    }
+    expect(tenantTools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(THREAT_INTEL_TENANT_READS),
+    );
   }, 600_000);
 
   it('calls every platform-only tool as a platform super_admin through the executor', async () => {
@@ -432,6 +467,15 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
     }
     assertSwept(results);
     swept.push(...results);
+    // Step ATP-1: the platform threat-intelligence reads ran through the api (lists and the
+    // search answer; synthetic ids answer their coded 400/404).
+    for (const name of THREAT_INTEL_PLATFORM_READS) {
+      expect(
+        platformTools.map((t) => t.name),
+        name,
+      ).toContain(name);
+    }
+    expect(results.find((r) => r.tool === 'threat_intel_sources_list')?.status).toBe('succeeded');
     // Every execution is recorded and audited (I6).
     const rows = await ctx.prisma.aiChatToolExecution.count({
       where: { organizationId: org.id, userId: admin.user.id },
@@ -952,6 +996,18 @@ const WRITE_SAMPLES: Readonly<Record<string, () => Record<string, unknown>>> = {
     body: { scope: { kind: 'all' }, reason: sweepReason, expectedRowVersion: null },
   }),
   domains_provider_ownership_check: () => ({ domainId: unknown(), body: {} }),
+  // Step ATP-1 (design note 39 §5): the organization's own threat indicators.
+  threat_intel_indicators_add: () => ({
+    body: { type: 'domain', value: SWEEP_INDICATOR, severity: 'low', reason: sweepReason },
+  }),
+  threat_intel_indicators_bulk_add: () => ({
+    body: { entries: [{ type: 'domain', value: SWEEP_INDICATOR, severity: 'low' }] },
+  }),
+  threat_intel_indicators_update: () => ({
+    id: '999999999999',
+    body: { version: 0, severity: 'low', reason: sweepReason },
+  }),
+  threat_intel_indicators_remove: () => ({ id: '999999999999' }),
 };
 
 /** Checksums of the tables an enabled write could change, for the sweep's organization. */
@@ -974,6 +1030,9 @@ async function writeTargets(): Promise<Record<string, string>> {
     suppressions: sha(await p.deliverySuppression.findMany({ where, orderBy })),
     views: sha(await p.savedView.findMany({ where, orderBy })),
     idempotency: sha(await p.apiIdempotencyKey.findMany({ where, orderBy })),
+    // Step ATP-1: the organization's own threat indicators and its cache generation.
+    threatIndicators: sha(await p.threatIndicator.findMany({ where, orderBy })),
+    threatGeneration: sha(await p.threatIntelGeneration.findMany({ where })),
     // Sign-in bookkeeping of the suite's own logins (`auth.login.recorded.v1`, and the live
     // ato-worker's `ato.*` events about them: ato_detection is on) can land at any time; neither
     // is a write of a tool (the correlation check below covers the tools' own events).
@@ -1215,7 +1274,8 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
         where: { correlationId: { in: results.map((r) => r.correlationId) } },
       }),
     ).toBe(0);
-    expect(await writeTargets()).toEqual(before);
+    const after = await writeTargets();
+    expect(Object.keys(after).filter((k) => after[k] !== before[k])).toEqual([]);
     // Step AI-R: the proposed report email queued nothing.
     expect(await ctx.prisma.aiChatReportDelivery.count({ where: { organizationId: org.id } })).toBe(
       0,
@@ -1270,6 +1330,9 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
         'journaling_update',
         'ediscovery_cases_create',
         'provider_connections_create',
+        // Step ATP-1: creates without a record to read.
+        'threat_intel_indicators_add',
+        'threat_intel_indicators_bulk_add',
       ]),
     );
     expect(results.filter((r) => r.decision === 'denied_guard').map((r) => r.tool)).toEqual([
@@ -1443,6 +1506,8 @@ describe('step AI-4: platform-only tools never reach tenant principals (D11, I19
         'threat_indicators_list',
         'threat_indicators_get',
         'platform_audit_logs_search',
+        // Step ATP-1: the platform threat-intelligence reads.
+        ...THREAT_INTEL_PLATFORM_READS,
       ]),
     );
     const listed = await call(ctx, sweepers[0]!.headers, 'get', `${A}/tools`);

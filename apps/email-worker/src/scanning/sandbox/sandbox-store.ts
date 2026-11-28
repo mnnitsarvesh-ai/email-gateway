@@ -8,9 +8,14 @@ import type {
   SandboxSubmissionStatus,
   SandboxVerdict,
 } from '@email-gateway/security-contracts';
+import { TI_SOURCE_SANDBOX } from '@email-gateway/security-contracts';
+import { bumpGeneration, PLATFORM_SCOPE_KEY } from '@email-gateway/threat-intel';
 import { readRevisionZero, sandboxRevisionSignal, writeLateSignalOutbox } from '../late-signal';
 import type { RiskScorer, RiskScoreRecord } from '../risk/risk-scorer';
 import type { SandboxRead } from './sandbox-metrics';
+
+/** `malware_signatures.confidence` of a published sandbox hash (step ATP-1 ATP1-19). */
+export const SANDBOX_HASH_CONFIDENCE = 90;
 
 /**
  * Every MySQL access of the sandbox engine (step 4.6 X13–X16, §6), on the **writer** only, with
@@ -791,21 +796,29 @@ class PrismaSandboxTx implements SandboxTx {
     now: Date,
     expiresAt: Date,
   ): Promise<boolean> {
+    // Step ATP-1 (TI5, ATP1-19): sandbox rows carry confidence 90 (trust `high`, so they stay
+    // `malicious` through the gate); `createMany … skipDuplicates` still dedupes per
+    // (sha256, 'sandbox') on the unique key; a new row bumps the platform cache generation in
+    // this transaction, so the next scan's lookup cannot serve the stale negative entry.
     const created = await this.tx.malwareSignature.createMany({
       data: [
         {
           sha256,
           severity: 'high',
-          source: 'sandbox',
+          source: TI_SOURCE_SANDBOX,
+          confidence: SANDBOX_HASH_CONFIDENCE,
           reason: `sandbox analysis ${publicId}`,
           firstSeenAt: now,
           lastSeenAt: now,
+          listedAt: now,
           expiresAt,
         },
       ],
       skipDuplicates: true,
     });
-    return created.count === 1;
+    if (created.count !== 1) return false;
+    await bumpGeneration(this.tx, PLATFORM_SCOPE_KEY);
+    return true;
   }
 
   async pendingSubmissionsBefore(cutoff: Date, limit: number): Promise<SubmissionRow[]> {

@@ -5,6 +5,11 @@ import {
   type UrlPlatformSettings,
 } from '@email-gateway/security-contracts';
 import {
+  TI_CACHE_CONFIG_FIELDS,
+  TI_GATE_CONFIG_FIELDS,
+  validateThreatIntelGateConfig,
+} from '@email-gateway/threat-intel';
+import {
   CACHE_TTL_BOUNDS,
   parseDialMap,
   parseDnsblZones,
@@ -138,8 +143,14 @@ export const clickConfigSchema = baseConfigSchema
     URL_TOKEN_KEY_CURRENT_ID: int.min(1).max(255).default(1),
     URL_TOKEN_KEY_PREVIOUS: hex64.optional(),
     URL_TOKEN_KEY_PREVIOUS_ID: int.min(1).max(255).optional(),
+
+    // Threat intelligence at click time (step ATP-1 TI9, TI18): gate thresholds, the shared
+    // generation-invalidated cache under TI_CACHE_HMAC_KEY, generation memo, sightings.
+    ...TI_GATE_CONFIG_FIELDS,
+    ...TI_CACHE_CONFIG_FIELDS,
   })
   .superRefine((c, ctx) => {
+    validateThreatIntelGateConfig(c, ctx);
     const seams = testSeamsAllowed({ nodeEnv: c.NODE_ENV, appEnv: c.APP_ENV });
     const issue = (path: string, message: string): void =>
       ctx.addIssue({ code: 'custom', path: [path], message });

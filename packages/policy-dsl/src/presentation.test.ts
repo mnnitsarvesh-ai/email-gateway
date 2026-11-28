@@ -284,6 +284,23 @@ describe('field presentation (completeness and label rules)', () => {
     );
   });
 
+  it('suggests the step ATP-1 threat-intelligence codes (TI6, TI7, TI8; no new DSL field)', () => {
+    const url = POLICY_FIELD_PRESENTATION['url.reason_codes'].suggestions!;
+    const attachment = POLICY_FIELD_PRESENTATION['attachment.reason_codes'].suggestions!;
+    const scan = POLICY_FIELD_PRESENTATION['scan.reason_codes'].suggestions!;
+    for (const code of [
+      'url.tenant_indicator_malicious',
+      'url.tenant_indicator_suspicious',
+      'url.intel_low_confidence',
+    ]) {
+      expect(url, code).toContain(code);
+      expect(scan, code).toContain(code);
+    }
+    expect(attachment).toContain('hash.intel_low_confidence');
+    expect(scan).toContain('hash.intel_low_confidence');
+    expect(names.some((n) => n.startsWith('ti.'))).toBe(false);
+  });
+
   it('accepts every suggestion in a contains_any condition of its field', () => {
     for (const name of names) {
       const suggestions = POLICY_FIELD_PRESENTATION[name].suggestions;

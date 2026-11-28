@@ -15,10 +15,11 @@ import {
   SsrfGuard,
   UrlCache,
   type Brand,
-  type FeedQuery,
+  type IntelFeedQuery,
   type LookalikeParams,
   type RedisLike,
 } from '@email-gateway/url-security';
+import type { IntelThresholds } from '@email-gateway/security-contracts';
 import type { ClickConfig } from '../config';
 import type { ClickMetrics } from './click-metrics';
 
@@ -27,8 +28,9 @@ import type { ClickMetrics } from './click-metrics';
  * validated configuration: the shared SSRF guard + restricted resolver (also resolving host
  * addresses for IP reputation) + guarded fetcher of
  * `@email-gateway/url-security` (U8; the click host itself is refused: loop prevention), the
- * authenticated Redis cache (U6) and the reputation service (local feed uncached through the
- * injected query; dnsbl/rdap through the cache).
+ * authenticated Redis cache (U6) and the reputation service (`local_feed/2` through the injected
+ * threat-intel query with its own generation-invalidated cache, step ATP-1 TI9; dnsbl/rdap
+ * through the URL cache).
  */
 export interface UrlRuntime {
   guard: SsrfGuard;
@@ -47,7 +49,13 @@ export interface UrlRuntime {
 
 export function buildUrlRuntime(
   config: Readonly<ClickConfig>,
-  deps: { redis: RedisLike; feedQuery: FeedQuery; metrics: ClickMetrics },
+  deps: {
+    redis: RedisLike;
+    feedQuery: IntelFeedQuery;
+    /** TI_MALICIOUS_MIN_CONFIDENCE / TI_SUSPICIOUS_MIN_CONFIDENCE (default 80 / 40). */
+    intelThresholds?: IntelThresholds;
+    metrics: ClickMetrics;
+  },
 ): UrlRuntime {
   const env = { nodeEnv: config.NODE_ENV, appEnv: config.APP_ENV };
   const guard = new SsrfGuard({
@@ -115,7 +123,12 @@ export function buildUrlRuntime(
       newDomainDays: config.URL_NEW_DOMAIN_DAYS,
       concurrency: config.URL_PROVIDER_CONCURRENCY,
     },
-    { resolver, fetcher, feedQuery: deps.feedQuery },
+    {
+      resolver,
+      fetcher,
+      feedQuery: deps.feedQuery,
+      intelThresholds: deps.intelThresholds ?? null,
+    },
   );
   const reputation = new ReputationService(providers, {
     timeoutMs: config.URL_PROVIDER_TIMEOUT_MS,

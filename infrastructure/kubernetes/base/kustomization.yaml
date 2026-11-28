@@ -66,6 +66,11 @@ resources:
   # email.mailbox (eg-mailbox), mailbox change feeds, inventory and the leader-elected health role;
   # holder of the credential key for *.mailbox_remediation grants and of the notification secret.
   - mailbox-worker.yaml
+  # Threat intelligence (step ATP-1 TI10, docs/deployment/intel-worker.md): feed syncs
+  # (leader-elected scheduler, per-source locks), maintenance, sightings flush and the optional
+  # Rspamd host map; its own database account gateway_intel; egress through the egress proxy (or
+  # components/intel-direct-egress); the only decrypting holder of the feed credential key.
+  - intel-worker.yaml
   # Outbox relay and reconciliation (step 3.2, ADR-0023).
   - event-relay.yaml
   - admin-portal.yaml

@@ -13,11 +13,17 @@ import type {
   ThreatIndicatorsRepository,
 } from '../repositories/threat-indicators.repository';
 import {
+  IntelGate,
+  type IntelGenerationWriter,
+} from '../../threat-intelligence/shared/intel-gate.service';
+import {
   INDICATOR_TX,
   normalizeIndicatorValue,
   THREAT_INDICATOR_AUDIT,
   ThreatIndicatorsService,
 } from './threat-indicators.service';
+
+const gate = new IntelGate({ TI_MALICIOUS_MIN_CONFIDENCE: 80, TI_SUSPICIOUS_MIN_CONFIDENCE: 40 });
 
 const NOW = new Date('2026-11-06T12:00:00.000Z');
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -52,6 +58,16 @@ const stored = (overrides: Partial<ThreatIndicatorRow> = {}): ThreatIndicatorRow
   createdAt: NOW,
   updatedAt: NOW,
   addedBy: { publicId: platformUser.userPublicId },
+  confidence: 100,
+  sourceId: null,
+  status: 'active',
+  suppressedAt: null,
+  suppressionReason: null,
+  tags: null,
+  listedAt: NOW,
+  hitCount: 0,
+  lastHitAt: null,
+  intelSource: null,
   ...overrides,
 });
 
@@ -72,7 +88,11 @@ function setup(existing: ThreatIndicatorRow | null = null, byId: ThreatIndicator
         ),
     ),
     remove: vi.fn(() => Promise.resolve()),
+    setStatus: vi.fn((_tx: unknown, _id: bigint, change: { status: 'active' | 'suppressed' }) =>
+      Promise.resolve(stored({ status: change.status })),
+    ),
   };
+  const generations = { bumpPlatform: vi.fn(() => Promise.resolve()) };
   const audit = {
     record: vi.fn(() => Promise.resolve()),
     actorFrom: vi.fn(() => ({ type: 'user', id: platformUser.userPublicId })),
@@ -84,8 +104,10 @@ function setup(existing: ThreatIndicatorRow | null = null, byId: ThreatIndicator
     repository as unknown as ThreatIndicatorsRepository,
     transactions as unknown as TransactionRunner,
     audit as unknown as AuditService,
+    gate,
+    generations as unknown as IntelGenerationWriter,
   );
-  return { service, repository, audit, transactions, tx };
+  return { service, repository, audit, transactions, tx, generations };
 }
 
 const failure = (promise: Promise<unknown>) =>
@@ -114,9 +136,25 @@ describe('normalizeIndicatorValue (step 4.3 U16)', () => {
       return;
     }
     expect(normalizeIndicatorValue(type, raw)).toEqual({
+      type,
       value: expected,
       valueSha256: sha(expected),
     });
+  });
+
+  it('normalizes a cidr to its network (step ATP-1 TI2); a /32 is an ip; broad prefixes are refused', () => {
+    expect(normalizeIndicatorValue('cidr', '198.51.100.77/24')).toEqual({
+      type: 'cidr',
+      value: '198.51.100.0/24',
+      valueSha256: sha('198.51.100.0/24'),
+    });
+    expect(normalizeIndicatorValue('cidr', '198.51.100.7/32')).toEqual({
+      type: 'ip',
+      value: '198.51.100.7',
+      valueSha256: sha('198.51.100.7'),
+    });
+    expect(() => normalizeIndicatorValue('cidr', '10.0.0.0/8')).toThrow(BadRequestException);
+    expect(() => normalizeIndicatorValue('cidr', '2001:db8::/36')).toThrow(BadRequestException);
   });
 
   it.each([
@@ -146,8 +184,9 @@ describe('ThreatIndicatorsService (step 4.3 U16)', () => {
   afterEach(() => vi.useRealTimers());
 
   it('adds a normalized analyst indicator with its audit row in one long transaction', async () => {
-    const { service, repository, audit, transactions, tx } = setup();
-    const view = await service.add(platformUser, body, client);
+    const { service, repository, audit, transactions, tx, generations } = setup();
+    const view = await service.add(platformUser, { ...body, tags: ['tlp:green'] }, client);
+    expect(generations.bumpPlatform).toHaveBeenCalledWith(tx);
     expect(repository.findAnalystForUpdate).toHaveBeenCalledWith(tx, 'domain', sha('evil.example'));
     expect(repository.create).toHaveBeenCalledWith(
       tx,
@@ -159,6 +198,7 @@ describe('ThreatIndicatorsService (step 4.3 U16)', () => {
         category: 'phishing',
         addedByUserId: 3n,
         expiresAt: null,
+        tags: ['tlp:green'],
         now: NOW,
       }),
     );
@@ -178,7 +218,37 @@ describe('ThreatIndicatorsService (step 4.3 U16)', () => {
       type: 'domain',
       value: 'evil.example',
       source: 'analyst',
+      sourceKind: 'analyst',
+      trust: 'authoritative',
+      effectiveConfidence: 100,
+      gate: 'malicious',
+      status: 'active',
     });
+  });
+
+  it('shows the gate of feed rows by their source trust (TI5)', async () => {
+    const { service, repository } = setup();
+    repository.list.mockResolvedValueOnce([
+      stored({
+        source: 'feed:low-list',
+        sourceId: 7n,
+        confidence: 95,
+        intelSource: { publicId: '0190f0f0-0000-7000-8000-0000000000c1', trust: 'low' },
+      }),
+      stored({
+        id: 40n,
+        source: 'feed:high-list',
+        sourceId: 8n,
+        confidence: 85,
+        intelSource: { publicId: '0190f0f0-0000-7000-8000-0000000000c2', trust: 'high' },
+      }),
+    ]);
+    const page = await service.list(platformUser, { limit: 5 });
+    expect(page.data.map((v) => [v.trust, v.effectiveConfidence, v.gate])).toEqual([
+      ['low', 50, 'suspicious'],
+      ['high', 85, 'malicious'],
+    ]);
+    expect(page.data[0]!.sourcePublicId).toBe('0190f0f0-0000-7000-8000-0000000000c1');
   });
 
   it('409 indicator_exists for a listed value and for the unique-key race', async () => {
@@ -209,9 +279,10 @@ describe('ThreatIndicatorsService (step 4.3 U16)', () => {
   });
 
   it('removes with the before-image in the audit row, 404 when not a platform indicator', async () => {
-    const { service, repository, audit, transactions, tx } = setup(null, stored());
+    const { service, repository, audit, transactions, tx, generations } = setup(null, stored());
     await service.remove(platformUser, 41n, 'false positive', client);
     expect(repository.remove).toHaveBeenCalledWith(tx, 41n);
+    expect(generations.bumpPlatform).toHaveBeenCalledWith(tx);
     expect(transactions.run).toHaveBeenCalledWith(expect.any(Function), INDICATOR_TX);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -228,6 +299,46 @@ describe('ThreatIndicatorsService (step 4.3 U16)', () => {
     const error = await failure(missing.service.remove(platformUser, 9n, 'x', client));
     expect((error as CodedHttpException).code).toBe('threat_indicator_not_found');
     expect(missing.repository.remove).not.toHaveBeenCalled();
+    // Step ATP-1 TI13: feed rows are suppressed, never deleted.
+    const feed = setup(null, stored({ source: 'feed:some-list', sourceId: 7n }));
+    const feedError = await failure(feed.service.remove(platformUser, 41n, 'x', client));
+    expect((feedError as CodedHttpException).code).toBe('ti_indicator_feed_managed');
+    expect(feed.repository.remove).not.toHaveBeenCalled();
+    expect(feed.generations.bumpPlatform).not.toHaveBeenCalled();
+  });
+
+  it('suppresses and unsuppresses with the generation bump and audit; a no-op writes nothing (TI13)', async () => {
+    const { service, repository, audit, tx, generations } = setup(null, stored());
+    const view = await service.setSuppressed(platformUser, 41n, true, 'vendor host', client);
+    expect(view.status).toBe('suppressed');
+    expect(repository.setStatus).toHaveBeenCalledWith(tx, 41n, {
+      status: 'suppressed',
+      reason: 'vendor host',
+      userId: 3n,
+      now: NOW,
+    });
+    expect(generations.bumpPlatform).toHaveBeenCalledWith(tx);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: THREAT_INDICATOR_AUDIT.suppressed,
+        metadata: expect.objectContaining({ reason: 'vendor host', status: 'suppressed' }),
+      }),
+      tx,
+    );
+    const already = setup(null, stored({ status: 'suppressed' }));
+    await already.service.setSuppressed(platformUser, 41n, true, 'again', client);
+    expect(already.repository.setStatus).not.toHaveBeenCalled();
+    expect(already.audit.record).not.toHaveBeenCalled();
+    const back = setup(null, stored({ status: 'suppressed' }));
+    await back.service.setSuppressed(platformUser, 41n, false, 'fixed', client);
+    expect(back.repository.setStatus).toHaveBeenCalledWith(tx, 41n, { status: 'active', now: NOW });
+    expect(back.audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: THREAT_INDICATOR_AUDIT.unsuppressed }),
+      tx,
+    );
+    const missing = setup(null, null);
+    const error = await failure(missing.service.setSuppressed(platformUser, 9n, true, 'x', client));
+    expect((error as CodedHttpException).code).toBe('threat_indicator_not_found');
   });
 
   it('lists with filters, normalizing a value filter, and requires type with value', async () => {
@@ -237,12 +348,18 @@ describe('ThreatIndicatorsService (step 4.3 U16)', () => {
       type: 'url',
       value: 'HTTPS://Evil.Example/x#f',
       source: 'analyst',
+      sourceId: '0190f0f0-0000-7000-8000-0000000000c1',
+      status: 'active',
+      minConfidence: 60,
     });
     expect(repository.list).toHaveBeenCalledWith({
       take: 2,
       type: 'url',
       source: 'analyst',
       valueSha256: sha('https://evil.example/x'),
+      sourcePublicId: '0190f0f0-0000-7000-8000-0000000000c1',
+      status: 'active',
+      minConfidence: 60,
     });
     expect(page.data).toHaveLength(1);
     expect(page.nextCursor).not.toBeNull();

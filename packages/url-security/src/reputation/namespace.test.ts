@@ -23,6 +23,7 @@ class MemoryRedis implements RedisLike {
 const URL_KEY = 'u'.repeat(40);
 const ATO_KEY = 'a'.repeat(48);
 const signal = new AbortController().signal;
+const CTX = { organizationId: null };
 const ip: ReputationItem = { kind: 'ip', value: '192.0.2.10' };
 const listedIp: ProviderAnswer = {
   kind: 'ip',
@@ -128,12 +129,12 @@ describe('reputation cache namespaces (step 8.4 D7)', () => {
       breakerResetMs: 1000,
       cache: new UrlCache({ client: redis, hmacKey: ATO_KEY, namespace: 'ato' }),
     });
-    expect((await service.lookup([ip], signal))[0]).toMatchObject({
+    expect((await service.lookup([ip], signal, CTX))[0]).toMatchObject({
       status: 'listed',
       cache: 'miss',
     });
     await new Promise((r) => setTimeout(r, 10));
-    expect((await service.lookup([ip], signal))[0]).toMatchObject({
+    expect((await service.lookup([ip], signal, CTX))[0]).toMatchObject({
       status: 'listed',
       cache: 'hit',
     });

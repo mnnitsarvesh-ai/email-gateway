@@ -300,6 +300,28 @@ describe('stored JSON columns (U16, §3)', () => {
     });
     // Never the detail or the looked-up value.
     expect(JSON.stringify(stored)).not.toContain('l1');
+    // local_feed/2 answers keep scope, gate, effective confidence and trust (step ATP-1 TI6).
+    const [feed] = storedReputation([
+      answer({
+        provider: 'local_feed',
+        status: 'listed',
+        value: 'l2',
+        category: 'phishing',
+        severity: 'critical',
+        detail: 'feed',
+        scope: 'platform',
+        gate: 'suspicious',
+        confidence: 70,
+        trust: 'medium',
+      }),
+    ]);
+    expect(feed).toMatchObject({
+      scope: 'platform',
+      gate: 'suspicious',
+      confidence: 70,
+      trust: 'medium',
+    });
+    expect(feed).not.toHaveProperty('detail');
   });
 
   it('indexes answers by item', () => {

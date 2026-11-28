@@ -59,6 +59,34 @@ const CASEY = `casey@${MS_DOMAIN}`;
 const DREW = `drew@${MS_DOMAIN}`;
 const FOLDER = 'Email Gateway Quarantine';
 const TI_SOURCE = `it-apiclaw-${S}`;
+/** Step ATP-1: feed sources of the run by trust tier (`it-apiclaw-<S>-<trust>[-off]`). */
+const tiSources = new Map<string, bigint>();
+async function tiSource(
+  trust: 'high' | 'medium' | 'low',
+  enabled = true,
+): Promise<{ id: bigint; source: string }> {
+  const key = `${TI_SOURCE}-${trust}${enabled ? '' : '-off'}`;
+  let id = tiSources.get(key);
+  if (id === undefined) {
+    const row = await fx.prisma.threatIntelSource.create({
+      data: {
+        sourceKey: key,
+        displayName: key,
+        format: 'plain_list',
+        url: 'https://feeds.ti-feed.test/lists/plain.txt',
+        config: { format: 'plain_list', indicatorType: 'auto' },
+        trust,
+        removalMode: 'expire_missing',
+        enabled,
+        nextRunAt: new Date(Date.now() + 365 * 86_400_000),
+      },
+      select: { id: true },
+    });
+    id = row.id;
+    tiSources.set(key, id);
+  }
+  return { id, source: `feed:${key}` };
+}
 let scan = 40_000n;
 
 /** A clean journal copy (delivered to the simulator mailboxes) and its revision-0 risk row. */
@@ -142,6 +170,12 @@ beforeEach(async () => {
 afterAll(async () => {
   await fx.prisma.threatIndicator.deleteMany({ where: { source: TI_SOURCE } });
   await fx.prisma.malwareSignature.deleteMany({ where: { source: TI_SOURCE } });
+  if (tiSources.size > 0) {
+    const ids = [...tiSources.values()];
+    await fx.prisma.threatIndicator.deleteMany({ where: { sourceId: { in: ids } } });
+    await fx.prisma.malwareSignature.deleteMany({ where: { sourceId: { in: ids } } });
+    await fx.prisma.threatIntelSource.deleteMany({ where: { id: { in: ids } } });
+  }
   await sims?.stop();
   await fx.cleanup();
 });
@@ -550,7 +584,10 @@ describe('threat-intelligence sweep (C2.2)', () => {
     // The first run starts at the default lookback: older rows are never swept.
     const old = new Date(clock.ms() - 30 * 86_400_000);
     const created = new Date(clock.ms() - 1000);
-    const indicator = (input: {
+    // Step ATP-1: platform rows come from a high-trust feed source (gate malicious at ≥ 80,
+    // capped at 90), organization rows are tenant rows; `listed_at` is the sweep keyset.
+    const high = await tiSource('high');
+    const indicator = async (input: {
       organizationId: bigint | null;
       type: 'url' | 'file_sha256';
       value: string;
@@ -564,13 +601,15 @@ describe('threat-intelligence sweep (C2.2)', () => {
           indicatorType: input.type,
           value: input.value,
           valueSha256: input.valueSha256,
-          source: TI_SOURCE,
+          source: input.organizationId === null ? high.source : TI_SOURCE,
+          sourceId: input.organizationId === null ? high.id : null,
           severity: 'high',
           confidence: input.confidence,
           category: 'phishing',
           firstSeenAt: created,
           lastSeenAt: created,
           createdAt: input.createdAt ?? created,
+          listedAt: input.createdAt ?? created,
         },
       });
     await indicator({
@@ -633,9 +672,12 @@ describe('threat-intelligence sweep (C2.2)', () => {
       data: {
         sha256: sigHash,
         severity: 'high',
-        source: TI_SOURCE,
+        source: high.source,
+        sourceId: high.id,
+        confidence: 90,
         firstSeenAt: clock.now(),
         lastSeenAt: clock.now(),
+        listedAt: clock.now(),
       },
     });
     const third = await sweep().runOnce();
@@ -651,5 +693,206 @@ describe('threat-intelligence sweep (C2.2)', () => {
     expect((await copiesOf(fx, withUrl.message.id))[0]!.remediationState).not.toBe('none');
     expect((await copiesOf(fx, withFile.message.id))[0]!.remediationState).not.toBe('none');
     expect((await copiesOf(fx, withSig.message.id))[0]!.remediationState).not.toBe('none');
+  });
+});
+
+describe('threat-intelligence sweep with the source-trust gate (step ATP-1 TI14)', () => {
+  it('low trust and gated-out rows never claw back; suppressed / disabled-source rows are skipped; a re-listed row (unsuppress, trust raise, re-enable, tenant severity raise) is swept again without a duplicate', async () => {
+    const at = new Date(clock.ms() - 500);
+    const hashes = {
+      low: hex(`ti14-low-${S}`),
+      high: hex(`ti14-high-${S}`),
+      suppressed: hex(`ti14-supp-${S}`),
+      disabled: hex(`ti14-off-${S}`),
+      sig: hex(`ti14-sig-${S}`),
+      lowSig: hex(`ti14-lowsig-${S}`),
+    };
+    await cleanCopy([ALEX], { urlSha256: hashes.low });
+    const highCopy = await cleanCopy([BLAKE], { urlSha256: hashes.high });
+    const suppressedCopy = await cleanCopy([CASEY], { urlSha256: hashes.suppressed });
+    await cleanCopy([DREW], { urlSha256: hashes.disabled });
+    const sigCopy = await cleanCopy([ALEX], { attachmentSha256: hashes.sig });
+    await cleanCopy([BLAKE], { attachmentSha256: hashes.lowSig });
+    const low = await tiSource('low');
+    const high = await tiSource('high');
+    const off = await tiSource('high', false);
+    const row = (
+      key: keyof typeof hashes,
+      source: { id: bigint; source: string },
+      over: Partial<{ status: 'active' | 'suppressed'; confidence: number }> = {},
+    ) =>
+      fx.prisma.threatIndicator.create({
+        data: {
+          organizationId: null,
+          indicatorType: 'url',
+          value: `https://ti14.example/${key}`,
+          valueSha256: hashes[key],
+          source: source.source,
+          sourceId: source.id,
+          severity: 'critical',
+          confidence: over.confidence ?? 100,
+          category: 'phishing',
+          status: over.status ?? 'active',
+          firstSeenAt: at,
+          lastSeenAt: at,
+          listedAt: at,
+        },
+      });
+    const lowRow = await row('low', low);
+    const highRow = await row('high', high);
+    const suppressedRow = await row('suppressed', high, { status: 'suppressed' });
+    const disabledRow = await row('disabled', off);
+    // A tenant CIDR row is ignored like ip (no keys, no facts) and must not stop the sweep.
+    await fx.prisma.threatIndicator.create({
+      data: {
+        organizationId: org.id,
+        indicatorType: 'cidr',
+        value: '198.51.100.0/24',
+        valueSha256: hex(`ti14-cidr-${S}`),
+        source: TI_SOURCE,
+        severity: 'critical',
+        confidence: 100,
+        category: 'other',
+        firstSeenAt: at,
+        lastSeenAt: at,
+        listedAt: at,
+      },
+    });
+    // Signatures: a high-trust feed hash (gate malicious) and a low-trust one (never).
+    const sigRow = await fx.prisma.malwareSignature.create({
+      data: {
+        sha256: hashes.sig,
+        severity: 'high',
+        source: high.source,
+        sourceId: high.id,
+        confidence: 90,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        listedAt: at,
+      },
+    });
+    const lowSigRow = await fx.prisma.malwareSignature.create({
+      data: {
+        sha256: hashes.lowSig,
+        severity: 'critical',
+        source: low.source,
+        sourceId: low.id,
+        confidence: 100,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        listedAt: at,
+      },
+    });
+    const sweep = () =>
+      new TiSweep({
+        prisma: fx.prisma,
+        metrics: null,
+        logger: silent,
+        now: clock.now,
+        config: { batch: 3, maxTargets: 20_000 },
+        cursorPrefix: `it-${S}-ti14:`,
+        organizationIds: fx.organizationIds,
+      });
+    const key = (table: 'threat_indicators' | 'malware_signatures', rowId: bigint) =>
+      clawbackSignalKey(org.id, { source: 'ti', table, rowId });
+    const withKey = async (signalKey: string) =>
+      fx.prisma.apiClawback.count({ where: { organizationId: org.id, signalKey } });
+
+    await sweep().runOnce();
+    expect(await withKey(key('threat_indicators', highRow.id))).toBe(1);
+    expect(await withKey(key('malware_signatures', sigRow.id))).toBe(1);
+    for (const id of [lowRow.id, suppressedRow.id, disabledRow.id]) {
+      expect(await withKey(key('threat_indicators', id))).toBe(0);
+    }
+    expect(await withKey(key('malware_signatures', lowSigRow.id))).toBe(0);
+
+    // Re-listing (the intel-worker sets listed_at = now when a row is active again; the api
+    // when it is unsuppressed): both rows are swept again; the signal key keeps the high row's
+    // clawback single, the unsuppressed row now claws back.
+    clock.advance(2_000);
+    await fx.prisma.threatIndicator.update({
+      where: { id: highRow.id },
+      data: { listedAt: clock.now() },
+    });
+    await fx.prisma.threatIndicator.update({
+      where: { id: suppressedRow.id },
+      data: { status: 'active', listedAt: clock.now() },
+    });
+    await sweep().runOnce();
+    expect(await withKey(key('threat_indicators', highRow.id))).toBe(1);
+    expect(await withKey(key('threat_indicators', suppressedRow.id))).toBe(1);
+    expect(await withKey(key('threat_indicators', disabledRow.id))).toBe(0);
+    // The cursor holds the listed_at position under the unchanged JSON key names.
+    const cursor = await fx.prisma.apiModeCursor.findUniqueOrThrow({
+      where: { name: `it-${S}-ti14:ti:threat_indicators` },
+    });
+    expect(cursor.position).toMatchObject({
+      createdAt: expect.any(String) as string,
+      id: expect.any(String) as string,
+    });
+    expect(
+      new Date((cursor.position as { createdAt: string }).createdAt).getTime(),
+    ).toBeGreaterThanOrEqual(clock.ms());
+
+    // ATP-1 review round 1 (TI14 "its gate result rises"): a tenant row at medium severity is
+    // ineligible; a trust raise of the low source to high, re-enabling the disabled source and
+    // the tenant severity raise make rows eligible — the api re-lists them in the same
+    // transaction (`ThreatIntelSourcesRepository.relistGatedRows`, the tenant update's
+    // `listed_at = now`; the same predicates are applied here) and the next sweep claws back.
+    const tenantHash = hex(`ti14-tenant-${S}`);
+    const tenantCopy = await cleanCopy([CASEY], { urlSha256: tenantHash });
+    const tenantRow = await fx.prisma.threatIndicator.create({
+      data: {
+        organizationId: org.id,
+        indicatorType: 'url',
+        value: 'https://ti14.example/tenant',
+        valueSha256: tenantHash,
+        source: TI_SOURCE,
+        severity: 'medium',
+        confidence: 100,
+        category: 'phishing',
+        firstSeenAt: clock.now(),
+        lastSeenAt: clock.now(),
+        listedAt: clock.now(),
+      },
+    });
+    await sweep().runOnce();
+    expect(await withKey(key('threat_indicators', tenantRow.id))).toBe(0);
+    clock.advance(2_000);
+    const relistAt = clock.now();
+    await fx.prisma.threatIntelSource.update({ where: { id: low.id }, data: { trust: 'high' } });
+    await fx.prisma.threatIntelSource.update({ where: { id: off.id }, data: { enabled: true } });
+    for (const sourceId of [low.id, off.id]) {
+      await fx.prisma.$executeRaw`
+        UPDATE threat_indicators SET listed_at = ${relistAt}
+         WHERE source_id = ${sourceId} AND organization_id IS NULL AND status = 'active'
+           AND severity IN ('high', 'critical')
+           AND indicator_type IN ('url', 'domain', 'file_sha256', 'email')
+           AND confidence >= 80 AND (expires_at IS NULL OR expires_at > ${relistAt})
+           AND listed_at < ${relistAt}`;
+      await fx.prisma.$executeRaw`
+        UPDATE malware_signatures SET listed_at = ${relistAt}
+         WHERE source_id = ${sourceId} AND status = 'active'
+           AND severity IN ('high', 'critical') AND confidence >= 80
+           AND (expires_at IS NULL OR expires_at > ${relistAt}) AND listed_at < ${relistAt}`;
+    }
+    await fx.prisma.threatIndicator.update({
+      where: { id: tenantRow.id },
+      data: { severity: 'high', listedAt: relistAt },
+    });
+    await sweep().runOnce();
+    expect(await withKey(key('threat_indicators', lowRow.id))).toBe(1);
+    expect(await withKey(key('malware_signatures', lowSigRow.id))).toBe(1);
+    expect(await withKey(key('threat_indicators', disabledRow.id))).toBe(1);
+    expect(await withKey(key('threat_indicators', tenantRow.id))).toBe(1);
+    // Already swept rows stay single.
+    expect(await withKey(key('threat_indicators', highRow.id))).toBe(1);
+    expect(await withKey(key('malware_signatures', sigRow.id))).toBe(1);
+
+    await settle(comps, clock);
+    expect((await copiesOf(fx, tenantCopy.message.id))[0]!.remediationState).not.toBe('none');
+    expect((await copiesOf(fx, highCopy.message.id))[0]!.remediationState).not.toBe('none');
+    expect((await copiesOf(fx, suppressedCopy.message.id))[0]!.remediationState).not.toBe('none');
+    expect((await copiesOf(fx, sigCopy.message.id))[0]!.remediationState).not.toBe('none');
   });
 });

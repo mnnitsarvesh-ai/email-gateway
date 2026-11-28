@@ -36,7 +36,8 @@ import { stack } from './support/env';
  * API-mode remediation tables and columns of step API-2 (36-api-mode-remediation.md §3) and the
  * API-mode clawback and report tables and columns of step API-3
  * (37-api-mode-clawback-reporting.md §3) and the API-mode parity and onboarding table and
- * columns of step API-4 (38-api-mode-parity-onboarding.md §3).
+ * columns of step API-4 (38-api-mode-parity-onboarding.md §3) and the threat intelligence tables
+ * and columns of step ATP-1 (39-atp-threat-intelligence.md §3).
  */
 const prisma = new PrismaClient({ datasourceUrl: stack.databaseUrl() });
 
@@ -148,6 +149,9 @@ const NOT_TENANT_OWNED = [
   'provider_egress_ranges',
   // Step API-3 §3.1: the mailbox-worker's durable sweep cursors (platform, no tenant data).
   'api_mode_cursors',
+  // Step ATP-1 §3.1: platform feed sources and their sync runs.
+  'threat_intel_sources',
+  'threat_intel_sync_runs',
 ];
 
 /** Tenant-owned tables whose `organization_id` is nullable (platform-level rows), per D1. */
@@ -159,6 +163,8 @@ const NULLABLE_ORGANIZATION = [
   'login_audit_logs',
   // Step 4.2 §3.4: NULL = a rescan job over every organization.
   'attachment_rescan_jobs',
+  // Step ATP-1 §3.1: NULL = the platform cache generation (plain column, no FK).
+  'threat_intel_generations',
 ];
 
 const TENANT_OWNED = [
@@ -371,17 +377,19 @@ const TENANT_OWNED = [
   'api_mode_org_settings',
   // Step API-4 §3.2: per-domain API-mode scope and onboarding state (organization_id NOT NULL).
   'api_mode_domain_settings',
+  // Step ATP-1 §3.1: indicator cache generations (`platform` with NULL, `org:<id>` per tenant).
+  'threat_intel_generations',
 ];
 
 const ALL_TABLES = [...NOT_TENANT_OWNED, ...TENANT_OWNED];
 
 describe('MySQL schema', () => {
-  it('has exactly the 197 data-model tables plus _prisma_migrations', async () => {
+  it('has exactly the 200 data-model tables plus _prisma_migrations', async () => {
     const rows = await prisma.$queryRaw<{ name: string }[]>`
       SELECT TABLE_NAME AS name FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
-    expect(ALL_TABLES).toHaveLength(197);
-    expect(new Set(ALL_TABLES).size).toBe(197);
+    expect(ALL_TABLES).toHaveLength(200);
+    expect(new Set(ALL_TABLES).size).toBe(200);
     expect(rows.map((r) => r.name).sort()).toEqual([...ALL_TABLES, '_prisma_migrations'].sort());
   });
 
@@ -2144,10 +2152,15 @@ describe('attachment scanning schema (step 4.2, docs/plan/steps/10-attachment-sc
       columnType: 'datetime(3)',
       nullable: 'YES',
     });
-    expect(await uniqueSets('malware_signatures')).toContain('sha256');
+    // Step ATP-1 §3.3 replaced UNIQUE (sha256) by UNIQUE (sha256, source) and added the feed
+    // source and suppressing user references.
+    expect(await uniqueSets('malware_signatures')).toContain('sha256,source');
+    expect(await uniqueSets('malware_signatures')).not.toContain('sha256');
     expect(await indexSets('malware_signatures')).toContain('source,created_at');
     expect(await foreignKeys('malware_signatures')).toEqual([
       { columnName: 'added_by_user_id', referenced: 'users', onDelete: 'SET NULL' },
+      { columnName: 'source_id', referenced: 'threat_intel_sources', onDelete: 'RESTRICT' },
+      { columnName: 'suppressed_by_user_id', referenced: 'users', onDelete: 'SET NULL' },
     ]);
   });
 
@@ -2313,6 +2326,9 @@ describe('URL protection schema (step 4.3, docs/plan/steps/11-url-protection.md 
     expect(await foreignKeys('threat_indicators')).toEqual([
       { columnName: 'added_by_user_id', referenced: 'users', onDelete: 'SET NULL' },
       { columnName: 'organization_id', referenced: 'organizations', onDelete: 'RESTRICT' },
+      // Step ATP-1 §3.2: the feed source and the suppressing user.
+      { columnName: 'source_id', referenced: 'threat_intel_sources', onDelete: 'RESTRICT' },
+      { columnName: 'suppressed_by_user_id', referenced: 'users', onDelete: 'SET NULL' },
     ]);
   });
 
@@ -8295,12 +8311,19 @@ describe('step API-3 API-mode clawback and report schema (37-api-mode-clawback-r
         unique: false,
       },
     });
+    // Step ATP-1 §3.2/§3.3 replaced the sweep keyset (created_at, id) by (listed_at, id).
     await expectIndexes('threat_indicators', {
-      threat_indicators_created_at_id_idx: { columns: ['created_at', 'id'], unique: false },
+      threat_indicators_listed_at_id_idx: { columns: ['listed_at', 'id'], unique: false },
     });
     await expectIndexes('malware_signatures', {
-      malware_signatures_created_at_id_idx: { columns: ['created_at', 'id'], unique: false },
+      malware_signatures_listed_at_id_idx: { columns: ['listed_at', 'id'], unique: false },
     });
+    expect((await indexes('threat_indicators')).has('threat_indicators_created_at_id_idx')).toBe(
+      false,
+    );
+    expect((await indexes('malware_signatures')).has('malware_signatures_created_at_id_idx')).toBe(
+      false,
+    );
     // No backfill: nothing is a report mailbox or has a clawback before API-3 writers run, and
     // the partition registry is unchanged (no new partitioned table).
     expect(Object.keys(PARTITIONED)).toHaveLength(42);
@@ -8899,6 +8922,501 @@ describe('step API-4 API-mode parity and onboarding schema (38-api-mode-parity-o
       await prisma.apiMailbox.deleteMany({ where: { organizationId } });
       await prisma.apiModeConnection.deleteMany({ where: { organizationId } });
       await prisma.providerConnection.deleteMany({ where: { organizationId } });
+      await cleanup();
+    }
+  });
+});
+
+describe('step ATP-1 threat intelligence schema (39-atp-threat-intelligence.md §3)', () => {
+  const foreignKeys = async (table: string) =>
+    prisma.$queryRaw<
+      { columnName: string; referenced: string; onDelete: string; onUpdate: string }[]
+    >`
+      SELECT k.COLUMN_NAME AS columnName, k.REFERENCED_TABLE_NAME AS referenced,
+             r.DELETE_RULE AS onDelete, r.UPDATE_RULE AS onUpdate
+      FROM information_schema.KEY_COLUMN_USAGE k
+      JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+        ON r.CONSTRAINT_SCHEMA = k.TABLE_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+      WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = ${table}
+        AND k.REFERENCED_TABLE_NAME IS NOT NULL
+      ORDER BY k.COLUMN_NAME`;
+
+  const expectColumns = async (
+    table: string,
+    expected: Record<string, [string, string, string | null]>,
+    exact: boolean,
+  ) => {
+    const cols = await columns([table]);
+    if (exact) {
+      expect([...cols.keys()].map((k) => k.split('.')[1]!).sort()).toEqual(
+        Object.keys(expected).sort(),
+      );
+    }
+    for (const [column, [columnType, nullable, columnDefault]] of Object.entries(expected)) {
+      expect(cols.get(`${table}.${column}`), `${table}.${column}`).toMatchObject({
+        columnType,
+        nullable,
+        columnDefault,
+      });
+    }
+  };
+
+  const expectIndexes = async (
+    table: string,
+    expected: Record<string, { columns: string[]; unique: boolean }>,
+    exact: boolean,
+  ) => {
+    const idx = await indexes(table);
+    if (exact) expect([...idx.keys()].sort(), table).toEqual(Object.keys(expected).sort());
+    for (const [name, definition] of Object.entries(expected)) {
+      expect(idx.get(name), name).toEqual(definition);
+    }
+  };
+
+  const SEVERITY = "enum('low','medium','high','critical')";
+  const CATEGORY = "enum('phishing','malware','spam','scam','c2','other')";
+  const USER_SET_NULL = (columnName: string) => ({
+    columnName,
+    referenced: 'users',
+    onDelete: 'SET NULL',
+    onUpdate: 'CASCADE',
+  });
+
+  it('creates threat_intel_sources (§3.1): every column, default off, licence and credential fields, no organization', async () => {
+    const table = 'threat_intel_sources';
+    const counter = ['int unsigned', 'NO', '0'] as [string, string, string | null];
+    await expectColumns(
+      table,
+      {
+        id: ['bigint unsigned', 'NO', null],
+        public_id: ['char(36)', 'NO', null],
+        source_key: ['varchar(40)', 'NO', null],
+        display_name: ['varchar(128)', 'NO', null],
+        description: ['varchar(1000)', 'YES', null],
+        format: ["enum('plain_list','csv','json','stix_taxii','misp_feed')", 'NO', null],
+        url: ['varchar(2048)', 'NO', null],
+        config: ['json', 'NO', null],
+        auth_kind: ["enum('none','header','basic','bearer')", 'NO', 'none'],
+        auth_header_name: ['varchar(64)', 'YES', null],
+        credential_ciphertext: ['text', 'YES', null],
+        credential_key_id: ['varchar(8)', 'YES', null],
+        credential_version: counter,
+        credential_set_at: ['datetime(3)', 'YES', null],
+        trust: ["enum('authoritative','high','medium','low')", 'NO', 'low'],
+        default_confidence: ['tinyint unsigned', 'NO', '50'],
+        default_severity: [SEVERITY, 'NO', 'medium'],
+        default_category: [CATEGORY, 'YES', null],
+        default_ttl_days: ['smallint unsigned', 'YES', null],
+        removal_mode: ["enum('expire_missing','keep_until_expiry')", 'NO', null],
+        schedule_minutes: ['int unsigned', 'NO', '360'],
+        enabled: ['tinyint(1)', 'NO', '0'],
+        status: ["enum('active','deleting')", 'NO', 'active'],
+        rspamd_export: ['tinyint(1)', 'NO', '0'],
+        licence_name: ['varchar(128)', 'YES', null],
+        licence_url: ['varchar(2048)', 'YES', null],
+        terms_note: ['varchar(2000)', 'YES', null],
+        licence_confirmed_at: ['datetime(3)', 'YES', null],
+        licence_confirmed_by_user_id: ['bigint unsigned', 'YES', null],
+        licence_terms_sha256: ['char(64)', 'YES', null],
+        sync_cursor: ['json', 'YES', null],
+        next_run_at: ['datetime(3)', 'YES', null],
+        sync_requested_at: ['datetime(3)', 'YES', null],
+        last_run_id: ['bigint unsigned', 'YES', null],
+        last_success_at: ['datetime(3)', 'YES', null],
+        last_failure_at: ['datetime(3)', 'YES', null],
+        consecutive_failures: ['smallint unsigned', 'NO', '0'],
+        last_error_code: ['varchar(64)', 'YES', null],
+        active_indicator_count: counter,
+        version: ['int unsigned', 'NO', '1'],
+        created_by_user_id: ['bigint unsigned', 'YES', null],
+        updated_by_user_id: ['bigint unsigned', 'YES', null],
+        created_at: ['datetime(3)', 'NO', 'CURRENT_TIMESTAMP(3)'],
+        updated_at: ['datetime(3)', 'NO', null],
+      },
+      true,
+    );
+    await expectIndexes(
+      table,
+      {
+        PRIMARY: { columns: ['id'], unique: true },
+        threat_intel_sources_public_id_key: { columns: ['public_id'], unique: true },
+        threat_intel_sources_source_key_key: { columns: ['source_key'], unique: true },
+        threat_intel_sources_enabled_status_next_run_at_idx: {
+          columns: ['enabled', 'status', 'next_run_at'],
+          unique: false,
+        },
+        // MySQL's own indexes of the three user references.
+        threat_intel_sources_licence_confirmed_by_user_id_fkey: {
+          columns: ['licence_confirmed_by_user_id'],
+          unique: false,
+        },
+        threat_intel_sources_created_by_user_id_fkey: {
+          columns: ['created_by_user_id'],
+          unique: false,
+        },
+        threat_intel_sources_updated_by_user_id_fkey: {
+          columns: ['updated_by_user_id'],
+          unique: false,
+        },
+      },
+      true,
+    );
+    expect(await foreignKeys(table)).toEqual([
+      USER_SET_NULL('created_by_user_id'),
+      USER_SET_NULL('licence_confirmed_by_user_id'),
+      USER_SET_NULL('updated_by_user_id'),
+    ]);
+    expect(PARTITIONED[table]).toBeUndefined();
+  });
+
+  it('creates threat_intel_sync_runs (§3.1): counters, CASCADE with the source, three indexes', async () => {
+    const table = 'threat_intel_sync_runs';
+    const counter = ['int unsigned', 'NO', '0'] as [string, string, string | null];
+    await expectColumns(
+      table,
+      {
+        id: ['bigint unsigned', 'NO', null],
+        source_id: ['bigint unsigned', 'NO', null],
+        trigger: ["enum('schedule','manual','retry')", 'NO', null],
+        requested_by_user_id: ['bigint unsigned', 'YES', null],
+        status: ["enum('running','succeeded','partial','failed','cancelled')", 'NO', null],
+        started_at: ['datetime(3)', 'NO', null],
+        finished_at: ['datetime(3)', 'YES', null],
+        duration_ms: ['int unsigned', 'YES', null],
+        http_status: ['smallint unsigned', 'YES', null],
+        bytes_downloaded: ['bigint unsigned', 'NO', '0'],
+        pages: counter,
+        entries_total: counter,
+        entries_accepted: counter,
+        entries_rejected: counter,
+        inserted: counter,
+        updated: counter,
+        unchanged: counter,
+        reactivated: counter,
+        removed: counter,
+        rejected_by_reason: ['json', 'YES', null],
+        error_code: ['varchar(64)', 'YES', null],
+        warnings: ['json', 'YES', null],
+        created_at: ['datetime(3)', 'NO', 'CURRENT_TIMESTAMP(3)'],
+      },
+      true,
+    );
+    await expectIndexes(
+      table,
+      {
+        PRIMARY: { columns: ['id'], unique: true },
+        threat_intel_sync_runs_source_id_started_at_idx: {
+          columns: ['source_id', 'started_at'],
+          unique: false,
+        },
+        threat_intel_sync_runs_started_at_idx: { columns: ['started_at'], unique: false },
+        threat_intel_sync_runs_status_started_at_idx: {
+          columns: ['status', 'started_at'],
+          unique: false,
+        },
+        threat_intel_sync_runs_requested_by_user_id_fkey: {
+          columns: ['requested_by_user_id'],
+          unique: false,
+        },
+      },
+      true,
+    );
+    expect(await foreignKeys(table)).toEqual([
+      USER_SET_NULL('requested_by_user_id'),
+      {
+        columnName: 'source_id',
+        referenced: 'threat_intel_sources',
+        onDelete: 'CASCADE',
+        onUpdate: 'CASCADE',
+      },
+    ]);
+    expect(PARTITIONED[table]).toBeUndefined();
+  });
+
+  it('creates threat_intel_generations (§3.1) with the platform row and no foreign key', async () => {
+    const table = 'threat_intel_generations';
+    await expectColumns(
+      table,
+      {
+        scope_key: ['varchar(32)', 'NO', null],
+        organization_id: ['bigint unsigned', 'YES', null],
+        generation: ['bigint unsigned', 'NO', null],
+        updated_at: ['datetime(3)', 'NO', 'CURRENT_TIMESTAMP(3)'],
+      },
+      true,
+    );
+    await expectIndexes(
+      table,
+      {
+        PRIMARY: { columns: ['scope_key'], unique: true },
+        threat_intel_generations_organization_id_idx: {
+          columns: ['organization_id'],
+          unique: false,
+        },
+      },
+      true,
+    );
+    expect(await foreignKeys(table)).toEqual([]);
+    // The migration inserted ('platform', NULL, 1); writers only ever increase it.
+    const platform = await prisma.threatIntelGeneration.findUniqueOrThrow({
+      where: { scopeKey: 'platform' },
+    });
+    expect(platform.organizationId).toBeNull();
+    expect(platform.generation).toBeGreaterThanOrEqual(1n);
+    expect(PARTITIONED[table]).toBeUndefined();
+    // No new partitioned table (§3).
+    expect(Object.keys(PARTITIONED)).toHaveLength(42);
+  });
+
+  it('evolves threat_indicators and malware_signatures (§3.2, §3.3): columns, cidr, keys, indexes', async () => {
+    const common: Record<string, [string, string, string | null]> = {
+      source_id: ['bigint unsigned', 'YES', null],
+      status: ["enum('active','suppressed')", 'NO', 'active'],
+      suppressed_at: ['datetime(3)', 'YES', null],
+      suppressed_by_user_id: ['bigint unsigned', 'YES', null],
+      suppression_reason: ['varchar(512)', 'YES', null],
+      tags: ['json', 'YES', null],
+      listed_at: ['datetime(3)', 'NO', 'CURRENT_TIMESTAMP(3)'],
+      hit_count: ['int unsigned', 'NO', '0'],
+      last_hit_at: ['datetime(3)', 'YES', null],
+      external_id: ['varchar(128)', 'YES', null],
+    };
+    await expectColumns(
+      'threat_indicators',
+      {
+        ...common,
+        indicator_type: ["enum('ip','domain','url','email','file_sha256','cidr')", 'NO', null],
+        confidence: ['tinyint unsigned', 'NO', null],
+      },
+      false,
+    );
+    await expectColumns(
+      'malware_signatures',
+      { ...common, confidence: ['tinyint unsigned', 'NO', '100'] },
+      false,
+    );
+    for (const table of ['threat_indicators', 'malware_signatures']) {
+      await expectIndexes(
+        table,
+        {
+          [`${table}_source_id_last_seen_at_idx`]: {
+            columns: ['source_id', 'last_seen_at'],
+            unique: false,
+          },
+          [`${table}_source_id_external_id_idx`]: {
+            columns: ['source_id', 'external_id'],
+            unique: false,
+          },
+          [`${table}_listed_at_id_idx`]: { columns: ['listed_at', 'id'], unique: false },
+          [`${table}_suppressed_by_user_id_fkey`]: {
+            columns: ['suppressed_by_user_id'],
+            unique: false,
+          },
+        },
+        false,
+      );
+      expect((await indexes(table)).has(`${table}_created_at_id_idx`), table).toBe(false);
+    }
+    // Lookup and uniqueness keys kept (threat_indicators) and replaced (malware_signatures).
+    await expectIndexes(
+      'threat_indicators',
+      {
+        threat_indicators_indicator_type_value_sha256_idx: {
+          columns: ['indicator_type', 'value_sha256'],
+          unique: false,
+        },
+        threat_indicators_org_scope_source_indicator_type_value_sha2_key: {
+          columns: ['org_scope', 'source', 'indicator_type', 'value_sha256'],
+          unique: true,
+        },
+      },
+      false,
+    );
+    await expectIndexes(
+      'malware_signatures',
+      { malware_signatures_sha256_source_key: { columns: ['sha256', 'source'], unique: true } },
+      false,
+    );
+    expect((await indexes('malware_signatures')).has('malware_signatures_sha256_key')).toBe(false);
+  });
+
+  it('keeps one hash row per source, RESTRICTs a source with rows, cascades runs, SET NULLs users, bumps generations', async () => {
+    const { suffix, ids, cleanup } = await scratchOrganizations(1);
+    const organizationId = ids[0]!;
+    const sha256 = randomUUID().replaceAll('-', '').padEnd(64, '0');
+    const scopeKey = `org:${organizationId}`;
+    let sourceId: bigint | undefined;
+    try {
+      const user = await prisma.user.create({
+        data: { organizationId, email: `it-ti-${suffix}@example.test`, displayName: 'TI test' },
+      });
+      const source = await prisma.threatIntelSource.create({
+        data: {
+          sourceKey: `it-ti-${suffix}`,
+          displayName: 'Schema test feed',
+          format: 'plain_list',
+          url: 'https://feeds.ti-feed.test/lists/plain.txt',
+          config: { indicatorType: 'domain' },
+          removalMode: 'expire_missing',
+          licenceConfirmedByUserId: user.id,
+          createdByUserId: user.id,
+          updatedByUserId: user.id,
+        },
+      });
+      sourceId = source.id;
+      // D2 / TI-I5: disabled, low trust, no credential by default.
+      expect(source).toMatchObject({
+        enabled: false,
+        trust: 'low',
+        status: 'active',
+        authKind: 'none',
+        credentialCiphertext: null,
+        credentialVersion: 0,
+        defaultConfidence: 50,
+        defaultSeverity: 'medium',
+        scheduleMinutes: 360,
+        rspamdExport: false,
+        consecutiveFailures: 0,
+        activeIndicatorCount: 0,
+        version: 1,
+      });
+      expect(source.publicId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
+      await expect(
+        prisma.threatIntelSource.create({
+          data: {
+            sourceKey: `it-ti-${suffix}`,
+            displayName: 'Duplicate key',
+            format: 'csv',
+            url: 'https://feeds.ti-feed.test/csv/feed.csv',
+            config: {},
+            removalMode: 'expire_missing',
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      const now = new Date();
+      // One row per (hash, source): an analyst row and a feed row of the same hash coexist.
+      const analyst = await prisma.malwareSignature.create({
+        data: { sha256, severity: 'high', source: 'analyst', firstSeenAt: now, lastSeenAt: now },
+      });
+      expect(analyst).toMatchObject({ confidence: 100, status: 'active', hitCount: 0, tags: null });
+      await prisma.malwareSignature.create({
+        data: {
+          sha256,
+          severity: 'critical',
+          source: `feed:${source.sourceKey}`,
+          sourceId: source.id,
+          confidence: 70,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          externalId: 'indicator--it-ti',
+          tags: ['tlp:green'],
+          suppressedByUserId: user.id,
+          suppressedAt: now,
+          status: 'suppressed',
+          suppressionReason: 'schema test',
+        },
+      });
+      await expect(
+        prisma.malwareSignature.create({
+          data: { sha256, severity: 'low', source: 'analyst', firstSeenAt: now, lastSeenAt: now },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+      expect(await prisma.malwareSignature.count({ where: { sha256 } })).toBe(2);
+
+      // A feed indicator of the new cidr type, and a tenant indicator (organization scope).
+      const cidr = await prisma.threatIndicator.create({
+        data: {
+          indicatorType: 'cidr',
+          value: '198.51.100.0/24',
+          valueSha256: sha256,
+          source: `feed:${source.sourceKey}`,
+          sourceId: source.id,
+          severity: 'high',
+          confidence: 90,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          suppressedByUserId: user.id,
+        },
+      });
+      expect(cidr).toMatchObject({ status: 'active', hitCount: 0, lastHitAt: null });
+      expect(cidr.listedAt).toBeInstanceOf(Date);
+      await prisma.threatIndicator.create({
+        data: {
+          organizationId,
+          indicatorType: 'domain',
+          value: `tenant-only-${suffix}.ti-feed.test`,
+          valueSha256: sha256,
+          source: 'tenant',
+          severity: 'high',
+          confidence: 100,
+          firstSeenAt: now,
+          lastSeenAt: now,
+        },
+      });
+
+      const run = await prisma.threatIntelSyncRun.create({
+        data: {
+          sourceId: source.id,
+          trigger: 'manual',
+          requestedByUserId: user.id,
+          status: 'running',
+          startedAt: now,
+        },
+      });
+      expect(run).toMatchObject({ inserted: 0, removed: 0, bytesDownloaded: 0n, warnings: null });
+
+      // Generation bump (TI9): insert-or-increment inside the writer's transaction.
+      for (let i = 0; i < 2; i += 1) {
+        await prisma.$executeRaw`
+          INSERT INTO threat_intel_generations (scope_key, organization_id, generation, updated_at)
+          VALUES (${scopeKey}, ${organizationId}, 1, NOW(3))
+          ON DUPLICATE KEY UPDATE generation = generation + 1, updated_at = NOW(3)`;
+      }
+      expect(
+        (await prisma.threatIntelGeneration.findUniqueOrThrow({ where: { scopeKey } })).generation,
+      ).toBe(2n);
+
+      // RESTRICT: a source with indicator or hash rows cannot be deleted.
+      await expect(
+        prisma.$executeRaw`DELETE FROM threat_intel_sources WHERE id = ${source.id}`,
+      ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+      await prisma.threatIndicator.deleteMany({ where: { sourceId: source.id } });
+      await expect(
+        prisma.$executeRaw`DELETE FROM threat_intel_sources WHERE id = ${source.id}`,
+      ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+
+      // SET NULL: deleting the user clears every user reference, the rows stay.
+      await prisma.user.delete({ where: { id: user.id } });
+      expect(
+        await prisma.threatIntelSource.findUniqueOrThrow({ where: { id: source.id } }),
+      ).toMatchObject({
+        licenceConfirmedByUserId: null,
+        createdByUserId: null,
+        updatedByUserId: null,
+      });
+      expect(
+        (await prisma.threatIntelSyncRun.findUniqueOrThrow({ where: { id: run.id } }))
+          .requestedByUserId,
+      ).toBeNull();
+      expect(
+        (await prisma.malwareSignature.findFirstOrThrow({ where: { sourceId: source.id } }))
+          .suppressedByUserId,
+      ).toBeNull();
+
+      // CASCADE: once its rows are purged, deleting the source removes its runs.
+      await prisma.malwareSignature.deleteMany({ where: { sourceId: source.id } });
+      await prisma.threatIntelSource.delete({ where: { id: source.id } });
+      sourceId = undefined;
+      expect(await prisma.threatIntelSyncRun.count({ where: { id: run.id } })).toBe(0);
+    } finally {
+      await prisma.malwareSignature.deleteMany({ where: { sha256 } });
+      if (sourceId !== undefined) {
+        await prisma.threatIndicator.deleteMany({ where: { sourceId } });
+        await prisma.threatIntelSource.deleteMany({ where: { id: sourceId } });
+      }
+      await prisma.threatIntelGeneration.deleteMany({ where: { scopeKey } });
+      await prisma.user.deleteMany({ where: { organizationId } });
       await cleanup();
     }
   });

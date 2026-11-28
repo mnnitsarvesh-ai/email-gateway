@@ -24,6 +24,17 @@ const indicatorSelect = {
   createdAt: true,
   updatedAt: true,
   addedBy: { select: { publicId: true } },
+  // Step ATP-1 (§3.2): confidence, source reference, status, tags, listing and sightings.
+  confidence: true,
+  sourceId: true,
+  status: true,
+  suppressedAt: true,
+  suppressionReason: true,
+  tags: true,
+  listedAt: true,
+  hitCount: true,
+  lastHitAt: true,
+  intelSource: { select: { publicId: true, trust: true } },
 } satisfies Prisma.ThreatIndicatorSelect;
 
 export type ThreatIndicatorRow = Prisma.ThreatIndicatorGetPayload<{
@@ -39,6 +50,7 @@ export interface NewThreatIndicator {
   reason: string;
   expiresAt: Date | null;
   addedByUserId: bigint;
+  tags: string[];
   now: Date;
 }
 
@@ -57,8 +69,11 @@ export class InconsistentIndicatorReadError extends Error {
 /** The largest BigInt Prisma binds (signed 64-bit); `threat_indicators.id` never reaches it. */
 const PRISMA_MAX_BIGINT = 9_223_372_036_854_775_807n;
 
-/** Indicator types the API manages; `email` / `file_sha256` rows are never listed or touched. */
-const MANAGED_TYPES: ThreatIndicatorType[] = ['url', 'domain', 'ip'];
+/**
+ * Indicator types the API manages; `email` / `file_sha256` rows are never listed or touched.
+ * Step ATP-1 TI2 adds `cidr`.
+ */
+const MANAGED_TYPES: ThreatIndicatorType[] = ['url', 'domain', 'ip', 'cidr'];
 
 /**
  * The platform threat-indicator catalog: rows of `threat_indicators` with `organization_id` NULL
@@ -72,13 +87,19 @@ const MANAGED_TYPES: ThreatIndicatorType[] = ['url', 'domain', 'ip'];
 export class ThreatIndicatorsRepository {
   constructor(private readonly reader: PrismaReadService) {}
 
-  /** Newest first (id descending), below `beforeId`, optionally one type, source or value hash. */
+  /**
+   * Newest first (id descending), below `beforeId`, optionally one type, source, value hash, feed
+   * source (`sourcePublicId`), status or minimum confidence. Platform rows only (tenant rows never).
+   */
   list(page: {
     take: number;
     beforeId?: bigint;
     type?: ThreatIndicatorType;
     source?: string;
     valueSha256?: string;
+    sourcePublicId?: string;
+    status?: 'active' | 'suppressed';
+    minConfidence?: number;
   }): Promise<ThreatIndicatorRow[]> {
     return this.reader.client.threatIndicator.findMany({
       where: {
@@ -87,6 +108,11 @@ export class ThreatIndicatorsRepository {
         ...(page.beforeId !== undefined && { id: { lt: page.beforeId } }),
         ...(page.source !== undefined && { source: page.source }),
         ...(page.valueSha256 !== undefined && { valueSha256: page.valueSha256 }),
+        ...(page.sourcePublicId !== undefined && {
+          intelSource: { publicId: page.sourcePublicId },
+        }),
+        ...(page.status !== undefined && { status: page.status }),
+        ...(page.minConfidence !== undefined && { confidence: { gte: page.minConfidence } }),
       },
       select: indicatorSelect,
       orderBy: { id: 'desc' },
@@ -167,6 +193,8 @@ export class ThreatIndicatorsRepository {
         addedByUserId: input.addedByUserId,
         firstSeenAt: input.now,
         lastSeenAt: input.now,
+        listedAt: input.now,
+        ...(input.tags.length > 0 && { tags: input.tags }),
       },
       select: indicatorSelect,
     });
@@ -175,5 +203,38 @@ export class ThreatIndicatorsRepository {
   /** Hard delete (the audit row keeps the before-image). */
   async remove(tx: Client, id: bigint): Promise<void> {
     await tx.threatIndicator.delete({ where: { id }, select: { id: true } });
+  }
+
+  /**
+   * Step ATP-1 TI13: suppress (status `suppressed`, reason, user, time) or unsuppress (status
+   * `active`, suppression cleared, `listed_at = now` so the API-mode sweep sees it again). A sync
+   * never changes `status`.
+   */
+  setStatus(
+    tx: Client,
+    id: bigint,
+    change:
+      | { status: 'suppressed'; reason: string; userId: bigint; now: Date }
+      | { status: 'active'; now: Date },
+  ): Promise<ThreatIndicatorRow> {
+    return tx.threatIndicator.update({
+      where: { id },
+      data:
+        change.status === 'suppressed'
+          ? {
+              status: 'suppressed',
+              suppressedAt: change.now,
+              suppressedByUserId: change.userId,
+              suppressionReason: change.reason,
+            }
+          : {
+              status: 'active',
+              suppressedAt: null,
+              suppressedByUserId: null,
+              suppressionReason: null,
+              listedAt: change.now,
+            },
+      select: indicatorSelect,
+    });
   }
 }

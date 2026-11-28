@@ -62,7 +62,7 @@ beforeAll(async () => {
   repository.addFeed('domain', 'evil-site.test', 'high', 'phishing');
   const runtime = buildUrlRuntime(config, {
     redis: redis,
-    feedQuery: (kind, hashes) => repository.feedRows(kind, hashes),
+    feedQuery: repository.feedQuery,
     metrics: new ClickMetrics(new MetricsService({ service: 'e2e-runtime' })),
   });
   (runtime as { fetcher: unknown }).fetcher = {

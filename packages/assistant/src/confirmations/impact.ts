@@ -3350,6 +3350,82 @@ const API_MODE_TEMPLATES: Readonly<Record<string, Template>> = {
     ],
     reversible: true,
   }),
+  // Step ATP-1 (design note 39 §5, TI4): the organization's own threat indicators.
+  ThreatIntelIndicatorsController_add_v1: (ctx) => ({
+    title: 'Add threat indicator',
+    action: `Adds the ${text(ctx.body.type) ?? 'indicator'} ${quoted(ctx.body.value, '?')} to your organization’s threat indicators.`,
+    target: [...target('Type', ctx.body.type), ...target('Value', ctx.body.value, true)],
+    changes: [
+      ...change('Severity', undefined, ctx.body.severity),
+      ...change('Confidence', undefined, ctx.body.confidence),
+      ...change('Category', undefined, ctx.body.category),
+      ...change('Expires at', undefined, expiryText(ctx.body.expiresAt)),
+      ...change('Reason', undefined, ctx.body.reason),
+    ],
+    impact: [
+      ctx.body.severity === 'high' || ctx.body.severity === 'critical'
+        ? 'Your next scans and clicks treat matching mail and links as malicious (only your organization).'
+        : 'Your next scans and clicks mark matching mail and links as suspicious (only your organization).',
+    ],
+    reversible: true,
+  }),
+  ThreatIntelIndicatorsController_bulkAdd_v1: (ctx) => {
+    const entries = Array.isArray(ctx.body.entries) ? ctx.body.entries : [];
+    const blocking = entries.filter(
+      (e) =>
+        typeof e === 'object' &&
+        e !== null &&
+        ((e as { severity?: unknown }).severity === 'high' ||
+          (e as { severity?: unknown }).severity === 'critical'),
+    ).length;
+    return {
+      title: 'Add threat indicators in bulk',
+      action: `Adds ${plural(entries.length, 'indicator')} to your organization’s threat indicators (existing and invalid entries are skipped).`,
+      target: target('Entries', entries.length),
+      changes: [...change('Blocking entries (high/critical)', undefined, blocking)],
+      impact: [
+        `${plural(blocking, 'entry')} can make matching mail and links malicious for your organization.`,
+      ],
+      warnings: ['A wrong bulk paste can block legitimate mail for your whole organization.'],
+      reversible: true,
+    };
+  },
+  ThreatIntelIndicatorsController_update_v1: (ctx) => ({
+    title: 'Change threat indicator',
+    action: `Changes your organization’s ${text(ctx.snap.type) ?? 'threat'} indicator shown.`,
+    target: [
+      ...target('Indicator', ctx.args.id),
+      ...target('Type', ctx.snap.type),
+      ...target('Value', ctx.snap.value, true),
+    ],
+    changes: [
+      ...change('Severity', ctx.snap.severity ?? null, ctx.body.severity),
+      ...change('Confidence', ctx.snap.confidence ?? null, ctx.body.confidence),
+      ...change('Category', ctx.snap.category ?? null, ctx.body.category),
+      ...change(
+        'Expires at',
+        ctx.snap.expiresAt ?? null,
+        ctx.body.expiresAt === undefined ? undefined : expiryText(ctx.body.expiresAt),
+      ),
+      ...change('Reason', undefined, ctx.body.reason),
+    ],
+    impact: ['Your next scans and clicks use the changed indicator (only your organization).'],
+    reversible: true,
+  }),
+  ThreatIntelIndicatorsController_remove_v1: (ctx) => ({
+    title: 'Delete threat indicator',
+    action: `Deletes your organization’s ${text(ctx.snap.type) ?? 'threat'} indicator shown.`,
+    target: [
+      ...target('Indicator', ctx.args.id),
+      ...target('Type', ctx.snap.type),
+      ...target('Value', ctx.snap.value, true),
+      ...target('Severity', ctx.snap.severity),
+    ],
+    changes: [...change('Threat indicator', 'listed', 'deleted')],
+    impact: ['Matching mail and links are no longer flagged by it for your organization.'],
+    warnings: [UNDO_REMOVE('indicator')],
+    reversible: false,
+  }),
   // Step API-4 (design note 38 B6, B10): the mailbox scope of an API-mode domain.
   ApiModeOnboardingController_putScope_v1: (ctx) => {
     const scope = (ctx.body.scope ?? {}) as { kind?: unknown; departmentIds?: unknown };

@@ -6,6 +6,7 @@
  * `assistant:use` (every role but `mailbox_user`) and `assistant:configure`; step API-1
  * `remediation:read` (the read set, domain_admin, security_analyst) and `remediation:write`
  * (organization_admin, security_analyst); step API-3 `remediation:purge` (organization_admin,
+ * security_analyst); step ATP-1 `threat_intel:manage` (super_admin, organization_admin,
  * security_analyst).
  */
 export const SYSTEM_ROLE_KEYS = [
@@ -84,6 +85,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'quarantine:download',
     'quarantine:self',
     'threat_intel:read',
+    'threat_intel:manage',
     'billing:read',
     'delivery:suppression_manage',
     'webhook:read',
@@ -182,6 +184,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'quarantine:download',
     'quarantine:self',
     'threat_intel:read',
+    'threat_intel:manage',
     'billing:read',
     'delivery:suppression_manage',
     'webhook:read',
@@ -249,6 +252,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'quarantine:reject',
     'quarantine:manage',
     'threat_intel:read',
+    'threat_intel:manage',
     'webhook:read',
     'message:reveal',
     'archive:search',

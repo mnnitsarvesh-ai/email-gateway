@@ -5,7 +5,7 @@ import {
   Module,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import { RedisService } from '@email-gateway/common';
+import { PrismaService, RedisService } from '@email-gateway/common';
 import type { Logger } from '@email-gateway/logger';
 import { CLICK_DB_TX_MAX_WAIT_MS, type ClickConfig } from '../config';
 import { ClickController } from '../http/click.controller';
@@ -15,6 +15,7 @@ import { ClickService } from './click.service';
 import { ClickEventWriter } from './event-writer';
 import { RateLimiter } from './rate-limiter';
 import { Rechecker } from './recheck';
+import { createClickIntel } from './intel';
 import { buildUrlRuntime, type UrlRuntime } from './url-runtime';
 
 export const CLICK_CONFIG = Symbol('CLICK_CONFIG');
@@ -56,13 +57,18 @@ export class ClickModule {
         { provide: ClickRepository, useClass: PrismaClickRepository },
         {
           provide: URL_RUNTIME,
-          inject: [RedisService, ClickRepository, ClickMetrics],
-          useFactory: (redis: RedisService, repository: ClickRepository, metrics: ClickMetrics) =>
-            buildUrlRuntime(config, {
+          inject: [RedisService, PrismaService, ClickMetrics],
+          useFactory: (redis: RedisService, prisma: PrismaService, metrics: ClickMetrics) => {
+            // Threat intelligence through the shared repository on the gateway_click account
+            // and the generation-invalidated cache (step ATP-1 TI9).
+            const intel = createClickIntel({ config, prisma, redis: redis.client, metrics });
+            return buildUrlRuntime(config, {
               redis: redis.client,
-              feedQuery: (kind, hashes) => repository.feedRows(kind, hashes),
+              feedQuery: intel.feedQuery,
+              intelThresholds: intel.thresholds,
               metrics,
-            }),
+            });
+          },
         },
         {
           provide: RateLimiter,

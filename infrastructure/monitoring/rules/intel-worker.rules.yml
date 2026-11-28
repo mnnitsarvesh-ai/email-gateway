@@ -1,0 +1,97 @@
+# Threat-intelligence alerts (step ATP-1 TI17, docs/plan/steps/39-atp-threat-intelligence.md;
+# docs/deployment/intel-worker.md). Series: the intel-worker (ti_source_* gauges refreshed from
+# MySQL by every replica, hence `max by (source)`; ti_sync_* and ti_sightings_* counters of the
+# replica that ran the job; `source` = the bounded source_key), the consumers' lookup counter
+# ti_lookup_total{consumer,result} (email-worker, click-service, ato-worker) and the scrape health
+# (`up`) of the job intel-worker (prometheus.yml). Every alert links its section of
+# docs/runbooks/threat-intelligence.md.
+# Validate with `promtool check rules` and
+# `promtool test rules tests/intel-worker.rules.test.yml`.
+groups:
+  - name: intel-worker
+    rules:
+      - alert: IntelWorkerDown
+        # Feeds stop syncing (indicators age out by expiry only), sightings are not flushed and
+        # the optional Rspamd map is not served. Mail keeps flowing: lookups read MySQL.
+        expr: up{job="intel-worker"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: intel-worker instance down
+          description: >-
+            An intel-worker instance has not answered its scrape for 5 minutes. With every replica
+            down no feed source syncs, sync_requested_at stays pending, sighting buckets are not
+            flushed (they expire after 3 days) and the Rspamd host map (when enabled) is not
+            served.
+          runbook_url: docs/runbooks/threat-intelligence.md#intelworkerdown
+      - alert: TiFeedSyncFailing
+        expr: max by (source) (ti_source_consecutive_failures) >= 3
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Threat-intelligence source {{ $labels.source }} keeps failing'
+          description: >-
+            The last {{ $value }} sync runs of source {{ $labels.source }} failed (http_status,
+            auth_error, timeout, blocked, credential_unavailable, …: see last_error_code and the
+            sync-run history in the portal). Its indicators stay as last synced; no removals and
+            no cursor advance happen while it fails.
+          runbook_url: docs/runbooks/threat-intelligence.md#tifeedsyncfailing
+      - alert: TiFeedStale
+        # 1 when an enabled source had no successful sync within 3 × its schedule.
+        expr: max by (source) (ti_source_stale) == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Threat-intelligence source {{ $labels.source }} is stale'
+          description: >-
+            Source {{ $labels.source }} has had no successful (succeeded or partial) sync within
+            three times its schedule. Check the scheduler leader (ti_leader{job="scheduler"}), the
+            source's failures and the egress path (proxy, allowed hosts, DNS).
+          runbook_url: docs/runbooks/threat-intelligence.md#tifeedstale
+      - alert: TiFeedRemovalGuard
+        # A complete snapshot would have removed more than TI_MAX_REMOVAL_PERCENT of the source's
+        # active rows: removals were skipped and the run ended partial (TI3).
+        expr: sum by (source) (increase(ti_sync_warnings_total{warning="removal_guard"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Mass removal refused for source {{ $labels.source }}'
+          description: >-
+            A sync of {{ $labels.source }} in the last hour listed far fewer entries than the
+            source holds (more than TI_MAX_REMOVAL_PERCENT would have expired), so nothing was
+            removed. Either the feed was truncated or broken (keep the guard) or it really shrank
+            (raise the limit temporarily or disable and re-enable the source).
+          runbook_url: docs/runbooks/threat-intelligence.md#tifeedremovalguard
+      - alert: TiLookupErrors
+        # A lookup error never yields a clean verdict (url.reputation_unavailable / attempt
+        # failure), so a high rate degrades scanning and clicks.
+        expr: >-
+          sum by (consumer) (rate(ti_lookup_total{result="error"}[10m]))
+          / sum by (consumer) (rate(ti_lookup_total[10m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Indicator lookups of {{ $labels.consumer }} failing above 5 %'
+          description: >-
+            More than 5 % of the threat-intelligence lookups of {{ $labels.consumer }} failed for 10
+            minutes (MySQL errors or inconsistent reads; a Redis failure alone is a bypass, not an
+            error). Affected URLs are scored reputation_unavailable and attachments retried.
+          runbook_url: docs/runbooks/threat-intelligence.md#tilookuperrors
+      - alert: TiSightingsFlushFailing
+        expr: >-
+          sum(increase(ti_sightings_flush_total{result="failed"}[30m])) > 0
+          unless sum(increase(ti_sightings_flush_total{result="succeeded"}[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sightings flush failing
+          description: >-
+            The sightings leader has not flushed successfully for 30 minutes while flushes failed
+            (Redis or MySQL errors). Hit counts in the portal fall behind; buckets older than
+            3 days are lost (counts are approximate by design).
+          runbook_url: docs/runbooks/threat-intelligence.md#tisightingsflushfailing

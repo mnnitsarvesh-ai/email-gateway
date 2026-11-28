@@ -334,7 +334,7 @@ async function main(): Promise<void> {
                   open: () => Promise.reject(new Error('unused')),
                 },
                 settings,
-                settingsVersion: 'attachment-map/1;p=000000000000;t=none',
+                settingsVersion: 'attachment-map/2;p=000000000000;t=none',
               };
               const t = performance.now();
               const outcome = await engine.scan(ctx, AbortSignal.timeout(180_000));

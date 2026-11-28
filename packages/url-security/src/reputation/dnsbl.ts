@@ -11,6 +11,7 @@ import {
   THREAT_CATEGORIES,
   type ProviderAnswer,
   type ReputationItem,
+  type ReputationLookupContext,
   type ReputationProvider,
   type ThreatCategory,
 } from './types';
@@ -134,7 +135,12 @@ export class DnsblProvider implements ReputationProvider {
     );
   }
 
-  async lookup(items: readonly ReputationItem[], signal: AbortSignal): Promise<ProviderAnswer[]> {
+  /** The lookup context is not used (no tenant data). */
+  async lookup(
+    items: readonly ReputationItem[],
+    signal: AbortSignal,
+    _context?: ReputationLookupContext,
+  ): Promise<ProviderAnswer[]> {
     return mapLimit(
       items,
       Math.max(1, Math.ceil((this.options.concurrency ?? 16) / 2)),

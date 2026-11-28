@@ -1,4 +1,10 @@
-/** Reputation provider contract (docs/plan/steps/11-url-protection.md U6). */
+import type { TiGate, TiScope, TiTrustTier } from '@email-gateway/security-contracts';
+
+/**
+ * Reputation provider contract (docs/plan/steps/11-url-protection.md U6; step ATP-1
+ * docs/plan/steps/39-atp-threat-intelligence.md TI6: gated local-feed answers and the lookup
+ * context).
+ */
 
 export const REPUTATION_KINDS = ['url', 'domain', 'ip'] as const;
 export type ReputationKind = (typeof REPUTATION_KINDS)[number];
@@ -29,6 +35,24 @@ export interface ProviderAnswer {
   severity: ThreatSeverity | null;
   /** Bounded token (DETAIL_PATTERN) or null. */
   detail: string | null;
+  /** `local_feed/2` only (TI6): which rows decided — the platform's or the organization's own. */
+  scope?: TiScope;
+  /** `local_feed/2` only (TI5): the gate of the deciding row. */
+  gate?: TiGate;
+  /** `local_feed/2` only: the effective confidence (0–100) of the deciding row. */
+  confidence?: number;
+  /** `local_feed/2` only, platform answers: the trust tier of the deciding row. */
+  trust?: TiTrustTier;
+}
+
+/**
+ * The context of one lookup (TI6, TI-I3). `organizationId` comes from the authenticated context or
+ * the worker's own message context, never from a client header; null = platform rows only.
+ * `local_feed/2` passes it to its query (tenant rows of that organization); other providers
+ * ignore it.
+ */
+export interface ReputationLookupContext {
+  organizationId: bigint | null;
 }
 
 export interface ReputationProvider {
@@ -41,7 +65,11 @@ export interface ReputationProvider {
    * One answer per item, in order. Never throws for one item; a whole-provider failure returns
    * `error` for every item.
    */
-  lookup(items: readonly ReputationItem[], signal: AbortSignal): Promise<ProviderAnswer[]>;
+  lookup(
+    items: readonly ReputationItem[],
+    signal: AbortSignal,
+    context: ReputationLookupContext,
+  ): Promise<ProviderAnswer[]>;
 }
 
 export const errorAnswer = (

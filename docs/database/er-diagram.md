@@ -938,7 +938,7 @@ erDiagram
   }
 ```
 
-The four reputation catalogs and `malware_signatures` are platform-wide; `malware_signatures` references only the analyst who added a hash (step 4.2 A17), and `scan_signature_versions` stands alone.
+The four reputation catalogs and `malware_signatures` are platform-wide; `malware_signatures` references the analyst who added a hash (step 4.2 A17) and, since step ATP-1, its feed source and the suppressing user ([Threat intelligence platform](#threat-intelligence-platform)); `scan_signature_versions` stands alone.
 
 Step 4.1 ([§3](../plan/steps/09-rspamd.md#3-data-model-one-forward-migration-scan_pipeline-wp1)): a scan round is `(message_id, received_at, lifecycle_round)`, one `email_scans` row; each engine writes its failed attempts as non-final `scan_engine_results` rows and exactly one final row (the unique key on the generated `final_engine`); the Rspamd engine also writes one `email_auth_results` row per round. All three are partitioned and copy the message's `received_at`, so a message's scan graph lives in one partition. `scan_engine_settings` (not partitioned) holds a tenant's override of an engine's platform thresholds, validated by `@email-gateway/security-contracts`.
 
@@ -1030,6 +1030,73 @@ erDiagram
     enum disposition
     enum decision_source
     bigint policy_generation
+  }
+```
+
+### Threat intelligence platform
+
+Step ATP-1 ([design §3](../plan/steps/39-atp-threat-intelligence.md#3-data-model-one-forward-migration-utc-timestamp_threat_intelligence_platform-wp1), ADR-0108, ADR-0109, ADR-0110). Solid lines are foreign keys; dotted lines are logical references without a foreign key. Platform feed sources (no organization) own their sync runs (CASCADE) and are referenced by the feed rows of `threat_indicators` and `malware_signatures` (RESTRICT: the intel-worker purges a `deleting` source's rows first). Tenant indicators are `threat_indicators` rows with `organization_id` set (RESTRICT, as before). `threat_intel_generations` holds one cache generation per scope (`platform`, `org:<id>`), a plain `organization_id` without a foreign key. Every user reference is SET NULL.
+
+```mermaid
+erDiagram
+  threat_intel_sources ||--o{ threat_intel_sync_runs : "source_id, CASCADE"
+  threat_intel_sources |o--o{ threat_indicators : "source_id (feed rows), RESTRICT"
+  threat_intel_sources |o--o{ malware_signatures : "source_id (feed rows), RESTRICT"
+  organizations |o--o{ threat_indicators : "NULL = platform, set = tenant indicator"
+  organizations |o..o| threat_intel_generations : "scope org:<id> (no FK)"
+  users |o--o{ threat_intel_sources : "created_by, updated_by, licence_confirmed_by, SET NULL"
+  users |o--o{ threat_intel_sync_runs : "requested_by, SET NULL"
+  users |o--o{ threat_indicators : "suppressed_by, SET NULL"
+  users |o--o{ malware_signatures : "suppressed_by, SET NULL"
+  threat_intel_sources ||..o| threat_intel_sync_runs : "last_run_id (no FK)"
+  threat_intel_sources {
+    bigint id PK
+    char public_id UK
+    varchar source_key UK "immutable; rows carry feed:KEY"
+    enum format "plain_list, csv, json, stix_taxii, misp_feed"
+    varchar url
+    json config "ti-source-config/1"
+    enum auth_kind "none, header, basic, bearer"
+    text credential_ciphertext "AES-256-GCM, never returned"
+    enum trust "authoritative, high, medium, low (default low)"
+    enum removal_mode "expire_missing, keep_until_expiry"
+    boolean enabled "default false (D2)"
+    enum status "active, deleting"
+    char licence_terms_sha256
+    datetime next_run_at
+    int version "CAS"
+  }
+  threat_intel_sync_runs {
+    bigint id PK
+    bigint source_id FK
+    enum trigger "schedule, manual, retry"
+    enum status "running, succeeded, partial, failed, cancelled"
+    datetime started_at
+    int inserted
+    int removed
+    json rejected_by_reason
+  }
+  threat_intel_generations {
+    varchar scope_key PK "platform, org:ID"
+    bigint organization_id "no FK"
+    bigint generation
+  }
+  threat_indicators {
+    enum indicator_type "ip, domain, url, email, file_sha256, cidr"
+    varchar source "analyst, feed:KEY, tenant"
+    bigint source_id FK
+    enum status "active, suppressed"
+    datetime listed_at "sweep keyset"
+    int hit_count
+    varchar external_id
+  }
+  malware_signatures {
+    char sha256 "UQ with source"
+    varchar source "analyst, sandbox, feed:KEY"
+    tinyint confidence "analyst 100, sandbox 90"
+    bigint source_id FK
+    enum status "active, suppressed"
+    datetime listed_at
   }
 ```
 
@@ -1546,7 +1613,7 @@ erDiagram
 
 ### API-mode clawback and reports
 
-Step API-3 ([design §3](../plan/steps/37-api-mode-clawback-reporting.md#3-data-model-one-forward-migration-utc-timestamp_api_mode_clawback_reporting-wp1), ADR-0103, ADR-0104). Solid lines are foreign keys (RESTRICT, except the CASCADE from a clawback to its targets); dotted lines are logical references without a foreign key. A clawback's targets are the frozen hit list; each queued target points at the `api_remediation_actions` row (trigger `clawback` or `purge`, `clawback_id` set) that the `remediate` role executes. A report mailbox is an `api_mailboxes` row with `report_mailbox = 1`; its copies create `api_user_reports`. `api_mode_cursors` (platform, no tenant data) holds the threat-intelligence sweep positions over `threat_indicators` and `malware_signatures` (`(created_at, id)` indexes).
+Step API-3 ([design §3](../plan/steps/37-api-mode-clawback-reporting.md#3-data-model-one-forward-migration-utc-timestamp_api_mode_clawback_reporting-wp1), ADR-0103, ADR-0104). Solid lines are foreign keys (RESTRICT, except the CASCADE from a clawback to its targets); dotted lines are logical references without a foreign key. A clawback's targets are the frozen hit list; each queued target points at the `api_remediation_actions` row (trigger `clawback` or `purge`, `clawback_id` set) that the `remediate` role executes. A report mailbox is an `api_mailboxes` row with `report_mailbox = 1`; its copies create `api_user_reports`. `api_mode_cursors` (platform, no tenant data) holds the threat-intelligence sweep positions over `threat_indicators` and `malware_signatures` (`(created_at, id)` indexes; since step ATP-1 the keyset is `(listed_at, id)`, backfilled from `created_at`).
 
 ```mermaid
 erDiagram

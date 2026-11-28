@@ -69,6 +69,7 @@ const ATTACHMENT_CLEAN_INFO = new Set([
   'filename.double_extension',
   'filename.executable_extension',
   'filename.bidi_control',
+  'hash.intel_low_confidence',
 ]);
 const URL_MALICIOUS = [
   'url.feed_malicious',
@@ -78,6 +79,7 @@ const URL_MALICIOUS = [
   'url.phishing_high_confidence',
   'url.tenant_blocked',
   'url.dynamic_phishing',
+  'url.tenant_indicator_malicious',
 ];
 const URL_INFORMATIONAL = new Set([
   'url.shortened',
@@ -91,6 +93,7 @@ const URL_INFORMATIONAL = new Set([
   'url.allowlisted',
   'url.charset_guess',
   'url.fetch_skipped_limit',
+  'url.intel_low_confidence',
 ]);
 const URL_UNKNOWN = [
   'url.fetch_timeout',
@@ -234,6 +237,24 @@ describe('synthetic dataset risk-calibration-1 (§9.2)', () => {
       expect(s).toMatch(/^"[a-z0-9_.:\-/T]*Z?"$/i);
       expect(s).not.toMatch(/\.(com|net|org|io|in|test|example)"/);
     }
+  });
+});
+
+describe('step ATP-1 replay safety (TI8)', () => {
+  it('no stored fixture carries an ATP-1 code, so the additive placements replay identically', () => {
+    const atp1 = [
+      'url.tenant_indicator_malicious',
+      'url.tenant_indicator_suspicious',
+      'url.intel_low_confidence',
+      'hash.intel_low_confidence',
+    ];
+    for (const f of fixtures) {
+      for (const e of f.input.engines) {
+        for (const code of atp1) expect(e.reasonCodes, `${f.id} ${e.engine}`).not.toContain(code);
+      }
+    }
+    // The calibration check below re-scores every fixture with the current map and compares the
+    // committed report: identical scores, levels and verdicts for the existing dataset.
   });
 });
 

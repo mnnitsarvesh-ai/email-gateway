@@ -10,11 +10,27 @@ import type { ArchiveContent, ContentResult } from './content';
 import {
   clamavRule,
   contentVerdict,
+  type KnownHashHit,
   type MapInput,
   mapAttachment,
   mapEngine,
+  mostSevereHash,
   selectSandbox,
 } from './verdict-mapper';
+
+/** A known-hash hit as `knownHashes` aggregates it (TI7); analyst rows by default. */
+const kh = (
+  severity: KnownHashHit['severity'],
+  family: string | null,
+  over: Partial<KnownHashHit> = {},
+): KnownHashHit => ({
+  severity,
+  family,
+  gate: severity === 'high' || severity === 'critical' ? 'malicious' : 'suspicious',
+  confidence: 100,
+  sourceKind: 'analyst',
+  ...over,
+});
 
 const platform = (() => {
   const r = resolveAttachmentSettings(ATTACHMENT_PLATFORM_DEFAULTS, null);
@@ -100,7 +116,7 @@ const map = (i: MapInput, s: AttachmentEffectiveSettings = platform) => {
   return result;
 };
 
-describe('attachment verdict mapping attachment-map/1 (step 4.2 A6)', () => {
+describe('attachment verdict mapping attachment-map/2 (step 4.2 A6, step ATP-1 TI7)', () => {
   it('C1: clean only for a complete inspection with a ClamAV OK and nothing raised', () => {
     const result = map(input());
     expect(result).toMatchObject({
@@ -118,25 +134,74 @@ describe('attachment verdict mapping attachment-map/1 (step 4.2 A6)', () => {
     ]);
   });
 
-  it('M1 / S2: known hashes (outer and inner) by severity', () => {
+  it('TI7: the gate decides — informational hashes raise nothing; best hit by gate then severity', () => {
+    // A medium-trust feed listing (critical, but gate suspicious) is never malicious.
     expect(
       map(
-        input({ hashes: { outer: { severity: 'critical', family: 'Emotet' }, inner: new Map() } }),
+        input({
+          hashes: {
+            outer: kh('critical', 'Emotet', {
+              gate: 'suspicious',
+              confidence: 70,
+              sourceKind: 'feed',
+            }),
+            inner: new Map(),
+          },
+        }),
       ),
+    ).toMatchObject({ verdict: 'suspicious', reasonCodes: ['hash.known_suspicious'] });
+    // Informational: recorded, the attachment stays clean, no knownHash summary.
+    const info = map(
+      input({
+        hashes: {
+          outer: kh('high', null, { gate: 'informational', confidence: 20, sourceKind: 'feed' }),
+          inner: new Map(),
+        },
+      }),
+    );
+    expect(attachmentResultSchema.safeParse(info).success).toBe(true);
+    expect(info).toMatchObject({ verdict: 'clean', knownHash: null });
+    expect(info.reasonCodes).toEqual(['clean.no_findings', 'hash.intel_low_confidence']);
+    const innerInfo = map(
+      input({
+        content: content({ archive: archive() }, 'zip'),
+        ext: 'zip',
+        hashes: {
+          outer: null,
+          inner: new Map([['0', kh('critical', 'X', { gate: 'informational', confidence: 10 })]]),
+        },
+      }),
+    );
+    expect(innerInfo.verdict).toBe('clean');
+    expect(innerInfo.archive!.findings).toEqual([
+      { path: '0', type: 'text', reasonCodes: ['hash.intel_low_confidence'] },
+    ]);
+    expect(
+      mostSevereHash([
+        kh('critical', 'Sus', { gate: 'suspicious' }),
+        kh('high', 'Mal'),
+        kh('critical', 'Info', { gate: 'informational' }),
+      ]),
+    ).toEqual({ severity: 'high', family: 'Mal' });
+    expect(mostSevereHash([kh('critical', 'Info', { gate: 'informational' }), null])).toBeNull();
+  });
+
+  it('M1 / S2: known hashes (outer and inner) by severity', () => {
+    expect(
+      map(input({ hashes: { outer: kh('critical', 'Emotet'), inner: new Map() } })),
     ).toMatchObject({
       verdict: 'malicious',
       reasonCodes: ['malware.known_hash'],
       knownHash: { severity: 'critical', family: 'Emotet' },
     });
     expect(
-      map(input({ hashes: { outer: { severity: 'medium', family: null }, inner: new Map() } }))
-        .reasonCodes,
+      map(input({ hashes: { outer: kh('medium', null), inner: new Map() } })).reasonCodes,
     ).toEqual(['hash.known_suspicious']);
     const inner = map(
       input({
         content: content({ archive: archive() }, 'zip'),
         ext: 'zip',
-        hashes: { outer: null, inner: new Map([['0', { severity: 'high', family: 'X' }]]) },
+        hashes: { outer: null, inner: new Map([['0', kh('high', 'X')]]) },
       }),
     );
     expect(inner.verdict).toBe('malicious');
@@ -148,7 +213,7 @@ describe('attachment verdict mapping attachment-map/1 (step 4.2 A6)', () => {
       map(
         input({
           content: null,
-          hashes: { outer: { severity: 'high', family: null }, inner: new Map() },
+          hashes: { outer: kh('high', null), inner: new Map() },
         }),
       ).verdict,
     ).toBe('malicious');

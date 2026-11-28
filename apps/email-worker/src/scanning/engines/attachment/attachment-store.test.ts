@@ -1,4 +1,6 @@
-import type { PrismaClient } from '@email-gateway/database';
+import type { Prisma, PrismaClient } from '@email-gateway/database';
+import { DEFAULT_INTEL_THRESHOLDS } from '@email-gateway/security-contracts';
+import { IntelRepository } from '@email-gateway/threat-intel';
 import { describe, expect, it } from 'vitest';
 import {
   InconsistentAttachmentReadError,
@@ -38,7 +40,33 @@ const attachmentRow = (partIndex: number, over: Record<string, unknown> = {}) =>
 });
 
 /** The three reads of the store, each returning what the test sets (a wrong read included). */
-function store(results: { parse?: unknown; attachments?: unknown[]; hashes?: unknown[] }) {
+interface SourceRow {
+  id: bigint;
+  trust: string;
+  enabled: number;
+  status: string;
+}
+
+/** A `malware_signatures` row as the repository's raw SQL returns it. */
+const hashRow = (sha256: string, over: Record<string, unknown> = {}) => ({
+  id: 1n,
+  sha256,
+  source: 'analyst',
+  source_id: null,
+  severity: 'high',
+  confidence: 100,
+  family: 'Test',
+  expires_at: null,
+  status: 'active',
+  ...over,
+});
+
+function store(results: {
+  parse?: unknown;
+  attachments?: unknown[];
+  hashes?: unknown[];
+  sources?: SourceRow[];
+}) {
   const calls: Array<{ model: string; args: unknown }> = [];
   const prisma = {
     emailMessageParse: {
@@ -53,14 +81,24 @@ function store(results: { parse?: unknown; attachments?: unknown[]; hashes?: unk
         return Promise.resolve(results.attachments ?? []);
       },
     },
-    malwareSignature: {
-      findMany: (args: unknown) => {
-        calls.push({ model: 'hashes', args });
-        return Promise.resolve(results.hashes ?? []);
-      },
-    },
   } as unknown as PrismaClient;
-  return { store: new PrismaAttachmentStore(prisma), calls };
+  const sql = {
+    $queryRaw: <T>(query: Prisma.Sql): Promise<T> => {
+      calls.push({ model: 'sql', args: query.sql });
+      if (query.sql.includes('FROM threat_intel_sources')) {
+        const ids = new Set(query.values.map(String));
+        return Promise.resolve((results.sources ?? []).filter((r) => ids.has(String(r.id))) as T);
+      }
+      return Promise.resolve((results.hashes ?? []) as T);
+    },
+  };
+  const repository = new IntelRepository(sql);
+  const now = new Date();
+  const intel = {
+    hashRows: (sha256s: readonly string[]) => repository.hashRows(sha256s, now),
+    thresholds: DEFAULT_INTEL_THRESHOLDS,
+  };
+  return { store: new PrismaAttachmentStore(prisma, intel), calls };
 }
 
 const inconsistent = (read: string, check: string): unknown =>
@@ -149,13 +187,69 @@ describe('PrismaAttachmentStore echo checks (step 4.2 §6, wrong reads after a w
   });
 
   it('refuses a known-hash result with a hash that was not requested', async () => {
-    const ok = store({ hashes: [{ sha256: SHA_A, severity: 'high', family: 'Test' }] });
+    const ok = store({ hashes: [hashRow(SHA_A)] });
     expect(await ok.store.knownHashes([SHA_A, SHA_B], new Date())).toEqual(
-      new Map([[SHA_A, { severity: 'high', family: 'Test' }]]),
+      new Map([
+        [
+          SHA_A,
+          {
+            severity: 'high',
+            family: 'Test',
+            gate: 'malicious',
+            confidence: 100,
+            sourceKind: 'analyst',
+          },
+        ],
+      ]),
     );
-    const wrong = store({ hashes: [{ sha256: 'c'.repeat(64), severity: 'high', family: null }] });
-    await expect(wrong.store.knownHashes([SHA_A], new Date())).rejects.toBeInstanceOf(
-      InconsistentAttachmentReadError,
-    );
+    const wrong = store({ hashes: [hashRow('c'.repeat(64), { family: null })] });
+    const refused = wrong.store.knownHashes([SHA_A], new Date());
+    await expect(refused).rejects.toBeInstanceOf(InconsistentAttachmentReadError);
+    await expect(refused).rejects.toEqual(inconsistent('known_hashes', 'hash echo'));
+    expect(await store({}).store.knownHashes([], new Date())).toEqual(new Map());
+  });
+});
+
+describe('PrismaAttachmentStore known hashes by gate (step ATP-1 TI5, TI7)', () => {
+  const sources: SourceRow[] = [
+    { id: 1n, trust: 'high', enabled: 1, status: 'active' },
+    { id: 2n, trust: 'medium', enabled: 1, status: 'active' },
+    { id: 3n, trust: 'high', enabled: 0, status: 'active' },
+    { id: 4n, trust: 'high', enabled: 1, status: 'deleting' },
+  ];
+  const hit = async (rows: unknown[]) =>
+    (await store({ hashes: rows, sources }).store.knownHashes([SHA_A], new Date())).get(SHA_A);
+
+  it('analyst (100, authoritative) and sandbox (90, high) rows stay malicious as before', async () => {
+    expect(await hit([hashRow(SHA_A)])).toMatchObject({ gate: 'malicious', sourceKind: 'analyst' });
+    expect(
+      await hit([hashRow(SHA_A, { source: 'sandbox', confidence: 90, family: null })]),
+    ).toMatchObject({ gate: 'malicious', confidence: 90, sourceKind: 'sandbox' });
+    // Low/medium severity analyst rows are suspicious, as attachment-map/1 had them.
+    expect(await hit([hashRow(SHA_A, { severity: 'medium' })])).toMatchObject({
+      gate: 'suspicious',
+    });
+  });
+
+  it('feed rows: high trust is malicious, medium at most suspicious, low confidence informational', async () => {
+    const feed = (sourceId: bigint, over: Record<string, unknown> = {}) =>
+      hashRow(SHA_A, { source: `feed:s${sourceId}`, source_id: sourceId, confidence: 90, ...over });
+    expect(await hit([feed(1n)])).toMatchObject({ gate: 'malicious', sourceKind: 'feed' });
+    expect(await hit([feed(2n, { severity: 'critical', confidence: 100 })])).toMatchObject({
+      gate: 'suspicious',
+      confidence: 70,
+    });
+    expect(await hit([feed(1n, { confidence: 20 })])).toMatchObject({
+      gate: 'informational',
+      confidence: 20,
+    });
+    // Disabled and deleting sources are ignored entirely.
+    expect(await hit([feed(3n)])).toBeUndefined();
+    expect(await hit([feed(4n)])).toBeUndefined();
+    // Best row by gate decides (a medium-trust critical row does not beat a high-trust high row).
+    expect(await hit([feed(2n, { severity: 'critical' }), feed(1n)])).toMatchObject({
+      gate: 'malicious',
+      severity: 'high',
+    });
   });
 });

@@ -35,6 +35,19 @@ spec:
           envFrom:
             - configMapRef: { name: email-gateway-config }
           env:
+            # Threat intelligence (step ATP-1 TI11): ENCRYPTS feed source credentials (only the
+            # intel-worker decrypts); the previous key only during a rotation.
+            - name: THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: { name: email-gateway-threat-intel-credential-key, key: key }
+            - name: THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  {
+                    name: email-gateway-threat-intel-credential-key,
+                    key: previous-key,
+                    optional: true,
+                  }
             - { name: HTTP_PORT, value: '3000' }
             # Secrets are mounted as files by External Secrets and read via the <KEY>_FILE convention.
             - { name: DATABASE_URL_FILE, value: /var/run/secrets/gateway/database-url }

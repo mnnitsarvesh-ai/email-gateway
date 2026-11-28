@@ -21,6 +21,7 @@ const base = {
   REDIS_URL: 'redis://localhost:6379',
   ATTACHMENT_CACHE_HMAC_KEY: 'test-content-cache-mac-key-0123456789',
   URL_CACHE_HMAC_KEY: 'test-url-cache-mac-key-0123456789abcdef',
+  TI_CACHE_HMAC_KEY: 'test-ti-cache-mac-key-0123456789abcdef',
   BEC_CONTEXT_HMAC_KEY: 'test-bec-context-hmac-key-0123456789abcdef',
   // Step 4.5: dlp is a default engine (D1); a synthetic evidence key for its consumer.
   DLP_EVIDENCE_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
@@ -247,6 +248,29 @@ describe('url engine config (step 4.3 §5, U17)', () => {
       URL_TOKEN_KEY_CURRENT_ID: 1,
       URL_TOKEN_KEY_PREVIOUS_ID: 2,
     });
+  });
+
+  it('threat-intelligence keys (step ATP-1 TI18): defaults, bounds and the cache MAC key', () => {
+    expect(load()).toMatchObject({
+      TI_MALICIOUS_MIN_CONFIDENCE: 80,
+      TI_SUSPICIOUS_MIN_CONFIDENCE: 40,
+      TI_CACHE_ENABLED: true,
+      TI_CACHE_POSITIVE_TTL_SECONDS: 300,
+      TI_CACHE_NEGATIVE_TTL_SECONDS: 60,
+      TI_GENERATION_MEMO_MS: 1000,
+      TI_SIGHTINGS_ENABLED: true,
+    });
+    expect(() => loadExact(without('TI_CACHE_HMAC_KEY'))).toThrow(/TI_CACHE_HMAC_KEY/);
+    expect(() =>
+      loadExact({ ...without('TI_CACHE_HMAC_KEY'), TI_CACHE_ENABLED: 'false' }),
+    ).not.toThrow();
+    refusal({ TI_CACHE_HMAC_KEY: 'short' }, 'TI_CACHE_HMAC_KEY');
+    refusal({ TI_MALICIOUS_MIN_CONFIDENCE: '49' }, 'TI_MALICIOUS_MIN_CONFIDENCE');
+    refusal(
+      { TI_MALICIOUS_MIN_CONFIDENCE: '60', TI_SUSPICIOUS_MIN_CONFIDENCE: '70' },
+      'TI_SUSPICIOUS_MIN_CONFIDENCE',
+    );
+    refusal({ TI_CACHE_POSITIVE_TTL_SECONDS: '3601' }, 'TI_CACHE_POSITIVE_TTL_SECONDS');
   });
 
   it('requires the cache MAC key and the token key only where the url engine consumes', () => {

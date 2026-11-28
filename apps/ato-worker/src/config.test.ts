@@ -15,6 +15,7 @@ const base = {
   REDIS_URL: 'redis://localhost:6379/0',
   RABBITMQ_ATO_URL: 'amqp://u:p@localhost:5672/v',
   ATO_HMAC_KEY: HMAC,
+  TI_CACHE_HMAC_KEY: 'test-ti-cache-mac-key-0123456789abcdef',
   PROVIDER_CREDENTIAL_ENCRYPTION_KEY: CREDENTIAL_KEY,
 };
 

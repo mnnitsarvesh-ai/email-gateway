@@ -190,6 +190,12 @@ export function storedReputation(
       category: a.category,
       severity: a.severity,
       cache: a.cache,
+      // `local_feed/2` (step ATP-1 TI6): scope, gate, effective confidence and trust of the
+      // deciding row (never a source name or row id).
+      ...(a.scope !== undefined ? { scope: a.scope } : {}),
+      ...(a.gate !== undefined ? { gate: a.gate } : {}),
+      ...(a.confidence !== undefined ? { confidence: a.confidence } : {}),
+      ...(a.trust !== undefined ? { trust: a.trust } : {}),
     }));
 }
 

@@ -49,6 +49,10 @@ export class AtoMetrics {
   readonly geoipAge: Gauge<'database'>;
   readonly geoipLoaded: Gauge<'database'>;
   readonly reputationLookups: Counter<'provider' | 'result'>;
+  /** Step ATP-1 TI17: the shared threat-intelligence lookup series (consumer="ato"). */
+  readonly tiLookups: Counter<'consumer' | 'result'>;
+  readonly tiLookupSeconds: Histogram<'consumer'>;
+  readonly tiGates: Counter<'consumer' | 'gate' | 'scope'>;
   readonly redisSeconds: Histogram<'operation'>;
   readonly redisErrors: Counter<'operation'>;
   readonly dbSeconds: Histogram<'query'>;
@@ -193,5 +197,37 @@ export class AtoMetrics {
       '1 while this replica holds the named maintenance leader lock',
       ['job'],
     );
+    this.tiLookups = metrics.counter(
+      'ti_lookup_total',
+      'Threat-intelligence lookups per key, by consumer and result (hit, miss, bypass, error)',
+      ['consumer', 'result'],
+    );
+    this.tiLookupSeconds = metrics.histogram(
+      'ti_lookup_duration_seconds',
+      'Duration of one threat-intelligence lookup call (cache and MySQL), by consumer',
+      ['consumer'],
+      [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5],
+    );
+    this.tiGates = metrics.counter(
+      'ti_gate_total',
+      'Threat-intelligence answers by consumer, gate (malicious, suspicious, informational) and scope (platform, tenant)',
+      ['consumer', 'gate', 'scope'],
+    );
+    for (const result of ['hit', 'miss', 'bypass', 'error'])
+      this.tiLookups.inc({ consumer: 'ato', result }, 0);
+  }
+
+  tiLookup(result: 'hit' | 'miss' | 'bypass' | 'error', count: number): void {
+    if (count > 0) this.tiLookups.inc({ consumer: 'ato', result }, count);
+  }
+
+  tiLookupDuration(seconds: number): void {
+    this.tiLookupSeconds.observe({ consumer: 'ato' }, Math.max(0, seconds));
+  }
+
+  tiGate(gate: string, scope: string | undefined): void {
+    if (!['malicious', 'suspicious', 'informational'].includes(gate)) return;
+    const s = scope === 'tenant' ? 'tenant' : 'platform';
+    this.tiGates.inc({ consumer: 'ato', gate, scope: s });
   }
 }

@@ -1507,6 +1507,90 @@ export function validateApiModeConfig(
   }
 }
 
+/**
+ * Step ATP-1 TI18 (docs/plan/steps/39-atp-threat-intelligence.md TI4, TI5, TI11): the AES-256-GCM
+ * key that ENCRYPTS platform threat-intelligence source credentials (the api never decrypts; the
+ * previous key is validated here and used only by the intel-worker), the gate thresholds shared
+ * with every consumer (malicious 50–100, suspicious 0..malicious), the tenant-indicator limits
+ * (per organization, per bulk request) and the protected domains no tenant may list (comma
+ * separated ASCII DNS names; their subdomains and parents are protected too).
+ * `TI_ALLOW_HTTP_SOURCES` (TEST-ONLY, the intel-worker's key) lets a platform admin register an
+ * `http://` source in APP_ENV local/ci; refused elsewhere. Start-up errors name the key, never
+ * the value.
+ */
+export const threatIntelApiConfigShape = {
+  THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY: aesKey,
+  /** Decryption-only key of the intel-worker while rotating; validated here, never used. */
+  THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS: aesKey.optional(),
+  TI_MALICIOUS_MIN_CONFIDENCE: int(50, 100).default(80),
+  TI_SUSPICIOUS_MIN_CONFIDENCE: int(0, 100).default(40),
+  TI_TENANT_MAX_INDICATORS: int(1, 1_000_000).default(10_000),
+  TI_TENANT_BULK_MAX: int(1, 5000).default(500),
+  TI_PROTECTED_DOMAINS: z
+    .string()
+    .default('')
+    .transform((value, ctx) => {
+      const out: string[] = [];
+      for (const raw of value.split(',')) {
+        const name = normalizeDnsName(raw.trim());
+        if (name === '') continue;
+        if (!isDnsName(name) || !name.includes('.')) {
+          ctx.addIssue({ code: 'custom', message: 'must list DNS names with at least two labels' });
+          return z.NEVER;
+        }
+        if (!out.includes(name)) out.push(name);
+      }
+      if (out.length > 100) {
+        ctx.addIssue({ code: 'custom', message: 'must list at most 100 domains' });
+        return z.NEVER;
+      }
+      return out;
+    }),
+  TI_ALLOW_HTTP_SOURCES: bool.default(false),
+};
+
+export type ThreatIntelApiConfigKeys = {
+  [K in keyof typeof threatIntelApiConfigShape]: z.output<(typeof threatIntelApiConfigShape)[K]>;
+};
+
+/** Threshold order, the previous key differs, the http seam only in APP_ENV local/ci. */
+export function validateThreatIntelApiConfig(
+  cfg: Pick<
+    ThreatIntelApiConfigKeys,
+    | 'THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY'
+    | 'TI_MALICIOUS_MIN_CONFIDENCE'
+    | 'TI_SUSPICIOUS_MIN_CONFIDENCE'
+    | 'TI_ALLOW_HTTP_SOURCES'
+  > & { THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS?: string | undefined; APP_ENV: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (cfg.TI_SUSPICIOUS_MIN_CONFIDENCE > cfg.TI_MALICIOUS_MIN_CONFIDENCE) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TI_SUSPICIOUS_MIN_CONFIDENCE'],
+      message: 'must not exceed TI_MALICIOUS_MIN_CONFIDENCE',
+    });
+  }
+  if (
+    cfg.THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS !== undefined &&
+    cfg.THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS.toLowerCase() ===
+      cfg.THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY.toLowerCase()
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS'],
+      message: 'must differ from THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY',
+    });
+  }
+  if (cfg.TI_ALLOW_HTTP_SOURCES && cfg.APP_ENV !== 'local' && cfg.APP_ENV !== 'ci') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TI_ALLOW_HTTP_SOURCES'],
+      message: 'is a test seam and is refused outside APP_ENV local/ci',
+    });
+  }
+}
+
 /** LLM providers of the AI assistant (step AI-1 D6, ADR-0092); `fake` is the deterministic test stand-in. */
 export const ASSISTANT_PROVIDERS = ['fake', 'anthropic', 'openai', 'azure_openai'] as const;
 export type AssistantProviderId = (typeof ASSISTANT_PROVIDERS)[number];
@@ -2020,6 +2104,8 @@ export const apiConfigSchema = baseConfigSchema
   .extend(journalIntakeApiConfigShape)
   // Step API-1 (D4, D10.1, D12.4): API-mode notification callbacks and mailbox-access apps.
   .extend(apiModeApiConfigShape)
+  // Step ATP-1 TI18: threat-intelligence credentials (encrypt only), gate, tenant limits.
+  .extend(threatIntelApiConfigShape)
   // Step AI-1 (D6, D11): the AI assistant (off by default; local/CI use the fake provider).
   .extend(assistantConfigShape)
   .extend({
@@ -2053,6 +2139,7 @@ export const apiConfigSchema = baseConfigSchema
     validateProviderConfig(cfg, ctx);
     validateJournalIntakeConfig(cfg, ctx);
     validateApiModeConfig(cfg, ctx);
+    validateThreatIntelApiConfig(cfg, ctx);
     validateAssistantConfig(cfg, ctx);
     if (cfg.AUTH_SESSION_MAX_AGE_SECONDS < cfg.AUTH_REFRESH_TOKEN_TTL_SECONDS) {
       ctx.addIssue({

@@ -2,8 +2,10 @@
  * Step 6.1 WP3 integration (real MySQL writer + replica): `GET /threat-intelligence/lookup`
  * (docs/plan/steps/18-rest-api.md §3.3, §8) against platform `threat_indicators` stored the way
  * the platform catalogue stores them (`normalizeIndicator`) and `malware_signatures`: matches by
- * type, parent-domain expansion, expiry, tenant-owned rows ignored, no analyst data in the answer,
- * and the audit row of every lookup.
+ * type, parent-domain expansion, expiry, no analyst data in the answer, and the audit row of every
+ * lookup. Step ATP-1 (§6.2, TI5, TI-I3): rows of a legacy feed source without a source row count
+ * as `low` trust (at most `suspicious`), the caller's own tenant rows are matched as `tenant`
+ * scope while another organization's are never read, and every match carries its gate.
  */
 // @covers get /api/v1/threat-intelligence/lookup
 import { createHash, randomBytes } from 'node:crypto';
@@ -25,6 +27,7 @@ import {
 let ctx: IntegrationApp;
 let fx: Fixtures;
 let org: FixtureOrganization;
+let other: FixtureOrganization;
 let token: string;
 let key: string;
 const source = fixtureSource();
@@ -45,7 +48,8 @@ function stored(type: 'url' | 'domain' | 'ip', raw: string) {
 beforeAll(async () => {
   ctx = await createIntegrationApp();
   fx = createFixtures(ctx);
-  org = await fx.createOrganization();
+  org = await fx.createOrganization({ slugPrefix: 'ti-insights' });
+  other = await fx.createOrganization({ slugPrefix: 'ti-insights' });
   fx.registerCleanup(() => deleteThreatFixtures(ctx, source));
   const admin = await fx.createUser(org, { roles: ['security_analyst'] });
   token = (
@@ -78,7 +82,8 @@ beforeAll(async () => {
     category: 'c2',
     expiresAt: new Date(Date.now() - 60_000),
   });
-  // A tenant-owned row of the same domain: no engine reads it, the lookup ignores it.
+  // Step ATP-1: a tenant row of the caller's organization is matched (scope tenant); the same
+  // value as a row of another organization is never read (TI-I3).
   await insertPlatformIndicator(ctx, source, {
     type: 'domain',
     value: `tenant-${d.value}`,
@@ -86,6 +91,14 @@ beforeAll(async () => {
     severity: 'low',
     category: 'spam',
     organizationId: org.id,
+  });
+  await insertPlatformIndicator(ctx, source, {
+    type: 'domain',
+    value: `other-${d.value}`,
+    valueSha256: sha(`other-${d.value}`),
+    severity: 'critical',
+    category: 'phishing',
+    organizationId: other.id,
   });
   await insertPlatformIndicator(ctx, source, {
     type: 'file_sha256',
@@ -100,7 +113,7 @@ beforeAll(async () => {
     async () =>
       (await reader(ctx).threatIndicator.count({ where: { source } })) +
       (await reader(ctx).malwareSignature.count({ where: { source } })),
-    7,
+    8,
   );
 });
 
@@ -121,9 +134,18 @@ describe('GET /threat-intelligence/lookup', () => {
       type: 'domain',
       valueSha256: sha(`mail.${domain}`),
       known: true,
+      // A legacy feed source without a source row is `low` trust: at most suspicious (TI5).
+      gate: 'suspicious',
+      sources: 1,
+      reputationScore: 50,
       matches: [
         {
           source: 'platform_indicator',
+          scope: 'platform',
+          sourceKind: 'feed',
+          trust: 'low',
+          effectiveConfidence: 50,
+          gate: 'suspicious',
           severity: 'high',
           category: 'phishing',
           firstSeenAt: expect.any(String),
@@ -132,6 +154,7 @@ describe('GET /threat-intelligence/lookup', () => {
         },
       ],
     });
+    expect(JSON.stringify(res.body)).not.toContain(source);
     expect(JSON.stringify(res.body)).not.toContain('analyst');
   });
 
@@ -148,9 +171,20 @@ describe('GET /threat-intelligence/lookup', () => {
     expect(res.body.valueSha256).toBe(stored('url', url).valueSha256);
   });
 
-  it('ignores expired indicators and tenant-owned rows', async () => {
+  it('ignores expired indicators; the caller’s own tenant rows match, another organization’s never', async () => {
     expect((await lookup('ip', ip).expect(200)).body).toMatchObject({ known: false, matches: [] });
-    expect((await lookup('domain', `tenant-${domain}`).expect(200)).body.known).toBe(false);
+    const own = (await lookup('domain', `tenant-${domain}`).expect(200)).body;
+    expect(own).toMatchObject({
+      known: true,
+      gate: 'suspicious',
+      sources: 0,
+      matches: [{ source: 'tenant_indicator', scope: 'tenant', sourceKind: 'tenant', trust: null }],
+    });
+    expect((await lookup('domain', `other-${domain}`).expect(200)).body).toMatchObject({
+      known: false,
+      matches: [],
+      gate: null,
+    });
   });
 
   it('matches sha256 values in the indicators and the hash catalogue, not expired signatures', async () => {
@@ -191,6 +225,7 @@ describe('GET /threat-intelligence/lookup', () => {
             valueSha256: sha(domain),
             known: true,
             matchCount: 1,
+            gate: 'suspicious',
             requestId: expect.any(String),
           }),
         },

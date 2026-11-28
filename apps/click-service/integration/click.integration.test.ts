@@ -3,13 +3,16 @@ import { resolve } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { NestFactory } from '@nestjs/core';
-import { PrismaService, RedisService } from '@email-gateway/common';
+import { MetricsService, PrismaService, RedisService } from '@email-gateway/common';
 import { PrismaClient } from '@email-gateway/database';
+import { bumpGeneration, orgScopeKey, PLATFORM_SCOPE_KEY } from '@email-gateway/threat-intel';
 import { urlClickedV1 } from '@email-gateway/event-contracts';
 import { normalizeUrl, sha256Hex, signToken } from '@email-gateway/url-security';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
+import { ClickMetrics } from '../src/click/click-metrics';
+import { createClickIntel, type ClickIntelRedis } from '../src/click/intel';
 import { silentLogger } from '../src/click/click.test-support';
 import { loadClickConfig, type ClickConfig } from '../src/config';
 import { configurePublicApp } from '../src/http/configure';
@@ -32,12 +35,20 @@ const fixtures = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
 const clickClient = new PrismaClient({ datasourceUrl: process.env.CLICK_DATABASE_URL });
 const feedIds: bigint[] = [];
 const apps: INestApplication[] = [];
+// Step ATP-1: tenant indicators need real organizations (`it-ti-click-<run>-*`, FK RESTRICT).
+const RUN = MESSAGE.toString(36);
+const TI_MESSAGE_A = MESSAGE + 1n;
+const TI_MESSAGE_B = MESSAGE + 2n;
+const tiOrgs: bigint[] = [];
+const tiSources: bigint[] = [];
+let tiPlanId: bigint | undefined;
 
 let config: ClickConfig;
 let app: INestApplication;
 
 async function startApp(overrides: Record<string, string> = {}): Promise<INestApplication> {
-  const cfg = loadClickConfig({ ...process.env, ...overrides });
+  // Writes (with their generation bump) and clicks follow each other within a second: no memo.
+  const cfg = loadClickConfig({ ...process.env, TI_GENERATION_MEMO_MS: '0', ...overrides });
   const nest = await NestFactory.create<NestExpressApplication>(
     AppModule.forRoot(cfg, silentLogger()),
     { logger: false },
@@ -52,15 +63,20 @@ async function addUrl(
   seq: number,
   url: string,
   scan: { verdict: 'clean' | 'suspicious' | 'malicious' | 'unknown' } | null,
+  target: { organizationId: bigint; messageId: bigint } = {
+    organizationId: ORG,
+    messageId: MESSAGE,
+  },
 ): Promise<string> {
   const result = normalizeUrl(url);
   if (!result.ok) throw new Error('fixture URL does not normalize');
   const n = result.url;
+  const { organizationId, messageId } = target;
   await fixtures.messageUrl.create({
     data: {
       receivedAt: RECEIVED_AT,
-      messageId: MESSAGE,
-      organizationId: ORG,
+      messageId,
+      organizationId,
       urlSeq: seq,
       url: n.stored,
       urlSha256: n.sha256,
@@ -82,8 +98,8 @@ async function addUrl(
     await fixtures.urlScanResult.create({
       data: {
         receivedAt: RECEIVED_AT,
-        messageId: MESSAGE,
-        organizationId: ORG,
+        messageId,
+        organizationId,
         scanId: 1n,
         urlSeq: seq,
         urlSha256: n.sha256,
@@ -101,8 +117,8 @@ async function addUrl(
   }
   return signToken(
     {
-      organizationId: ORG,
-      messageId: MESSAGE,
+      organizationId,
+      messageId,
       receivedAtMs: RECEIVED_AT.getTime(),
       urlSeq: seq,
       expiresAt: Math.floor(Date.now() / 1000) + 86_400,
@@ -176,10 +192,17 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const nest of apps) await nest.close();
-  await fixtures.urlClickEvent.deleteMany({ where: { messageId: MESSAGE } });
-  await fixtures.urlScanResult.deleteMany({ where: { messageId: MESSAGE } });
-  await fixtures.urlDynamicInspection.deleteMany({ where: { messageId: MESSAGE } });
-  await fixtures.messageUrl.deleteMany({ where: { messageId: MESSAGE } });
+  const messageId = { in: [MESSAGE, TI_MESSAGE_A, TI_MESSAGE_B] };
+  await fixtures.urlClickEvent.deleteMany({ where: { messageId } });
+  await fixtures.urlScanResult.deleteMany({ where: { messageId } });
+  await fixtures.urlDynamicInspection.deleteMany({ where: { messageId } });
+  await fixtures.messageUrl.deleteMany({ where: { messageId } });
+  await fixtures.messageOutbox.deleteMany({
+    where: {
+      eventType: 'mail.url.clicked.v1',
+      aggregateId: { in: [TI_MESSAGE_A.toString(), TI_MESSAGE_B.toString()] },
+    },
+  });
   // The test organization does not exist: its click events must not stay in the outbox (an
   // event-relay without the step 4.3 registry would retry them as unknown_event_type).
   await fixtures.messageOutbox.deleteMany({
@@ -191,11 +214,41 @@ afterAll(async () => {
   });
   if (feedIds.length > 0)
     await fixtures.threatIndicator.deleteMany({ where: { id: { in: feedIds } } });
+  if (tiSources.length > 0)
+    await fixtures.threatIntelSource.deleteMany({ where: { id: { in: tiSources } } });
+  if (tiOrgs.length > 0) {
+    await fixtures.threatIntelGeneration.deleteMany({
+      where: { scopeKey: { in: tiOrgs.map((id) => orgScopeKey(id)) } },
+    });
+    await fixtures.organization.deleteMany({ where: { id: { in: tiOrgs } } });
+  }
+  if (tiPlanId !== undefined)
+    await fixtures.organizationPlan.deleteMany({ where: { id: tiPlanId } });
+  await bumpGeneration(fixtures, PLATFORM_SCOPE_KEY);
   await fixtures.$disconnect();
   await clickClient.$disconnect();
 });
 
 describe('gateway_click account (U14 grants)', () => {
+  it('step ATP-1: reads the permitted threat-intel columns only (column-level grant)', async () => {
+    await expect(
+      clickClient.$queryRawUnsafe(
+        'SELECT id, trust, enabled, status FROM threat_intel_sources LIMIT 1',
+      ),
+    ).resolves.toBeDefined();
+    await expect(
+      clickClient.$queryRawUnsafe('SELECT scope_key, generation FROM threat_intel_generations'),
+    ).resolves.toBeDefined();
+    await expect(
+      clickClient.$queryRawUnsafe('SELECT credential_ciphertext FROM threat_intel_sources LIMIT 1'),
+    ).rejects.toThrow(/1143|denied/i);
+    await expect(
+      clickClient.$executeRawUnsafe(
+        'UPDATE threat_intel_generations SET generation = 0 WHERE 1 = 0',
+      ),
+    ).rejects.toThrow(/1142|denied/i);
+  });
+
   it('reads its tables and nothing else', async () => {
     await expect(
       clickClient.$queryRawUnsafe('SELECT COUNT(*) FROM message_urls'),
@@ -237,20 +290,26 @@ describe('time of click (live stack)', () => {
     expect(allowed.headers.location).toBe(url);
 
     const value = FEED_HOST.split('.').slice(-3).join('.');
-    const feed = await fixtures.threatIndicator.create({
-      data: {
-        indicatorType: 'domain',
-        value,
-        valueSha256: sha256Hex(value),
-        source: FEED_SOURCE,
-        severity: 'high',
-        category: 'phishing',
-        confidence: 90,
-        firstSeenAt: new Date(),
-        lastSeenAt: new Date(),
-        reason: 'step 4.3 WP4 click-service integration test',
-      },
-      select: { id: true },
+    // As the api writes it: the row and its platform generation bump in one transaction (TI9),
+    // so the negative cache entry of the first click is never served again.
+    const feed = await fixtures.$transaction(async (tx) => {
+      const row = await tx.threatIndicator.create({
+        data: {
+          indicatorType: 'domain',
+          value,
+          valueSha256: sha256Hex(value),
+          source: FEED_SOURCE,
+          severity: 'high',
+          category: 'phishing',
+          confidence: 90,
+          firstSeenAt: new Date(),
+          lastSeenAt: new Date(),
+          reason: 'step 4.3 WP4 click-service integration test',
+        },
+        select: { id: true },
+      });
+      await bumpGeneration(tx, PLATFORM_SCOPE_KEY);
+      return row;
     });
     feedIds.push(feed.id);
     const blocked = await request(app.getHttpServer()).get(`/c/${token}`).expect(403);
@@ -350,5 +409,163 @@ describe('time of click (live stack)', () => {
   it('readiness checks MySQL (click account) and Redis', async () => {
     await expect(app.get(PrismaService).checkHealth()).resolves.toBeUndefined();
     await expect(app.get(RedisService).checkHealth()).resolves.toBeUndefined();
+  });
+});
+
+/** A real organization for tenant indicators (FK RESTRICT on threat_indicators). */
+async function tiOrganization(label: string): Promise<bigint> {
+  if (tiPlanId === undefined) {
+    const plan = await fixtures.organizationPlan.create({
+      data: {
+        code: `it-ti-click-${RUN}`,
+        name: 'click-service threat-intel integration',
+        defaultLimits: {},
+        defaultFeatures: {},
+      },
+    });
+    tiPlanId = plan.id;
+  }
+  const org = await fixtures.organization.create({
+    data: {
+      slug: `it-ti-click-${RUN}-${label}`,
+      name: `TI click ${label}`,
+      planId: tiPlanId,
+      dataRegion: 'ap-south-1',
+      status: 'active',
+    },
+  });
+  tiOrgs.push(org.id);
+  return org.id;
+}
+
+/** A feed source of a trust tier (enabled, never scheduled: next run a year ahead). */
+async function tiSource(trust: 'high' | 'medium' | 'low'): Promise<{ id: bigint; key: string }> {
+  const key = `it-ti-click-${RUN}-${trust}`;
+  const row = await fixtures.threatIntelSource.create({
+    data: {
+      sourceKey: key,
+      displayName: key,
+      format: 'plain_list',
+      url: 'https://feeds.ti-feed.test/lists/plain.txt',
+      config: { format: 'plain_list', indicatorType: 'auto' },
+      trust,
+      removalMode: 'expire_missing',
+      enabled: true,
+      nextRunAt: new Date(Date.now() + 365 * 86_400_000),
+    },
+    select: { id: true },
+  });
+  tiSources.push(row.id);
+  return { id: row.id, key };
+}
+
+/** A domain indicator written with its generation bump (platform feed row or tenant row). */
+async function tiIndicator(
+  value: string,
+  options: { source?: { id: bigint; key: string }; organizationId?: bigint; confidence?: number },
+): Promise<bigint> {
+  const tenant = options.organizationId ?? null;
+  return fixtures.$transaction(async (tx) => {
+    const row = await tx.threatIndicator.create({
+      data: {
+        organizationId: tenant,
+        indicatorType: 'domain',
+        value,
+        valueSha256: sha256Hex(value),
+        source: tenant !== null ? 'tenant' : `feed:${options.source!.key}`,
+        sourceId: tenant !== null ? null : options.source!.id,
+        severity: 'critical',
+        category: 'phishing',
+        confidence: options.confidence ?? 100,
+        firstSeenAt: new Date(),
+        lastSeenAt: new Date(),
+        reason: 'step ATP-1 click-service integration test',
+      },
+      select: { id: true },
+    });
+    await bumpGeneration(tx, tenant === null ? PLATFORM_SCOPE_KEY : orgScopeKey(tenant));
+    feedIds.push(row.id);
+    return row.id;
+  });
+}
+
+describe('threat intelligence at click time (step ATP-1 TI5, TI9)', () => {
+  it('a low-trust feed row listed after the scan → suspicious → the tenant click policy (warn)', async () => {
+    const lowHost = `ti-low-${RUN}.clean-site.test`;
+    const token = await addUrl(20, `http://${lowHost}/x`, { verdict: 'clean' });
+    await request(app.getHttpServer()).get(`/c/${token}`).expect(302);
+    await tiIndicator(lowHost, { source: await tiSource('low') });
+    const res = await request(app.getHttpServer()).get(`/c/${token}`);
+    expect(res.status).toBe(200);
+    const rows = await events();
+    const last = rows.at(-1)!;
+    expect(last.decision).toBe('warned');
+    expect(last.reasonCodes).toContain('url.feed_suspicious');
+    expect(last.reasonCodes).not.toContain('url.feed_malicious');
+  });
+
+  it('a high-trust gated feed row blocks; a tenant indicator affects only its organization', async () => {
+    const highHost = `ti-high-${RUN}.clean-site.test`;
+    const tenantHost = `ti-tenant-${RUN}.clean-site.test`;
+    const orgA = await tiOrganization('a');
+    const orgB = await tiOrganization('b');
+    await tiIndicator(highHost, { source: await tiSource('high'), confidence: 90 });
+    const high = await addUrl(21, `http://${highHost}/x`, { verdict: 'clean' });
+    await request(app.getHttpServer()).get(`/c/${high}`).expect(403);
+
+    await tiIndicator(tenantHost, { organizationId: orgA });
+    const a = await addUrl(
+      30,
+      `http://${tenantHost}/x`,
+      { verdict: 'clean' },
+      {
+        organizationId: orgA,
+        messageId: TI_MESSAGE_A,
+      },
+    );
+    const b = await addUrl(
+      31,
+      `http://${tenantHost}/x`,
+      { verdict: 'clean' },
+      {
+        organizationId: orgB,
+        messageId: TI_MESSAGE_B,
+      },
+    );
+    await request(app.getHttpServer()).get(`/c/${a}`).expect(403);
+    await request(app.getHttpServer()).get(`/c/${b}`).expect(302);
+    const blocked = await fixtures.urlClickEvent.findFirst({
+      where: { messageId: TI_MESSAGE_A, messageReceivedAt: RECEIVED_AT },
+      select: { reasonCodes: true },
+    });
+    expect(blocked?.reasonCodes).toContain('url.tenant_indicator_malicious');
+  });
+
+  it('Redis unavailable → the lookup reads MySQL through the gateway_click account', async () => {
+    const failing: ClickIntelRedis = {
+      mget: () => Promise.reject(new Error('redis down')),
+      set: () => Promise.reject(new Error('redis down')),
+      hincrby: () => Promise.reject(new Error('redis down')),
+      expire: () => Promise.reject(new Error('redis down')),
+    };
+    const host = `ti-nocache-${RUN}.clean-site.test`;
+    const source = await tiSource('medium');
+    await tiIndicator(host, { source, confidence: 100 });
+    const metrics = new ClickMetrics(new MetricsService({ service: 'click-it-ti' }));
+    const intel = createClickIntel({
+      config: { ...config, TI_GENERATION_MEMO_MS: 0 },
+      prisma: clickClient,
+      redis: failing,
+      metrics,
+    });
+    const rows = await intel.feedQuery(
+      'domain',
+      [sha256Hex(host)],
+      null,
+      AbortSignal.timeout(5_000),
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({ scope: 'platform', trust: 'medium', sourceKind: 'feed' }),
+    ]);
   });
 });

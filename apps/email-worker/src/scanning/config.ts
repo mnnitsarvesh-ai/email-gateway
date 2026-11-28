@@ -19,6 +19,11 @@ import {
   rspamdPlatformSettingsSchema,
   type RspamdPlatformSettings,
 } from '@email-gateway/security-contracts';
+import {
+  TI_CACHE_CONFIG_FIELDS,
+  TI_GATE_CONFIG_FIELDS,
+  validateThreatIntelGateConfig,
+} from '@email-gateway/threat-intel';
 import { z } from 'zod';
 import { becConfigShape, validateBecConfig } from './bec-config';
 import { dlpConfigShape, validateDlpConfig } from './dlp-config';
@@ -81,6 +86,21 @@ export function engineQueueMaxAttempts(engine: EngineName): number {
 }
 
 const ruleVerdict = z.enum(ATTACHMENT_RULE_VERDICTS);
+
+/**
+ * The threat-intelligence lookup keys of the url and attachment engines (step ATP-1 TI9, TI18;
+ * `@email-gateway/threat-intel` consumer fragments): gate thresholds, the generation-invalidated
+ * lookup cache, the generation memo and sightings. `TI_CACHE_HMAC_KEY` is optional in the shape
+ * and required by `validateScanConfig` only when this replica consumes the url or attachment
+ * engine with `TI_CACHE_ENABLED=true` (the pattern of `URL_CACHE_HMAC_KEY`).
+ */
+function threatIntelConfigShape() {
+  return {
+    ...TI_GATE_CONFIG_FIELDS,
+    ...TI_CACHE_CONFIG_FIELDS,
+    TI_CACHE_HMAC_KEY: TI_CACHE_CONFIG_FIELDS.TI_CACHE_HMAC_KEY.optional(),
+  };
+}
 
 /**
  * The attachment engine's keys (step 4.2 §5, A1, A4, A7, A8, A10, A11, A13, A14, A20;
@@ -290,6 +310,7 @@ export const scanConfigShape = {
 
   ...attachmentConfigShape(),
   ...urlConfigShape(),
+  ...threatIntelConfigShape(),
   ...becConfigShape(),
   ...dlpConfigShape(),
   ...sandboxConfigShape(),
@@ -644,6 +665,17 @@ export function validateScanConfig(
     validateDlpConfig(cfg, runsDlpConsumer(cfg), engineQueueMaxAttempts('dlp'), refuse);
   }
   validateSandboxConfig(cfg, runsSandboxConsumers(cfg), refuse);
+  validateThreatIntelGateConfig(cfg, ctx);
+  if (
+    (runsUrlConsumer(cfg) || runsAttachmentConsumer(cfg)) &&
+    cfg.TI_CACHE_ENABLED &&
+    cfg.TI_CACHE_HMAC_KEY === undefined
+  ) {
+    refuse(
+      'TI_CACHE_HMAC_KEY',
+      'is required when the url or attachment engine consumes with TI_CACHE_ENABLED=true',
+    );
+  }
   if (!cfg.SCAN_ENABLED) return;
   if (
     consumerEngines(cfg).includes('attachment') &&

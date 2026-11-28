@@ -500,3 +500,53 @@ data:
   # unavailable (customer-owned methods remain). Set per overlay.
   PROVIDER_M365_MAILBOX_APP_CLIENT_ID: ''
   PROVIDER_GOOGLE_MAILBOX_SA_CLIENT_ID: ''
+  # Step ATP-1 threat intelligence (docs/plan/steps/39-atp-threat-intelligence.md TI18,
+  # ADR-0108..0110; docs/deployment/intel-worker.md). Nothing secret here: TI_CACHE_HMAC_KEY
+  # (Secret email-gateway-ti-cache-key: email-worker-url, email-worker-attachment, click-service,
+  # ato-detect, ato-respond), THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY (Secret
+  # email-gateway-threat-intel-credential-key: api, api-assistant, intel-worker) and the
+  # intel-worker's database URL (email-gateway-secrets item intel-database-url) are mounted per
+  # Deployment. No third-party feed is configured or enabled here (D2).
+  # Gate thresholds of platform rows (every consumer and the intel-worker's map).
+  TI_MALICIOUS_MIN_CONFIDENCE: '80'
+  TI_SUSPICIOUS_MIN_CONFIDENCE: '40'
+  # The cached consumers (email-worker url / attachment engines, click-service, ato-worker).
+  TI_CACHE_ENABLED: 'true'
+  TI_CACHE_POSITIVE_TTL_SECONDS: '300'
+  TI_CACHE_NEGATIVE_TTL_SECONDS: '60'
+  TI_GENERATION_MEMO_MS: '1000'
+  TI_SIGHTINGS_ENABLED: 'true'
+  # api: tenant indicator bounds.
+  TI_TENANT_MAX_INDICATORS: '10000'
+  TI_TENANT_BULK_MAX: '500'
+  # intel-worker and api: domains (and subdomains) no feed or tenant may list; the intel-worker
+  # adds the hosts of URL_CLICK_BASE_URL and PORTAL_PUBLIC_URL. Replace per environment with the
+  # click, portal, MX and journal intake hosts.
+  TI_PROTECTED_DOMAINS: replace-per-environment.invalid
+  # intel-worker: scheduler, limits, removal guard, retention, sightings flush.
+  TI_SCHEDULER_TICK_SECONDS: '15'
+  TI_SYNC_CONCURRENCY: '2'
+  TI_RUN_STALE_MINUTES: '60'
+  TI_MAX_FEED_BYTES: '67108864'
+  TI_MAX_JSON_BYTES: '16777216'
+  TI_MAX_INDICATORS_PER_SOURCE: '500000'
+  TI_MAX_PAGES: '200'
+  TI_MISP_MAX_EVENTS: '500'
+  TI_FETCH_CONNECT_TIMEOUT_MS: '10000'
+  TI_FETCH_TIMEOUT_MS: '120000'
+  TI_MAX_REMOVAL_PERCENT: '50'
+  TI_EXPIRED_RETENTION_DAYS: '30'
+  TI_SYNC_RUN_RETENTION_DAYS: '90'
+  TI_SIGHTINGS_FLUSH_SECONDS: '300'
+  # intel-worker egress: through the egress proxy (token from email-gateway-url-egress-token);
+  # components/intel-direct-egress switches to direct HTTPS. Optional host allow-list of the feed
+  # endpoints (comma-separated; empty = any public host).
+  TI_EGRESS_PROXY_URL: http://url-egress-proxy:3128
+  TI_EGRESS_ALLOWED_HOSTS: ''
+  # intel-worker: optional Rspamd host map (off; ATP1-9). When enabled, point rspamd's
+  # RSPAMD_BAD_URL_MAP_URL at http://intel-worker.email-gateway:3088/maps/eg-bad-url-hosts.map.
+  TI_RSPAMD_MAP_ENABLED: 'false'
+  TI_RSPAMD_MAP_REFRESH_SECONDS: '300'
+  TI_RSPAMD_MAP_MAX_ENTRIES: '200000'
+  # TEST-ONLY keys (TI_ALLOW_HTTP_SOURCES, TI_FETCH_TEST_*, URL_FETCH_CA_FILE) are never set: the
+  # intel-worker refuses them outside APP_ENV local/ci.

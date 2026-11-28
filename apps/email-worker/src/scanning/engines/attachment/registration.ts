@@ -7,6 +7,7 @@ import {
 } from '@email-gateway/security-contracts';
 import type { WorkerConfig } from '../../../config';
 import { attachmentPlatformFromConfig } from '../../config';
+import { createIntelLookup, type IntelLookup } from '../../intel/intel-lookup';
 import type { EngineDeps, EngineSettingsResolution, ScanEngineRegistration } from '../../registry';
 import { AttachmentEngine, type ClamdScanner } from './attachment.engine';
 import { AttachmentMetrics } from './attachment-metrics';
@@ -88,7 +89,12 @@ export type InspectorOverrides = Partial<Omit<InspectorPoolOptions, 'logger'>>;
 /** Everything the attachment engine is built from (also used by tests and the benchmark). */
 export function createAttachmentEngine(
   deps: EngineDeps,
-  overrides: { inspector?: InspectorOverrides; clamd?: ClamdScanner & ClamdVersionSource } = {},
+  overrides: {
+    inspector?: InspectorOverrides;
+    clamd?: ClamdScanner & ClamdVersionSource;
+    /** Replaces the threat-intelligence hash lookup (tests). */
+    intel?: IntelLookup;
+  } = {},
 ): AttachmentEngine {
   const { config, logger } = deps;
   const metrics = AttachmentMetrics.for(deps.registry);
@@ -135,7 +141,18 @@ export function createAttachmentEngine(
     ...overrides.inspector,
   });
   return new AttachmentEngine({
-    store: new PrismaAttachmentStore(deps.prisma),
+    // Known hashes through the shared threat-intel repository and cache (step ATP-1 TI7, TI9).
+    store: new PrismaAttachmentStore(
+      deps.prisma,
+      overrides.intel ??
+        createIntelLookup({
+          config,
+          prisma: deps.prisma,
+          redis: deps.redis?.client ?? null,
+          registry: deps.registry,
+          consumer: 'attachment',
+        }),
+    ),
     parts: new S3PartReader(deps.s3.client, deps.s3.mailBucket, config.SCAN_S3_TIMEOUT_MS),
     clamd,
     versions: new ClamavVersionProvider(clamd, config.SCAN_ENGINE_VERSION_TTL_MS),

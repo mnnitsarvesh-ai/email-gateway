@@ -18,7 +18,9 @@
  * - `assistant.ts` (step AI-1): the AI assistant (status, settings, usage, tools, conversations,
  *   messages, turns, executions);
  * - `api-mode.ts` (step API-1): protection modes, API-mode coverage, connections, mailboxes,
- *   detections and the public Graph callbacks.
+ *   detections and the public Graph callbacks;
+ * - `threat-intel.ts` (step ATP-1): platform threat-intelligence sources, sync runs, search and
+ *   suppression, and the organization's own threat indicators.
  *
  * Consumed by `test/route-inventory.e2e.test.ts`, which fails when a served route has no entry,
  * when an entry names a route that does not exist, or when a named test file is missing or does
@@ -37,6 +39,7 @@ import { COVERAGE as LEGACY } from './legacy';
 import { COVERAGE as MESSAGES } from './messages';
 import { COVERAGE as POLICY_BUILDER } from './policy-builder';
 import { COVERAGE as PROVIDER_CONNECTIONS } from './provider-connections';
+import { COVERAGE as THREAT_INTEL } from './threat-intel';
 import { COVERAGE as WEBHOOKS } from './webhooks';
 
 /** The §3.8 manifest entry (each manifest declares the same structure). */
@@ -67,7 +70,8 @@ export type CoverageArea =
   | 'ato-providers'
   | 'journaling'
   | 'assistant'
-  | 'api-mode';
+  | 'api-mode'
+  | 'threat-intel';
 
 export const COVERAGE_BY_AREA: Readonly<Record<CoverageArea, readonly RouteCoverage[]>> =
   Object.freeze({
@@ -85,6 +89,7 @@ export const COVERAGE_BY_AREA: Readonly<Record<CoverageArea, readonly RouteCover
     journaling: JOURNALING,
     assistant: ASSISTANT,
     'api-mode': API_MODE,
+    'threat-intel': THREAT_INTEL,
   });
 
 export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
@@ -102,4 +107,5 @@ export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
   ...JOURNALING,
   ...ASSISTANT,
   ...API_MODE,
+  ...THREAT_INTEL,
 ]);

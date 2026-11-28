@@ -45,6 +45,9 @@ import {
   NOT_APPLICABLE_TAGS,
   OPERATION_OVERRIDES,
   READ_TOOLS_TESTED_BY,
+  PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES,
+  THREAT_INTEL_WRITES_TESTED_BY,
+  THREAT_INTEL_WRITES_TESTED_BY_SUITE,
   classifyOperation,
 } from './manifest';
 import {
@@ -142,7 +145,8 @@ describe('registry completeness and consistency (D3)', () => {
               AI3_WRITES_TESTED_BY[tool.operationId] ??
               AI4_WRITES_TESTED_BY[tool.operationId] ??
               AI5_WRITES_TESTED_BY[tool.operationId] ??
-              API_MODE_WRITES_TESTED_BY[tool.operationId],
+              API_MODE_WRITES_TESTED_BY[tool.operationId] ??
+              THREAT_INTEL_WRITES_TESTED_BY[tool.operationId],
           );
           expect(confirmationSpecOf(tool.operationId), tool.name).toBeDefined();
           expect(['low', 'medium', 'high'], tool.name).toContain(tool.risk);
@@ -339,7 +343,12 @@ describe('registry completeness and consistency (D3)', () => {
       });
     expect(findTool('threat_indicators_get')!.platformOnly).toBe(true);
     expect(findTool('bec_feedback_get_suppression')!.untrustedFields).toEqual(['senderValue']);
-    expect(findTool('threat_indicators_get')!.untrustedFields).toEqual(['value']);
+    // Step ATP-1: feed tags and suppression reasons are third-party / operator text too.
+    expect(findTool('threat_indicators_get')!.untrustedFields).toEqual([
+      'value',
+      'tags',
+      'suppressionReason',
+    ]);
     expect(findTool('bec_trusted_senders_get')!.untrustedFields).toEqual([]);
     expect(findTool('dlp_exceptions_get')!.untrustedFields).toEqual([]);
     expect(findTool('ato_responses_get')!.untrustedFields).toEqual([
@@ -1459,23 +1468,25 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     'ApiModeSettingsController_get_v1',
   ];
 
-  it('API-4 totals: 488 operations, 398 operation tools (398 enabled), 400 enabled tools (210 reads, 190 writes), 90 not applicable, MISSING 0', () => {
+  it('ATP-1 totals: 513 operations, 410 operation tools (410 enabled), 412 enabled tools (218 reads, 194 writes), 103 not applicable, MISSING 0', () => {
     const count = (pred: (t: OperationTool) => boolean) => OPERATION_TOOLS.filter(pred).length;
     const enabled = ALL_TOOLS.filter((t) => t.enabled);
     // 464 after API-2 plus the 19 operations of step API-3 (7 enabled reads, 11 new writes —
     // one, the hard delete, critical and portal only — and the 9 API-1/API-2 writes enabled),
-    // plus the 5 of step API-4 (design note 38 B10: 3 enabled reads, 2 confirmed writes).
-    expect(operations).toHaveLength(488);
-    expect(OPERATION_TOOLS).toHaveLength(398);
+    // plus the 5 of step API-4 (design note 38 B10: 3 enabled reads, 2 confirmed writes), plus
+    // the 25 of step ATP-1 (design note 39 §5: 8 enabled reads, 4 confirmed tenant writes, 13
+    // platform writes portal only).
+    expect(operations).toHaveLength(513);
+    expect(OPERATION_TOOLS).toHaveLength(410);
     expect(NATIVE_TOOLS).toHaveLength(2);
-    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(90);
-    expect(count((t) => t.enabled)).toBe(398);
-    expect(enabled).toHaveLength(400);
-    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(210);
-    expect(enabled.filter((t) => t.access === 'write')).toHaveLength(190);
+    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(103);
+    expect(count((t) => t.enabled)).toBe(410);
+    expect(enabled).toHaveLength(412);
+    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(218);
+    expect(enabled.filter((t) => t.access === 'write')).toHaveLength(194);
     expect(count((t) => t.status === 'MISSING')).toBe(0);
     expect(Object.fromEntries(PROGRAM_PHASES.map((p) => [p, count((t) => t.phase === p)]))).toEqual(
-      { 'AI-1': 196, 'AI-2': 35, 'AI-3': 48, 'AI-R': 0, 'AI-4': 70, 'AI-5': 27, 'AI-6': 22 },
+      { 'AI-1': 204, 'AI-2': 35, 'AI-3': 48, 'AI-R': 0, 'AI-4': 70, 'AI-5': 27, 'AI-6': 26 },
     );
     expect(ASSISTANT_PROGRAM_PHASE).toBe('AI-6');
   });
@@ -1661,5 +1672,108 @@ describe('step API-4 (docs/plan/steps/38-api-mode-parity-onboarding.md B10)', ()
         'API-mode protection mode: portal only (MX conflict checks and the add-domain wizard)',
       );
     }
+  });
+});
+
+describe('step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §5, TI15)', () => {
+  it('tenant and platform reads are enabled AI-1 read tools covered by the sweep suite', () => {
+    for (const [id, name] of [
+      ['ThreatIntelIndicatorsController_list_v1', 'threat_intel_indicators_list'],
+      ['ThreatIntelIndicatorsController_get_v1', 'threat_intel_indicators_get'],
+      ['ThreatIntelIndicatorsController_summary_v1', 'threat_intel_indicators_summary'],
+      ['ThreatIntelSourcesController_list_v1', 'threat_intel_sources_list'],
+      ['ThreatIntelSourcesController_get_v1', 'threat_intel_sources_get'],
+      ['ThreatIntelSourcesController_listRuns_v1', 'threat_intel_sources_list_runs'],
+      ['ThreatIntelSourcesController_getRun_v1', 'threat_intel_sources_get_run'],
+      ['ThreatIntelSearchController_search_v1', 'threat_intel_search_search'],
+    ] as const) {
+      expect(
+        OPERATION_TOOLS.find((t) => t.operationId === id),
+        id,
+      ).toMatchObject({
+        name,
+        enabled: true,
+        access: 'read',
+        risk: 'read',
+        phase: 'AI-1',
+        testedBy: READ_TOOLS_TESTED_BY,
+      });
+    }
+    expect(findTool('threat_intel_indicators_list')!.untrustedFields).toEqual(
+      expect.arrayContaining(['data[].value', 'data[].reason', 'data[].tags']),
+    );
+    expect(findTool('threat_intel_sources_get')!.untrustedFields).toEqual(
+      expect.arrayContaining(['displayName', 'description', 'termsNote', 'licenceName']),
+    );
+    expect(findTool('threat_intel_sources_list')!.platformOnly).toBe(true);
+    expect(findTool('threat_intel_indicators_list')!.platformOnly).toBe(false);
+  });
+
+  it('the four tenant writes are confirmed AI-6 writes with the §5 risks and specs', () => {
+    expect(THREAT_INTEL_WRITES_TESTED_BY).toEqual({
+      ThreatIntelIndicatorsController_add_v1: THREAT_INTEL_WRITES_TESTED_BY_SUITE,
+      ThreatIntelIndicatorsController_bulkAdd_v1: THREAT_INTEL_WRITES_TESTED_BY_SUITE,
+      ThreatIntelIndicatorsController_update_v1: THREAT_INTEL_WRITES_TESTED_BY_SUITE,
+      ThreatIntelIndicatorsController_remove_v1: THREAT_INTEL_WRITES_TESTED_BY_SUITE,
+    });
+    const expected: Record<string, [string, string]> = {
+      ThreatIntelIndicatorsController_add_v1: ['medium', 'confirm+impact'],
+      ThreatIntelIndicatorsController_bulkAdd_v1: ['high', 'confirm+impact+reauth'],
+      ThreatIntelIndicatorsController_update_v1: ['medium', 'confirm+impact'],
+      ThreatIntelIndicatorsController_remove_v1: ['medium', 'confirm+impact'],
+    };
+    for (const [id, [risk, confirm]] of Object.entries(expected)) {
+      expect(
+        OPERATION_TOOLS.find((t) => t.operationId === id),
+        id,
+      ).toMatchObject({
+        access: 'write',
+        risk,
+        confirm,
+        phase: 'AI-6',
+        enabled: true,
+        testedBy: THREAT_INTEL_WRITES_TESTED_BY_SUITE,
+      });
+      expect(RISK_OVERRIDES[id], id).toBe(risk);
+      expect(confirmationSpecOf(id), id).toBeDefined();
+    }
+    expect(confirmationSpecOf('ThreatIntelIndicatorsController_update_v1')).toMatchObject({
+      precondition: { tool: 'threat_intel_indicators_get', rowVersionField: 'version' },
+      inject: { in: 'body', field: 'version', min: 0 },
+    });
+  });
+
+  it('every new platform write is portal only with the new reason; the analyst catalog writes stay tools', () => {
+    expect(NOT_APPLICABLE_REASONS.platformThreatIntelPortalOnly).toBe(
+      'platform threat-intelligence administration: portal only (licences, source credentials, feed trust)',
+    );
+    expect(PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES.size).toBe(13);
+    for (const id of PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES) {
+      expect(NOT_APPLICABLE_OPERATIONS.find((o) => o.operationId === id)?.reason, id).toBe(
+        NOT_APPLICABLE_REASONS.platformThreatIntelPortalOnly,
+      );
+      expect(
+        OPERATION_TOOLS.some((t) => t.operationId === id),
+        id,
+      ).toBe(false);
+    }
+    for (const id of [
+      'ThreatIndicatorsController_add_v1',
+      'ThreatIndicatorsController_remove_v1',
+      'ThreatHashesController_add_v1',
+      'ThreatHashesController_remove_v1',
+    ]) {
+      expect(
+        OPERATION_TOOLS.find((t) => t.operationId === id),
+        id,
+      ).toMatchObject({
+        enabled: true,
+        testedBy: PLATFORM_OPS_WRITES_TESTED_BY,
+      });
+    }
+    expect(CONTROLLER_HINTS.ThreatIntelIndicatorsController).toEqual({
+      portalRoute: '/threat-intelligence',
+      resourceType: 'tenant_threat_indicator',
+    });
   });
 });

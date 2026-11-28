@@ -49,5 +49,9 @@ export const TEST_DOMAIN_ENV: Record<string, string> = {
   // Step 8.6 §4.4: journal intake on (a `.test` intake domain, a fresh address secret).
   JOURNAL_INTAKE_DOMAIN: 'journal.gateway.test',
   JOURNAL_INTAKE_ADDRESS_SECRET: randomBytes(32).toString('hex'),
+  // Step ATP-1 TI11: the source credential encryption key is required (fresh per test process);
+  // the protected domains are the documentation gateway hosts.
+  THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+  TI_PROTECTED_DOMAINS: 'mail-gateway.test,journal.gateway.test',
   ...TEST_GENEROUS_RATE_LIMITS,
 };

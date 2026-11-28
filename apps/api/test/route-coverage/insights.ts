@@ -97,12 +97,7 @@ export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
     route: 'get /api/v1/threat-intelligence/lookup',
     e2e: `${E2E}/insights-threat-intel.e2e.test.ts`,
     integration: `${INT}/insights-threat-intel.test.ts`,
-    crossTenant: {
-      na: 'no-tenant-data',
-      why:
-        'Reads only platform threat_indicators (org_scope = 0) and malware_signatures; no ' +
-        'tenant-owned row is read, so every tenant gets the same answer. The audit row is ' +
-        'written for the caller’s scope (asserted in the integration suite).',
-    },
+    // Step ATP-1: the lookup also reads the caller's own tenant indicators.
+    crossTenant: `${INT}/tenant-isolation-threat-intel.test.ts`,
   },
 ]);

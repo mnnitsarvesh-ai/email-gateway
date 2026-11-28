@@ -1,0 +1,25 @@
+# Component (step ATP-1 TI10, docs/deployment/intel-worker.md "Egress"): direct HTTPS egress of
+# the intel-worker to the operator's feed endpoints, as ipBlocks, INSTEAD of the egress proxy of the
+# base (the guarded GET client still applies the SSRF guard to every resolved address, and
+# TI_EGRESS_ALLOWED_HOSTS can pin the feed host names). Use it only where the url-egress-proxy is
+# not deployed or feed traffic must not share it.
+#
+# The value in direct-egress.yaml is the documentation range 192.0.2.0/24 (RFC 5737, never routed):
+# the component fails closed until an environment overlay patches in the published address ranges
+# of every feed provider the platform admin enabled (and re-checks them on a schedule). FQDN
+# alternative: a DNS-aware policy (Cilium toFQDNs, Calico domain policies) allowing 443 to the feed
+# host names.
+#
+# Enable in an overlay:   components: [../../components/intel-direct-egress]
+# then patch the NetworkPolicy intel-worker's added rule with the environment's CIDRs.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: direct-egress.yaml
+    target: { kind: NetworkPolicy, name: intel-worker }
+  # Direct mode: no proxy URL for this Deployment (an explicit env entry wins over envFrom).
+  - target: { kind: Deployment, name: intel-worker }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: TI_EGRESS_PROXY_URL, value: '' }

@@ -1,3 +1,4 @@
+import { intelThresholdsFromConfig } from '@email-gateway/threat-intel';
 import type { S3Client } from '@aws-sdk/client-s3';
 import type { PrismaClient } from '@email-gateway/database';
 import type { RateBudget, Sleep } from '@email-gateway/idp-adapters';
@@ -238,6 +239,7 @@ export class MailboxComponents {
       config: {
         batch: config.API_MODE_CLAWBACK_TI_BATCH,
         maxTargets: config.API_MODE_CLAWBACK_MAX_TARGETS,
+        thresholds: intelThresholdsFromConfig(config),
       },
       cursorPrefix: deps.lockPrefix ?? '',
       ...orgs,

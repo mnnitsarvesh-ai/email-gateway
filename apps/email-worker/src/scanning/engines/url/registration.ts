@@ -26,6 +26,7 @@ import {
   UrlCache,
 } from '@email-gateway/url-security';
 import type { WorkerConfig } from '../../../config';
+import { createIntelLookup, type IntelLookup } from '../../intel/intel-lookup';
 import { S3PartReader } from '../../parts/part-reader';
 import type { EngineDeps, EngineSettingsResolution, ScanEngineRegistration } from '../../registry';
 import { urlPlatformFromConfig } from '../../url-config';
@@ -134,6 +135,8 @@ export function createUrlCache(
 /** Test seams and replacements of the URL engine's dependencies (integration tests). */
 export interface UrlEngineOverrides {
   store?: UrlStore;
+  /** Replaces the threat-intelligence lookup (tests). */
+  intel?: IntelLookup;
   rewriteStore?: RewriteStore;
   resolver?: RestrictedResolver;
   now?: () => Date;
@@ -189,7 +192,19 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
         onBlocked: (reason) => metrics.blocked(component, reason),
       },
     });
-  const store = overrides.store ?? new PrismaUrlStore(deps.prisma);
+  // Threat intelligence (step ATP-1 TI9): the shared repository on the writer, the generation-
+  // invalidated cache under TI_CACHE_HMAC_KEY, sightings; thresholds from TI_*_MIN_CONFIDENCE.
+  const intel =
+    overrides.intel ??
+    createIntelLookup({
+      config,
+      prisma: deps.prisma,
+      redis: deps.redis?.client ?? null,
+      registry: deps.registry,
+      consumer: 'url',
+      ...(overrides.now ? { now: overrides.now } : {}),
+    });
+  const store = overrides.store ?? new PrismaUrlStore(deps.prisma, { intel: intel.feedQuery });
   const feedErrors = new FeedErrorScope();
   const providers = createReputationProviders(
     {
@@ -206,6 +221,7 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
       fetcher: fetcherFor('rdap'),
       // MySQL failures of the feed are internal (U3): recorded for the engine call, rethrown.
       feedQuery: feedErrors.wrap(store.feedQuery),
+      intelThresholds: intel.thresholds,
       now: nowMs,
     },
   );
@@ -291,6 +307,7 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
       mode: proxy ? 'proxy' : 'direct',
     },
     metrics,
+    intelMetrics: intel.metrics,
     logger,
     ...(overrides.now ? { now: overrides.now } : {}),
   });

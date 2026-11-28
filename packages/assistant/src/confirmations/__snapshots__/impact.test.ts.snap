@@ -8977,6 +8977,175 @@ exports[`impact templates (D5) > ThreatIndicatorsController_remove_v1 1`] = `
 }
 `;
 
+exports[`impact templates (D5) > ThreatIntelIndicatorsController_add_v1 1`] = `
+{
+  "action": "Adds the domain "invoice-portal.example" to your organization’s threat indicators.",
+  "changes": [
+    {
+      "after": "high",
+      "label": "Severity",
+    },
+    {
+      "after": "phishing",
+      "label": "Category",
+    },
+    {
+      "after": "2027-03-01T00:00:00.000Z",
+      "label": "Expires at",
+    },
+    {
+      "after": "Lookalike of our billing portal",
+      "label": "Reason",
+    },
+  ],
+  "impact": [
+    "Your next scans and clicks treat matching mail and links as malicious (only your organization).",
+  ],
+  "portalRoute": "/threat-intelligence",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/threat-intelligence/indicators",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Type",
+      "value": "domain",
+    },
+    {
+      "label": "Value",
+      "untrusted": true,
+      "value": "invoice-portal.example",
+    },
+  ],
+  "title": "Add threat indicator",
+  "version": "assistant-confirmation/1",
+  "warnings": [],
+}
+`;
+
+exports[`impact templates (D5) > ThreatIntelIndicatorsController_bulkAdd_v1 1`] = `
+{
+  "action": "Adds 2 indicators to your organization’s threat indicators (existing and invalid entries are skipped).",
+  "changes": [
+    {
+      "after": "1",
+      "label": "Blocking entries (high/critical)",
+    },
+  ],
+  "impact": [
+    "1 entry can make matching mail and links malicious for your organization.",
+  ],
+  "portalRoute": "/threat-intelligence",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/threat-intelligence/indicators/bulk",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Entries",
+      "value": "2",
+    },
+  ],
+  "title": "Add threat indicators in bulk",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "A wrong bulk paste can block legitimate mail for your whole organization.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > ThreatIntelIndicatorsController_remove_v1 1`] = `
+{
+  "action": "Deletes your organization’s domain indicator shown.",
+  "changes": [
+    {
+      "after": "deleted",
+      "before": "listed",
+      "label": "Threat indicator",
+    },
+  ],
+  "impact": [
+    "Matching mail and links are no longer flagged by it for your organization.",
+  ],
+  "portalRoute": "/threat-intelligence",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/threat-intelligence/indicators/61234",
+  },
+  "reversible": false,
+  "target": [
+    {
+      "label": "Indicator",
+      "value": "61234",
+    },
+    {
+      "label": "Type",
+      "value": "domain",
+    },
+    {
+      "label": "Value",
+      "untrusted": true,
+      "value": "invoice-portal.example",
+    },
+    {
+      "label": "Severity",
+      "value": "high",
+    },
+  ],
+  "title": "Delete threat indicator",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "Removing cannot be undone; add the indicator again to restore it.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > ThreatIntelIndicatorsController_update_v1 1`] = `
+{
+  "action": "Changes your organization’s domain indicator shown.",
+  "changes": [
+    {
+      "after": "medium",
+      "before": "high",
+      "label": "Severity",
+    },
+    {
+      "after": "Campaign ended",
+      "label": "Reason",
+    },
+  ],
+  "impact": [
+    "Your next scans and clicks use the changed indicator (only your organization).",
+  ],
+  "portalRoute": "/threat-intelligence",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/v1/threat-intelligence/indicators/61234",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Indicator",
+      "value": "61234",
+    },
+    {
+      "label": "Type",
+      "value": "domain",
+    },
+    {
+      "label": "Value",
+      "untrusted": true,
+      "value": "invoice-portal.example",
+    },
+  ],
+  "title": "Change threat indicator",
+  "version": "assistant-confirmation/1",
+  "warnings": [],
+}
+`;
+
 exports[`impact templates (D5) > UsersController_changeStatus_v1 1`] = `
 {
   "action": "Disables user "bob@example.com": they can no longer sign in.",

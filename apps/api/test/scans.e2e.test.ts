@@ -63,6 +63,7 @@ import { OrganizationFeaturesService } from '../src/tenancy/organization-feature
 import { ScanTrainingRepository } from '../src/modules/scans/repositories/scan-training.repository';
 import { ThreatHashesRepository } from '../src/modules/scans/repositories/threat-hashes.repository';
 import { ThreatIndicatorsRepository } from '../src/modules/scans/repositories/threat-indicators.repository';
+import { IntelGenerationWriter } from '../src/modules/threat-intelligence/shared/intel-gate.service';
 import { idem, withIdempotencyStore } from './legacy-idempotency-support';
 import { InMemoryIdempotencyStore } from './support/api-test-app';
 import { InMemoryKeyValueStore } from './support/in-memory-key-value-store';
@@ -278,6 +279,17 @@ const hashRow = (sha256 = SHA) => ({
   createdAt: new Date('2026-11-05T09:00:00.000Z'),
   updatedAt: new Date('2026-11-05T09:00:00.000Z'),
   addedBy: { publicId: ids.user },
+  // Step ATP-1 (§3.2, §3.3): confidence, source, status, tags, listing and sightings.
+  confidence: 100,
+  sourceId: null,
+  status: 'active' as const,
+  suppressedAt: null,
+  suppressionReason: null,
+  tags: null,
+  listedAt: new Date('2026-11-05T09:00:00.000Z'),
+  hitCount: 0,
+  lastHitAt: null,
+  intelSource: null,
 });
 const JOB_ID = randomUUID();
 const jobRow = (status: 'pending' | 'completed' = 'pending') => ({
@@ -360,6 +372,13 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
       Promise.resolve(hashRow(input.sha256)),
     ),
     remove: vi.fn(() => Promise.resolve()),
+    // Step ATP-1 TI13: no feed or sandbox row lists an unknown hash.
+    anyForHash: vi.fn(() => Promise.resolve(false)),
+  };
+  // Step ATP-1 TI9: the cache-generation bumps of the catalog writes (counted, no SQL).
+  const generations = {
+    bumpPlatform: vi.fn(() => Promise.resolve()),
+    bumpOrganization: vi.fn(() => Promise.resolve()),
   };
   const indicatorRow = (value = 'evil.example', id = 21n) => ({
     id,
@@ -377,6 +396,17 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
     createdAt: new Date('2026-11-06T09:00:00.000Z'),
     updatedAt: new Date('2026-11-06T09:00:00.000Z'),
     addedBy: { publicId: ids.user },
+    // Step ATP-1 (§3.2, §3.3): confidence, source, status, tags, listing and sightings.
+    confidence: 100,
+    sourceId: null,
+    status: 'active' as const,
+    suppressedAt: null,
+    suppressionReason: null,
+    tags: null,
+    listedAt: new Date('2026-11-05T09:00:00.000Z'),
+    hitCount: 0,
+    lastHitAt: null,
+    intelSource: null,
   });
   const LISTED_SHA = createHash('sha256').update('listed.example').digest('hex');
   const indicators = {
@@ -552,6 +582,8 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
       .useValue(hashes)
       .overrideProvider(ThreatIndicatorsRepository)
       .useValue(indicators)
+      .overrideProvider(IntelGenerationWriter)
+      .useValue(generations)
       .overrideProvider(AttachmentRescansRepository)
       .useValue(rescans);
     // Step 6.1 §3.5: scan training, threat hash/indicator adds and rescan requests take an Idempotency-Key.

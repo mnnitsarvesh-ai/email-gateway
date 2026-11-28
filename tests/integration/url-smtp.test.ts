@@ -202,7 +202,7 @@ describe.skipIf(gate.skip)(
       expect(roundFinalEngines(finals)).toEqual(['attachment', 'bec', 'dlp', 'rspamd', 'url']);
       expect(urlFinal).toMatchObject({ errorCode: null });
       expect(urlFinal!.engineVersion).toMatch(/^url\/2;url-fetch\/1;/);
-      expect(urlFinal!.settingsVersion).toMatch(/^url-map\/1;/);
+      expect(urlFinal!.settingsVersion).toMatch(/^url-map\/2;/);
 
       // message_urls: the three http(s) URLs (mailto ignored), seqs in extraction order.
       const urls = await messageUrlsOf(fx.prisma, message);
@@ -322,7 +322,16 @@ describe.skipIf(gate.skip)(
       expect(added.status, JSON.stringify(added.body)).toBe(201);
       indicatorIds.add(added.body.id as string);
       expect(added.body).toMatchObject({ value: CLEAN_HOST, source: 'analyst' });
-      const blocked = await click(`/c/${cleanToken}`);
+      // Step ATP-1 (TI9): the add bumps the platform generation in its transaction; consumers
+      // memoize the generation for TI_GENERATION_MEMO_MS (1 s), so the block applies within it.
+      const blocked = await waitFor(
+        'the click to be blocked by the new indicator',
+        async () => {
+          const res = await click(`/c/${cleanToken}`);
+          return res.status === 403 ? res : undefined;
+        },
+        { timeoutMs: 10_000, intervalMs: 500 },
+      );
       expect(blocked.status).toBe(403);
       expect(blocked.location).toBeNull();
       const event = await waitFor(
@@ -380,18 +389,28 @@ describe.skipIf(gate.skip)(
         where: { action: 'threat_indicator.removed', resourceId: added.body.id as string },
       });
       expect(audit?.metadata).toMatchObject({ before: { value: CLEAN_HOST, severity: 'high' } });
-      expect((await click(`/c/${cleanToken}`)).status).toBe(302);
+      // Within TI_GENERATION_MEMO_MS of the removal (step ATP-1 TI9).
+      await waitFor(
+        'the click to be allowed again',
+        async () => (await click(`/c/${cleanToken}`)).status === 302,
+        { timeoutMs: 10_000, intervalMs: 500 },
+      );
 
       // The scans read API shows the URLs, the rewrite and the click summary (no durations).
+      // Every click above recorded one event (the waits since step ATP-1 may click more than once).
+      const clickCount = (await clickEventsOf(fx.prisma, message)).filter(
+        (e) => e.urlSeq === seqOf(CLEAN_URL),
+      ).length;
+      expect(clickCount).toBeGreaterThanOrEqual(3);
       const view = await urlEngineView(await messagePublicId(fx.prisma, message), (e) =>
-        (e.urls ?? []).some((u) => u.clicks.total >= 3),
+        (e.urls ?? []).some((u) => u.clicks.total >= clickCount),
       );
       expect(view.durationMs).toBeNull();
       expect(view.rewrite).toMatchObject({ status: 'rewritten', skipReason: null });
       expect(view.urls!.find((u) => u.url === CLEAN_URL)).toMatchObject({
         verdict: 'clean',
         rewritten: true,
-        clicks: { total: 3, lastDecision: 'allowed' },
+        clicks: { total: clickCount, lastDecision: 'allowed' },
       });
       expect(JSON.stringify(view)).not.toMatch(/"cache"|fetchCache/);
       record('url-smtp', {

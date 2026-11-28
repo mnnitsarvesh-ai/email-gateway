@@ -41,9 +41,13 @@ export function requireEnv(name: string): string {
 
 export const s3Config = (): S3Config => s3ConfigSchema.parse(process.env);
 
-/** The worker config from the real .env, with test overrides. */
+/**
+ * The worker config from the real .env, with test overrides. `TI_GENERATION_MEMO_MS=0`: the
+ * suites write threat-intelligence rows (with their generation bump) and scan within the same
+ * second, so the in-process generation memo is off unless a test overrides it.
+ */
 export function workerConfig(overrides: Record<string, string> = {}): Readonly<WorkerConfig> {
-  return loadWorkerConfig({ ...process.env, ...overrides });
+  return loadWorkerConfig({ ...process.env, TI_GENERATION_MEMO_MS: '0', ...overrides });
 }
 
 export const silentLogger: Logger = createLogger({ service: 'email-worker-it', level: 'silent' });

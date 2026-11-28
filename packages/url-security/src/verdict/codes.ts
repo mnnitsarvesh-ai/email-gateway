@@ -1,5 +1,6 @@
 /**
- * The reason codes of the verdict map `url-map/1` (docs/plan/steps/11-url-protection.md U10),
+ * The reason codes of the verdict map `url-map/2` (docs/plan/steps/11-url-protection.md U10;
+ * step ATP-1 docs/plan/steps/39-atp-threat-intelligence.md TI6 adds M6, S10 and R-TI),
  * in table order (M1 … C1; S1 lookalike codes, then mixed script, then the tenant TLD swap), then
  * the engine-level codes and U5's informational `url.invalid` — the same order as
  * security-contracts `URL_REASON_CODES`. `@email-gateway/security-contracts`
@@ -7,7 +8,7 @@
  * Also the label set of `scan_url_findings_total{code}`.
  */
 
-export const URL_MAP_VERSION = 'url-map/1';
+export const URL_MAP_VERSION = 'url-map/2';
 
 export type UrlVerdict = 'clean' | 'unknown' | 'suspicious' | 'malicious';
 export const URL_VERDICT_SEVERITY: Readonly<Record<UrlVerdict, number>> = {
@@ -19,7 +20,7 @@ export const URL_VERDICT_SEVERITY: Readonly<Record<UrlVerdict, number>> = {
 
 /** Code → the verdict it raises (`none` = informational). Order = the U10 table. */
 export const URL_CODE_EFFECTS = {
-  // M1
+  // M1 / M1′ (url-map/2: platform local-feed gate `malicious`)
   'url.feed_malicious': 'malicious',
   // M2
   'url.dnsbl_phishing': 'malicious',
@@ -31,6 +32,8 @@ export const URL_CODE_EFFECTS = {
   'url.tenant_blocked': 'malicious',
   // M5
   'url.dynamic_phishing': 'malicious',
+  // M6 (url-map/2): tenant indicator, severity high/critical
+  'url.tenant_indicator_malicious': 'malicious',
   // S1
   'url.lookalike_homoglyph': 'suspicious',
   'url.lookalike_edit_distance': 'suspicious',
@@ -47,7 +50,7 @@ export const URL_CODE_EFFECTS = {
   'url.many_redirects': 'suspicious',
   // S5 (and S9's "JS redirect into a blocked address")
   'url.redirect_blocked_internal': 'suspicious',
-  // S6
+  // S6 / S6′ (url-map/2: platform local-feed gate `suspicious`)
   'url.feed_suspicious': 'suspicious',
   'url.dnsbl_spam': 'suspicious',
   // S7
@@ -64,6 +67,8 @@ export const URL_CODE_EFFECTS = {
   // S9
   'url.dynamic_download': 'suspicious',
   'url.dynamic_cross_origin_form': 'suspicious',
+  // S10 (url-map/2): tenant indicator, severity low/medium
+  'url.tenant_indicator_suspicious': 'suspicious',
   // U1
   'url.fetch_timeout': 'unknown',
   'url.fetch_dns_error': 'unknown',
@@ -89,6 +94,8 @@ export const URL_CODE_EFFECTS = {
   'url.allowlisted': 'none',
   'url.charset_guess': 'none',
   'url.fetch_skipped_limit': 'none',
+  // R-TI (url-map/2): platform local-feed gate `informational`
+  'url.intel_low_confidence': 'none',
   // C1
   'clean.no_findings': 'clean',
   // Engine level (U0, E1, message codes)

@@ -31,6 +31,7 @@ import {
   createScanInfrastructure,
 } from '../../src/scanning/scanning.module';
 import { requireEnv, silentLogger, workerConfig } from './fixtures';
+import { type FixtureTrust, IntelFixtures } from './intel';
 import { type ScanFixtures, type ScanMessage } from './scan';
 
 export const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -80,10 +81,14 @@ export class AttachmentFixtures {
   readonly hashes = new Set<string>();
   readonly jobIds = new Set<bigint>();
   readonly signatureEngine: string;
+  /** Threat-intelligence rows of the run (step ATP-1; writes bump the cache generation). */
+  readonly intel: IntelFixtures;
+  private readonly hashRows = new Map<string, bigint[]>();
   private readonly redis = new RedisService({ url: requireEnv('REDIS_URL') });
 
   constructor(readonly fx: ScanFixtures) {
     this.signatureEngine = `it-${fx.suffix}`;
+    this.intel = new IntelFixtures(fx.prisma, `att-${fx.suffix}`);
   }
 
   get prisma(): PrismaClient {
@@ -204,30 +209,31 @@ export class AttachmentFixtures {
     return this.redis.client.ttl(key);
   }
 
-  /** A known-threat hash as the api's threat-hash route writes it (A17). */
+  /**
+   * A known-threat hash as the api's threat-hash route writes it (A17): an analyst row
+   * (confidence 100) by default; `trust` adds a feed or sandbox-like row of that tier instead
+   * (step ATP-1 TI7). The write bumps the platform cache generation (TI9).
+   */
   async knownHash(
     bytes: Buffer,
     severity: 'low' | 'medium' | 'high' | 'critical',
+    options: { trust?: FixtureTrust; confidence?: number } = {},
   ): Promise<string> {
     const digest = sha256(bytes);
-    const now = new Date();
-    await this.prisma.malwareSignature.create({
-      data: {
-        sha256: digest,
-        severity,
-        family: 'IT.Test',
-        source: 'analyst',
-        reason: 'it',
-        firstSeenAt: now,
-        lastSeenAt: now,
-      },
+    const id = await this.intel.hash({
+      sha256: digest,
+      severity,
+      ...(options.trust !== undefined ? { trust: options.trust } : {}),
+      ...(options.confidence !== undefined ? { confidence: options.confidence } : {}),
     });
+    this.hashRows.set(digest, [...(this.hashRows.get(digest) ?? []), id]);
     this.hashes.add(digest);
     return digest;
   }
 
   async removeHash(digest: string): Promise<void> {
-    await this.prisma.malwareSignature.deleteMany({ where: { sha256: digest } });
+    for (const id of this.hashRows.get(digest) ?? []) await this.intel.removeHash(id);
+    this.hashRows.delete(digest);
   }
 
   async tenantSettings(organizationId: bigint, value: Record<string, unknown>): Promise<void> {
@@ -297,6 +303,7 @@ export class AttachmentFixtures {
       await this.prisma.scanSignatureVersion.deleteMany({
         where: { engine: this.signatureEngine },
       });
+      await this.intel.cleanup();
       if (this.hashes.size > 0) {
         await this.prisma.malwareSignature.deleteMany({
           where: { sha256: { in: [...this.hashes] } },

@@ -206,6 +206,17 @@ describe('mailbox-worker configuration (D16)', () => {
     );
   });
 
+  it('step ATP-1 TI14: the sweep gate thresholds (defaults 80 / 40, ordered, bounded)', () => {
+    const cfg = loadWorkerConfig(base);
+    expect(cfg.TI_MALICIOUS_MIN_CONFIDENCE).toBe(80);
+    expect(cfg.TI_SUSPICIOUS_MIN_CONFIDENCE).toBe(40);
+    fails({ ...base, TI_MALICIOUS_MIN_CONFIDENCE: '49' }, 'TI_MALICIOUS_MIN_CONFIDENCE');
+    fails(
+      { ...base, TI_MALICIOUS_MIN_CONFIDENCE: '60', TI_SUSPICIOUS_MIN_CONFIDENCE: '61' },
+      'TI_SUSPICIOUS_MIN_CONFIDENCE',
+    );
+  });
+
   it('step API-3: clawback and reports keys (C17), defaults and bounds', () => {
     const cfg = loadWorkerConfig(base);
     expect(cfg.API_MODE_CLAWBACK_TICK_MS).toBe(5000);

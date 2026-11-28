@@ -71,6 +71,7 @@ import { cleanup } from './cleanup';
 import { mailBucket, reader, writer } from './db';
 import { historyOf, requiredEnginesOf, scanVerdictOf, writeMessageDetails } from './details';
 import { ETA, ETA_DOMAINS, ETA_NEW_ZONE, seedOnboarding } from './onboarding';
+import { THETA, THETA_DOMAIN, createViewerRole, seedThreatIntel } from './threat-intel';
 import {
   DAY,
   type DeliveryPlan,
@@ -589,6 +590,8 @@ export async function seed(): Promise<SeedSummary> {
     // Step API-4: the onboarding tenant (enterprise: API mode and journal intake are on).
     const eta = await createOrganization(p, ETA.slug, ETA.name);
     const etaOnboarding = await seedOnboarding(p, eta);
+    // Step ATP-1: the threat-intelligence tenant (own indicators; seed/threat-intel.ts).
+    const theta = await createOrganization(p, THETA.slug, THETA.name);
     // The suite drives alpha's whole traffic through ten users within minutes (step 7.2 adds 14
     // details sections per role): the tenant budget of the standard plan (300 requests per
     // minute for the whole organization) would answer `429` to later specs. Alpha gets the
@@ -604,6 +607,7 @@ export async function seed(): Promise<SeedSummary> {
     const betaDomain = await createDomain(p, beta, BETA_DOMAIN);
     const deltaDomain = await createDomain(p, delta, DELTA_DOMAIN);
     await createDomain(p, epsilon, EPSILON_DOMAIN);
+    await createDomain(p, theta, THETA_DOMAIN);
 
     // Users (one password each; the 32 pagination members share one hash).
     const platform = await p.organization.findUniqueOrThrow({
@@ -615,7 +619,8 @@ export async function seed(): Promise<SeedSummary> {
       {
         email: string;
         roles: string[];
-        org: 'alpha' | 'beta' | 'gamma' | 'delta' | 'epsilon' | 'zeta' | 'eta' | 'platform';
+        org:
+          'alpha' | 'beta' | 'gamma' | 'delta' | 'epsilon' | 'zeta' | 'eta' | 'theta' | 'platform';
         name: string;
       }
     > = {
@@ -793,6 +798,40 @@ export async function seed(): Promise<SeedSummary> {
         org: 'eta',
         name: 'Eta Read-only',
       },
+      // Step ATP-1: the threat-intelligence tenant theta (seed/threat-intel.ts): an organization
+      // admin without MFA (the step-up), a security analyst with MFA (the writes), a user holding
+      // only `threat_intel:read` through a custom role, and a read-only user (no access).
+      thetaAdmin: {
+        email: `admin@${THETA_DOMAIN}`,
+        roles: ['organization_admin'],
+        org: 'theta',
+        name: 'Theta Admin',
+      },
+      thetaAnalyst: {
+        email: `analyst@${THETA_DOMAIN}`,
+        roles: ['security_analyst'],
+        org: 'theta',
+        name: 'Theta Analyst',
+      },
+      thetaViewer: {
+        email: `viewer@${THETA_DOMAIN}`,
+        roles: [],
+        org: 'theta',
+        name: 'Theta TI Viewer',
+      },
+      thetaReadOnly: {
+        email: `readonly@${THETA_DOMAIN}`,
+        roles: ['read_only_user'],
+        org: 'theta',
+        name: 'Theta Read-only',
+      },
+      // Step ATP-1: a platform administrator with MFA (threat-intelligence sources).
+      platformTi: {
+        email: 'platform-ti@e2e-portal.test',
+        roles: ['platform_admin'],
+        org: 'platform',
+        name: 'E2E Platform TI Admin',
+      },
       platformAdmin: {
         email: 'platform-admin@e2e-portal.test',
         roles: ['platform_admin'],
@@ -800,7 +839,7 @@ export async function seed(): Promise<SeedSummary> {
         name: 'E2E Platform Admin',
       },
     };
-    const orgOf = { alpha, beta, gamma, delta, epsilon, zeta, eta, platform } as const;
+    const orgOf = { alpha, beta, gamma, delta, epsilon, zeta, eta, theta, platform } as const;
     const users = {} as Record<UserKey, E2eUser>;
     const userIds = new Map<string, bigint>();
     const userPublicIds = new Map<string, string>();
@@ -885,6 +924,25 @@ export async function seed(): Promise<SeedSummary> {
       });
       users[key].totpSecret = secret;
     }
+    // Step ATP-1: theta's analyst and the platform TI admin sign in with MFA; theta's viewer
+    // holds only the custom "Threat intel viewer" role.
+    for (const key of ['thetaAnalyst', 'platformTi'] as const) {
+      const secret = base32Encode(randomBytes(20));
+      const id = userIds.get(spec[key].email)!;
+      await p.user.update({
+        where: { id },
+        data: { mfaEnabled: true, mfaSecretCiphertext: sealMfaSecret(secret, id) },
+      });
+      users[key].totpSecret = secret;
+    }
+    await p.userRole.create({
+      data: {
+        userId: userIds.get(spec.thetaViewer.email)!,
+        roleId: await createViewerRole(p, theta.id),
+        organizationId: theta.id,
+      },
+    });
+    const threatIntel = await seedThreatIntel(p, theta);
     // Step AI-3: the delta user the assistant spec disables (nobody signs in as it).
     const deltaOffboard = await createUser(p, delta, {
       email: DELTA_OFFBOARD_USER.email,
@@ -1322,6 +1380,7 @@ export async function seed(): Promise<SeedSummary> {
         epsilon: { id: epsilon.publicId, name: epsilon.name, slug: epsilon.slug },
         zeta: { id: zeta.publicId, name: zeta.name, slug: zeta.slug },
         eta: { id: eta.publicId, name: eta.name, slug: eta.slug },
+        theta: { id: theta.publicId, name: theta.name, slug: theta.slug },
       },
       alpha: {
         domainId: alphaDomain.publicId,
@@ -1386,6 +1445,7 @@ export async function seed(): Promise<SeedSummary> {
         mailboxes: ZETA_MAILBOXES.map((m) => m.address),
       },
       onboarding: { ...etaOnboarding, newZone: ETA_NEW_ZONE },
+      threatIntel,
       archive: {
         custodian: ARCHIVE_CUSTODIAN,
         policyId: archive.alphaPolicyId,

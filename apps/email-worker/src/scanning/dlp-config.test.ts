@@ -18,6 +18,7 @@ const base = {
   REDIS_URL: 'redis://localhost:6379',
   ATTACHMENT_CACHE_HMAC_KEY: 'test-content-cache-mac-key-0123456789',
   URL_CACHE_HMAC_KEY: 'test-url-cache-mac-key-0123456789abcdef',
+  TI_CACHE_HMAC_KEY: 'test-ti-cache-mac-key-0123456789abcdef',
   BEC_CONTEXT_HMAC_KEY: 'test-bec-context-hmac-key-0123456789abcdef',
   DLP_EVIDENCE_KEY: KEY,
   URL_TOKEN_KEY_CURRENT: '0123456789abcdef'.repeat(4),

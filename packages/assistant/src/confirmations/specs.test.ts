@@ -10,6 +10,7 @@ import {
   AI5_WRITES_TESTED_BY,
   API_MODE_WRITES_TESTED_BY,
   CREDENTIAL_KEY_EXCEPTIONS,
+  THREAT_INTEL_WRITES_TESTED_BY,
 } from '../registry/manifest';
 import { ALL_TOOLS, compileValidator, findOperation, findTool } from '../registry/registry';
 import type { OperationTool } from '../registry/types';
@@ -37,9 +38,11 @@ const spec = (operationId: string): ConfirmationSpec => confirmationSpecOf(opera
 const POLICY = '0193aaaa-0000-7000-8000-000000000002';
 
 describe('confirmation specs (D4)', () => {
-  it('one spec per AI-2, AI-3, native AI-R, AI-4, AI-5, API-3 and API-4 write, every one an enabled write of the registry', () => {
-    // Step API-4 (design note 38 B10): + the mailbox scope put and the provider ownership check.
-    expect(CONFIRMATION_SPECS).toHaveLength(190);
+  it('one spec per AI-2, AI-3, native AI-R, AI-4, AI-5, API-3, API-4 and ATP-1 write, every one an enabled write of the registry', () => {
+    // Step API-4 (design note 38 B10): + the mailbox scope put and the provider ownership check;
+    // step ATP-1 (design note 39 §5): + the four tenant threat-indicator writes.
+    expect(CONFIRMATION_SPECS).toHaveLength(194);
+    expect(Object.keys(THREAT_INTEL_WRITES_TESTED_BY)).toHaveLength(4);
     expect(Object.keys(API_MODE_WRITES_TESTED_BY)).toHaveLength(22);
     expect(Object.keys(AI4_WRITES_TESTED_BY)).toHaveLength(64);
     expect(Object.keys(AI5_WRITES_TESTED_BY)).toHaveLength(25);
@@ -51,6 +54,7 @@ describe('confirmation specs (D4)', () => {
         ...Object.keys(AI4_WRITES_TESTED_BY),
         ...Object.keys(AI5_WRITES_TESTED_BY),
         ...Object.keys(API_MODE_WRITES_TESTED_BY),
+        ...Object.keys(THREAT_INTEL_WRITES_TESTED_BY),
       ].sort(),
     );
     expect(confirmationSpecOf('AssistantNative_reportSendEmail')).toEqual({
@@ -1079,10 +1083,10 @@ describe('AI-4 specs (design 32 D5)', () => {
   const AI4 = CONFIRMATION_SPECS.filter((s) => s.operationId in AI4_WRITES_TESTED_BY);
   const nameOf = (operationId: string) => (findOperation(operationId) as OperationTool).name;
 
-  it('covers the 64 AI-4 writes; 190 enabled writes (168 + 20 of step API-3 + 2 of step API-4) have one spec each', () => {
+  it('covers the 64 AI-4 writes; 194 enabled writes (168 + 20 of step API-3 + 2 of step API-4 + 4 of step ATP-1) have one spec each', () => {
     expect(AI4).toHaveLength(64);
     const enabledWrites = ALL_TOOLS.filter((t) => t.enabled && t.access === 'write');
-    expect(enabledWrites).toHaveLength(190);
+    expect(enabledWrites).toHaveLength(194);
     for (const write of enabledWrites)
       expect(confirmationSpecOf(write.operationId), write.name).toBeDefined();
   });

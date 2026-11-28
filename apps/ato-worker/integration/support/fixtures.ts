@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { uuidv7 } from '@email-gateway/common';
 import { Prisma, PrismaClient } from '@email-gateway/database';
 import { EventTypes, type EventEnvelope } from '@email-gateway/event-contracts';
+import { bumpGeneration, orgScopeKey, PLATFORM_SCOPE_KEY } from '@email-gateway/threat-intel';
 
 /** Values from the repository's .env (loaded by vitest.integration.config.ts). Never printed. */
 export function requireEnv(name: string): string {
@@ -78,6 +79,8 @@ export class Fixtures {
   readonly startedAt = new Date(Date.now() - 1000);
   private planId: bigint | undefined;
   private counter = 0;
+  /** Step ATP-1: the run's feed sources by trust tier (`it-ato-<suffix>-<trust>`). */
+  private readonly sources = new Map<string, bigint>();
 
   track(eventId: string): string {
     this.trackedEvents.push(eventId);
@@ -486,35 +489,103 @@ export class Fixtures {
     );
   }
 
-  /** A platform `threat_indicators` row (local feed of `ReputationService`, T1/T6; or T4 email). */
+  /** The run's feed source of a trust tier (enabled; never scheduled: next run a year ahead). */
+  private async source(trust: 'high' | 'medium' | 'low'): Promise<{ id: bigint; key: string }> {
+    const key = `it-ato-${this.suffix}-${trust}`;
+    let id = this.sources.get(key);
+    if (id === undefined) {
+      const row = await this.prisma.threatIntelSource.create({
+        data: {
+          sourceKey: key,
+          displayName: key,
+          format: 'plain_list',
+          url: 'https://feeds.ti-feed.test/lists/plain.txt',
+          config: { format: 'plain_list', indicatorType: 'auto' },
+          trust,
+          removalMode: 'expire_missing',
+          enabled: true,
+          nextRunAt: new Date(Date.now() + 365 * 86_400_000),
+        },
+        select: { id: true },
+      });
+      id = row.id;
+      this.sources.set(key, id);
+    }
+    return { id, key };
+  }
+
+  /**
+   * A platform `threat_indicators` row (local feed of `ReputationService`, T1/T6; or T4 email).
+   * IP rows (step ATP-1) belong to the run's feed source of `trust` (default `high`, confidence
+   * 90 → gate `malicious` for high/critical) and are written with the platform generation bump,
+   * as the intel-worker writes them; e-mail rows keep the plain `feed:it-ato-<suffix>` source.
+   */
   async indicator(
     type: 'ip' | 'email',
     value: string,
     severity: 'low' | 'medium' | 'high' | 'critical' = 'high',
+    options: { trust?: 'high' | 'medium' | 'low'; confidence?: number } = {},
   ): Promise<void> {
+    const source =
+      type === 'ip'
+        ? await this.source(options.trust ?? 'high')
+        : { id: null, key: `it-ato-${this.suffix}` };
     const existing = await this.prisma.threatIndicator.findFirst({
       where: {
         orgScope: 0n,
-        source: `feed:it-ato-${this.suffix}`,
+        source: `feed:${source.key}`,
         indicatorType: type,
         valueSha256: sha256(value),
       },
       select: { id: true },
     });
     if (existing) return;
-    const row = await this.prisma.threatIndicator.create({
-      data: {
-        organizationId: null,
-        indicatorType: type,
-        value,
-        valueSha256: sha256(value),
-        source: `feed:it-ato-${this.suffix}`,
-        severity,
-        confidence: 90,
-        firstSeenAt: new Date(),
-        lastSeenAt: new Date(),
-        category: 'other',
-      },
+    const row = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.threatIndicator.create({
+        data: {
+          organizationId: null,
+          indicatorType: type,
+          value,
+          valueSha256: sha256(value),
+          source: `feed:${source.key}`,
+          sourceId: source.id,
+          severity,
+          confidence: options.confidence ?? 90,
+          firstSeenAt: new Date(),
+          lastSeenAt: new Date(),
+          category: 'other',
+        },
+      });
+      await bumpGeneration(tx, PLATFORM_SCOPE_KEY);
+      return created;
+    });
+    this.indicatorIds.push(row.id);
+  }
+
+  /** A tenant IP or CIDR indicator of an organization (step ATP-1 TI4; not gated). */
+  async tenantIndicator(
+    organizationId: bigint,
+    type: 'ip' | 'cidr',
+    value: string,
+    severity: 'low' | 'medium' | 'high' | 'critical' = 'high',
+  ): Promise<void> {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.threatIndicator.create({
+        data: {
+          organizationId,
+          indicatorType: type,
+          value,
+          valueSha256: sha256(value),
+          source: 'tenant',
+          severity,
+          confidence: 100,
+          firstSeenAt: new Date(),
+          lastSeenAt: new Date(),
+          category: 'other',
+        },
+      });
+      await bumpGeneration(tx, orgScopeKey(organizationId));
+      return created;
     });
     this.indicatorIds.push(row.id);
   }
@@ -565,6 +636,11 @@ export class Fixtures {
       await p.streamCursor.deleteMany({
         where: { name: { in: ids.map((id) => `ato-mail-catchup:${id}`) } },
       });
+      // Step ATP-1: tenant indicators (FK RESTRICT) and their cache generation rows.
+      await p.threatIndicator.deleteMany({ where });
+      await p.threatIntelGeneration.deleteMany({
+        where: { scopeKey: { in: ids.map((id) => orgScopeKey(id)) } },
+      });
       await p.organization.deleteMany({ where: { id: { in: ids } } });
     }
     if (this.indicatorIds.length > 0) {
@@ -573,6 +649,10 @@ export class Fixtures {
     await p.threatIndicator.deleteMany({
       where: { source: { startsWith: `feed:it-ato-${this.suffix}` } },
     });
+    if (this.sources.size > 0) {
+      await p.threatIntelSource.deleteMany({ where: { id: { in: [...this.sources.values()] } } });
+    }
+    await bumpGeneration(p, PLATFORM_SCOPE_KEY);
     await p.auditLog.deleteMany({
       where: {
         organizationId: null,

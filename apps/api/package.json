@@ -39,6 +39,7 @@
     "@email-gateway/security-contracts": "workspace:*",
     "@email-gateway/security-incidents": "workspace:*",
     "@email-gateway/shared-types": "workspace:*",
+    "@email-gateway/threat-intel": "workspace:*",
     "@email-gateway/url-security": "workspace:*",
     "@email-gateway/webhooks": "workspace:*",
     "@nestjs/common": "^11.1.6",

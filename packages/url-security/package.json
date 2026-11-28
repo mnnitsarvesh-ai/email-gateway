@@ -17,6 +17,7 @@
     "confusables:generate": "node scripts/generate-confusables.mjs"
   },
   "dependencies": {
+    "@email-gateway/security-contracts": "workspace:*",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/core": "3.0.0",
     "@zone-eu/mailsplit": "5.4.29",

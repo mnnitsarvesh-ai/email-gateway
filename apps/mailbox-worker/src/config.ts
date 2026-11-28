@@ -7,6 +7,7 @@ import {
   s3ConfigSchema,
 } from '@email-gateway/config';
 import { isPlatformDefaultId, POLICY_DEFAULT_PLATFORM_ID } from '@email-gateway/policy-dsl';
+import { TI_GATE_CONFIG_FIELDS, validateThreatIntelGateConfig } from '@email-gateway/threat-intel';
 import { z } from 'zod';
 
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
@@ -218,6 +219,9 @@ export const configSchema = baseConfigSchema
     API_MODE_CLAWBACK_MAX_WINDOW_DAYS: int(1, 186).default(31),
     API_MODE_CLAWBACK_TI_INTERVAL_SECONDS: int(5, 86_400).default(60),
     API_MODE_CLAWBACK_TI_BATCH: int(1, 1000).default(100),
+    // Step ATP-1 TI14: the platform gate thresholds of the TI sweep (TI_MALICIOUS_MIN_CONFIDENCE,
+    // TI_SUSPICIOUS_MIN_CONFIDENCE; the same keys and bounds as every consumer).
+    ...TI_GATE_CONFIG_FIELDS,
     API_MODE_PURGE_APPROVAL_TTL_HOURS: int(1, 720).default(72),
     API_MODE_CLAWBACK_STALLED_WARN_MINUTES: int(1, 10_080).default(60),
     API_MODE_CLAWBACK_STALLED_FAIL_MINUTES: int(1, 10_080).default(240),
@@ -249,6 +253,7 @@ export const configSchema = baseConfigSchema
     API_MODE_SCOPE_MAX_DEPARTMENTS: int(1, 20).default(20),
   })
   .superRefine((cfg, ctx) => {
+    validateThreatIntelGateConfig(cfg, ctx);
     const testEnv = TEST_ENVIRONMENTS.includes(cfg.APP_ENV);
     const refuse = (path: string, message: string) =>
       ctx.addIssue({ code: 'custom', path: [path], message });

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { TI_GATES, TI_SCOPES, TI_TRUST_TIERS } from '@email-gateway/security-contracts';
 import { z } from 'zod';
 import { sha256Hex } from '../normalize/url';
 import { FETCH_ERRORS, type FetchResult } from '../net/fetcher';
@@ -108,6 +109,11 @@ export const providerAnswerSchema = z.strictObject({
   category: nullableEnum(THREAT_CATEGORIES),
   severity: nullableEnum(THREAT_SEVERITIES),
   detail: z.string().regex(DETAIL_PATTERN).nullable(),
+  // local_feed/2 (step ATP-1 TI6); optional so entries written before stay readable.
+  scope: z.enum(TI_SCOPES).optional(),
+  gate: z.enum(TI_GATES).optional(),
+  confidence: z.number().int().min(0).max(100).optional(),
+  trust: z.enum(TI_TRUST_TIERS).optional(),
 });
 
 const hostSchema = z.string().max(253);

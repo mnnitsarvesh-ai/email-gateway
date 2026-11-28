@@ -49,6 +49,7 @@ import { ScansModule } from './modules/scans/scans.module';
 import { SmtpConnectorsModule } from './modules/smtp-connectors/smtp-connectors.module';
 import { TenantDataModule } from './modules/tenant-data/tenant-data.module';
 import { ThreatIntelligenceModule } from './modules/threat-intelligence/threat-intelligence.module';
+import { ThreatIntelSourcesModule } from './modules/threat-intel-sources/threat-intel-sources.module';
 import { UrlProtectionModule } from './modules/url-protection/url-protection.module';
 import { UsageModule } from './modules/usage/usage.module';
 import { UsersModule } from './modules/users/users.module';
@@ -127,6 +128,7 @@ export class AppModule {
         UsageModule,
         BillingModule,
         ThreatIntelligenceModule,
+        ThreatIntelSourcesModule,
         // Step 6.2: webhook subscriptions, delivery history and replays; notification settings
         // and the personal preference center.
         WebhooksModule,

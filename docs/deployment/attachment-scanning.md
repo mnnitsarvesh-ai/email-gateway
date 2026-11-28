@@ -73,6 +73,18 @@ spec:
 
 Scale `clamav` on CPU (base HPA, 60 %) and keep the capacity inequality above when raising `maxReplicaCount`.
 
+## Known-threat hashes (step ATP-1: `attachment-map/2`)
+
+The engine looks up the SHA-256 of every attachment and archive member in the platform hash catalogue `malware_signatures` through the shared `@email-gateway/threat-intel` lookup: `IntelRepository.hashRows` (active, unexpired rows of enabled sources) behind the generation-invalidated cache `eg:ti:v1:h:<platform generation>:<sha256>` (HMAC under `TI_CACHE_HMAC_KEY`, TTLs `TI_CACHE_POSITIVE_TTL_SECONDS` / `TI_CACHE_NEGATIVE_TTL_SECONDS`, memo `TI_GENERATION_MEMO_MS`; Redis down → MySQL). One hash may have one row per source (unique `(sha256, source)`).
+
+| Source                          | `source`            | Confidence              | Trust                 | Typical gate                                       |
+| ------------------------------- | ------------------- | ----------------------- | --------------------- | -------------------------------------------------- |
+| Analyst (api threat-hash route) | `analyst`           | 100                     | authoritative (100)   | high/critical → malicious, low/medium → suspicious |
+| Sandbox publishing (X13)        | `sandbox`           | 90                      | high (90)             | malicious (severity `high`)                        |
+| Feed source (intel-worker)      | `feed:<source_key>` | entry or source default | the source's (≤ high) | by gate; `medium`/`low` sources never malicious    |
+
+Per hash the best row (gate, then severity, then effective confidence) decides (`evaluateIntelGate`, thresholds `TI_MALICIOUS_MIN_CONFIDENCE` 80 / `TI_SUSPICIOUS_MIN_CONFIDENCE` 40). `attachment-map/2`: gate malicious → `malware.known_hash` (malicious, hard block through the risk map); suspicious → `hash.known_suspicious` (suspicious); informational → `hash.intel_low_confidence` (informational: raises nothing, an otherwise clean attachment stays `clean`, and it is not summarized as the stored `knownHash` or the `hash:` signal). Outer and inner (archive member) hashes follow the same rule. Analyst and sandbox rows produce the same verdicts as `attachment-map/1`. Sandbox publishing writes its row with confidence 90 and bumps the platform generation in the same transaction (a duplicate per `(sha256, 'sandbox')` is skipped and bumps nothing). Metrics: `ti_lookup_total{consumer="attachment",result}`, `ti_lookup_duration_seconds{consumer="attachment"}`, `ti_gate_total{consumer="attachment",gate,scope="platform"}`. The attachment consumer needs `TI_CACHE_HMAC_KEY` when `TI_CACHE_ENABLED=true`.
+
 ## YARA rule bundle feed
 
 The image ships the platform bundle `apps/email-worker/yara` (`eg-platform`). A production feed is a directory with the same layout (`bundle.json` + `rules/*.yar`, every rule with `meta: id` and `meta: severity`) mounted read-only and selected with `ATTACHMENT_YARA_RULES_DIR`. Validate it before rollout with `node yara/bundle.mjs --check --dir <dir>` (compiles every rule, refuses warnings, unlisted files and missing metadata). The worker computes the bundle id at start (`yara-<version>-<12 hex>`, A9); every inspector child computes it again from the files it compiled and is refused if it differs. A new bundle changes the content version (every cache key) and is reported by the signature watcher (`yara_bundle`), creating a rescan job row per `ATTACHMENT_SIGNATURE_RESCAN`.

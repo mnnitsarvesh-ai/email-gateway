@@ -17,7 +17,9 @@
  * and (step 5.1 docs/plan/steps/15-risk-scoring.md R18) the `rspamd-map/2` reason codes as a
  * contract list, and (step 8.4 docs/plan/steps/24-account-takeover-core.md D1, D23, D24, §3.3;
  * ADR-0070, ADR-0075) the account takeover vocabulary and subject keys and the vocabulary of the
- * security incident model shared by ATO and ATP.
+ * security incident model shared by ATO and ATP, and (step ATP-1
+ * docs/plan/steps/39-atp-threat-intelligence.md §6.1, TI5; ADR-0108/0109) the threat-intelligence
+ * vocabularies and the confidence and source-trust gate.
  *
  * Engines classify, policy decides (§2.0 invariant 8): nothing here rejects, quarantines or
  * delivers. The adapter interface itself lives with the adapters (email-worker
@@ -36,3 +38,4 @@ export * from './sandbox';
 export * from './rspamd';
 export * from './ato';
 export * from './security-incidents';
+export * from './threat-intel';

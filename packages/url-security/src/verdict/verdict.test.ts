@@ -1,3 +1,8 @@
+import {
+  URL_INFORMATIONAL_CODES,
+  URL_MAPPING_VERSION,
+  URL_REASON_CODES,
+} from '@email-gateway/security-contracts';
 import { describe, expect, it } from 'vitest';
 import type { FetchHop, FetchResult } from '../net/fetcher';
 import type { DynamicSignals } from '../reputation/cache';
@@ -102,9 +107,9 @@ const signals = (extra: Partial<DynamicSignals> = {}): DynamicSignals => ({
   ...extra,
 });
 
-describe('url-map/1 codes', () => {
+describe('url-map/2 codes', () => {
   it('lists the U10 table and engine codes once, in table order', () => {
-    expect(URL_MAP_VERSION).toBe('url-map/1');
+    expect(URL_MAP_VERSION).toBe('url-map/2');
     expect(new Set(URL_MAPPER_CODES).size).toBe(URL_MAPPER_CODES.length);
     expect(URL_MAPPER_CODES[0]).toBe('url.feed_malicious');
     expect(URL_MAPPER_CODES).toContain('clean.no_findings');
@@ -117,8 +122,18 @@ describe('url-map/1 codes', () => {
       'limit.url_count',
     ]);
     expect(URL_MAPPER_CODES.at(-1)).toBe('url.invalid');
-    expect(URL_MAPPER_CODES).toHaveLength(60);
+    expect(URL_MAPPER_CODES).toHaveLength(63);
     for (const code of URL_MAPPER_CODES) expect(code).toMatch(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/);
+  });
+
+  it('equals the security-contracts list (order included) and version (contract)', () => {
+    expect([...URL_MAPPER_CODES]).toEqual([...URL_REASON_CODES]);
+    expect(URL_MAP_VERSION).toBe(URL_MAPPING_VERSION);
+    for (const code of URL_INFORMATIONAL_CODES)
+      expect(URL_CODE_EFFECTS[code as keyof typeof URL_CODE_EFFECTS], code).toBe('none');
+    expect(URL_CODE_EFFECTS['url.tenant_indicator_malicious']).toBe('malicious');
+    expect(URL_CODE_EFFECTS['url.tenant_indicator_suspicious']).toBe('suspicious');
+    expect(URL_CODE_EFFECTS['url.intel_low_confidence']).toBe('none');
   });
 
   it('orders codes by severity, then name', () => {
@@ -150,7 +165,7 @@ describe('mapUrlVerdict rules', () => {
     });
   });
 
-  it('M1 feed high/critical → malicious; S6 feed low/medium → suspicious', () => {
+  it('legacy answers without a gate keep url-map/1: M1 high/critical, S6 low/medium', () => {
     expect(map({ reputation: [listed('local_feed', 'phishing', 'high')] })).toMatchObject({
       verdict: 'malicious',
       reasonCodes: ['url.feed_malicious'],
@@ -161,6 +176,91 @@ describe('mapUrlVerdict rules', () => {
       reasonCodes: ['url.feed_suspicious'],
     });
     expect(map({ reputation: [listed('local_feed', null, 'low')] }).verdict).toBe('suspicious');
+  });
+
+  it('url-map/2 platform answers map by gate: M1′, S6′, R-TI (informational)', () => {
+    const gated = (gate: 'malicious' | 'suspicious' | 'informational', severity: string) => ({
+      ...listed('local_feed', 'phishing', severity),
+      scope: 'platform' as const,
+      gate,
+    });
+    expect(map({ reputation: [gated('malicious', 'critical')] })).toEqual({
+      verdict: 'malicious',
+      reasonCodes: ['url.feed_malicious'],
+    });
+    // A high-severity row below the malicious gate is only suspicious (B11.24).
+    expect(map({ reputation: [gated('suspicious', 'critical')] })).toEqual({
+      verdict: 'suspicious',
+      reasonCodes: ['url.feed_suspicious'],
+    });
+    // Informational never raises: the URL stays clean (C1) with the informational code.
+    expect(map({ reputation: [...clearAnswers, gated('informational', 'critical')] })).toEqual({
+      verdict: 'clean',
+      reasonCodes: ['clean.no_findings', 'url.intel_low_confidence'],
+    });
+    // A gated answer without a scope is a platform answer.
+    expect(
+      map({
+        reputation: [{ ...listed('local_feed', null, 'low'), gate: 'malicious' as const }],
+      }).reasonCodes,
+    ).toEqual(['url.feed_malicious']);
+  });
+
+  it('url-map/2 tenant answers: M6 high/critical → malicious, S10 low/medium → suspicious', () => {
+    const tenant = (severity: string | null, gate: 'malicious' | 'suspicious') => ({
+      ...listed('local_feed', null, severity, 'tenant'),
+      scope: 'tenant' as const,
+      gate,
+    });
+    for (const severity of ['high', 'critical']) {
+      expect(map({ reputation: [tenant(severity, 'malicious')] })).toEqual({
+        verdict: 'malicious',
+        reasonCodes: ['url.tenant_indicator_malicious'],
+      });
+    }
+    for (const severity of ['low', 'medium']) {
+      expect(map({ reputation: [tenant(severity, 'suspicious')] })).toEqual({
+        verdict: 'suspicious',
+        reasonCodes: ['url.tenant_indicator_suspicious'],
+      });
+    }
+    // Without a severity the gate decides.
+    expect(map({ reputation: [tenant(null, 'malicious')] }).reasonCodes).toEqual([
+      'url.tenant_indicator_malicious',
+    ]);
+    expect(map({ reputation: [tenant(null, 'suspicious')] }).reasonCodes).toEqual([
+      'url.tenant_indicator_suspicious',
+    ]);
+  });
+
+  it('url-map/2: the allow list suppresses none of M1′, M2, M6, S10', () => {
+    const allowed = { allowedDomains: ['site.test'], blockedDomains: [] };
+    const answer = (
+      scope: 'platform' | 'tenant',
+      gate: 'malicious' | 'suspicious',
+      severity: string,
+    ) => ({
+      ...listed('local_feed', 'phishing', severity),
+      scope,
+      gate,
+    });
+    expect(map({ tenant: allowed, reputation: [answer('platform', 'malicious', 'high')] })).toEqual(
+      {
+        verdict: 'malicious',
+        reasonCodes: ['url.feed_malicious', 'url.allowlisted'],
+      },
+    );
+    expect(map({ tenant: allowed, reputation: [answer('tenant', 'malicious', 'high')] })).toEqual({
+      verdict: 'malicious',
+      reasonCodes: ['url.tenant_indicator_malicious', 'url.allowlisted'],
+    });
+    expect(map({ tenant: allowed, reputation: [answer('tenant', 'suspicious', 'low')] })).toEqual({
+      verdict: 'suspicious',
+      reasonCodes: ['url.tenant_indicator_suspicious', 'url.allowlisted'],
+    });
+    expect(
+      map({ tenant: allowed, reputation: [listed('dnsbl', 'phishing', 'high')] }).reasonCodes,
+    ).toEqual(['url.dnsbl_phishing', 'url.allowlisted']);
   });
 
   it('M2 DNSBL phishing/malware/c2 → malicious; S6 spam/scam/other → suspicious', () => {

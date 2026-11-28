@@ -3,9 +3,10 @@ import { createLogger, type Logger } from '@email-gateway/logger';
 import {
   sha256Hex,
   signToken,
-  type FeedRow,
   type FetchResult,
-  type ReputationKind,
+  type IntelFeedQuery,
+  type IntelFeedRow,
+  type LocalFeedQueryKind,
 } from '@email-gateway/url-security';
 import { loadClickConfig, type ClickConfig } from '../config';
 import {
@@ -30,6 +31,7 @@ import { buildUrlRuntime, type UrlRuntime } from './url-runtime';
 export const TEST_KEY_HEX = 'a'.repeat(64);
 export const TEST_PREVIOUS_KEY_HEX = 'b'.repeat(64);
 export const TEST_CACHE_KEY = 'c'.repeat(48);
+export const TEST_TI_CACHE_KEY = 'd'.repeat(48);
 
 export function testEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   return {
@@ -39,6 +41,7 @@ export function testEnv(overrides: Record<string, string | undefined> = {}): Nod
     CLICK_DATABASE_URL: 'mysql://click:pw@127.0.0.1:1/none',
     REDIS_URL: 'redis://127.0.0.1:1/0',
     URL_CACHE_HMAC_KEY: TEST_CACHE_KEY,
+    TI_CACHE_HMAC_KEY: TEST_TI_CACHE_KEY,
     URL_CLICK_BASE_URL: 'http://localhost:3080',
     URL_TOKEN_KEY_CURRENT: TEST_KEY_HEX,
     URL_TOKEN_KEY_CURRENT_ID: '2',
@@ -138,8 +141,10 @@ export class MemoryClickRepository extends ClickRepository {
   readonly dynamics = new Map<string, DynamicRow>();
   readonly settings = new Map<bigint, unknown>();
   readonly domains = new Map<bigint, string[]>();
-  /** `${kind}:${sha256}` → row. */
-  readonly feed = new Map<string, FeedRow>();
+  /** `${kind}:${sha256}` → rows (`organizationId` null = platform, else that tenant's). */
+  readonly feed = new Map<string, Array<IntelFeedRow & { organizationId: bigint | null }>>();
+  /** Organizations the feed was queried with (TI-I3 assertions). */
+  readonly feedOrganizations: Array<bigint | null> = [];
   readonly events: ClickEventRecord[] = [];
   readonly outbox: OutboxRecord[] = [];
   readonly calls: string[] = [];
@@ -155,12 +160,39 @@ export class MemoryClickRepository extends ClickRepository {
     this.scans.set(keyOf(row), scanRow({ urlSha256: row.urlSha256, ...scan }));
   }
 
-  addFeed(kind: ReputationKind, value: string, severity: string, category: string | null): void {
-    this.feed.set(`${kind}:${sha256Hex(value)}`, {
+  /**
+   * An indicator row as `IntelRepository.indicatorRows` returns it. Default: a platform analyst
+   * row (authoritative, confidence 100 → the url-map/1 behaviour); `trust` / `confidence` give a
+   * feed row of that tier, `organizationId` a tenant row of that organization.
+   */
+  addFeed(
+    kind: LocalFeedQueryKind,
+    value: string,
+    severity: string,
+    category: string | null,
+    options: {
+      trust?: 'authoritative' | 'high' | 'medium' | 'low';
+      confidence?: number;
+      organizationId?: bigint;
+    } = {},
+  ): void {
+    const tenant = options.organizationId ?? null;
+    const trust = options.trust ?? 'authoritative';
+    const key = `${kind}:${sha256Hex(value)}`;
+    const rows = this.feed.get(key) ?? [];
+    rows.push({
+      id: BigInt(this.feed.size + rows.length + 1),
+      scope: tenant === null ? 'platform' : 'tenant',
       valueSha256: sha256Hex(value),
+      indicatorType: kind,
       severity,
       category,
+      confidence: options.confidence ?? (trust === 'authoritative' ? 100 : 90),
+      trust: tenant === null ? trust : null,
+      sourceKind: tenant !== null ? 'tenant' : trust === 'authoritative' ? 'analyst' : 'feed',
+      organizationId: tenant,
     });
+    this.feed.set(key, rows);
   }
 
   private async gate(name: string): Promise<void> {
@@ -201,13 +233,24 @@ export class MemoryClickRepository extends ClickRepository {
     return this.domains.get(organizationId) ?? [];
   }
 
-  async feedRows(kind: ReputationKind, hashes: readonly string[]): Promise<FeedRow[]> {
+  /** The `local_feed/2` query over the in-memory rows (platform + the organization's own). */
+  async feedRows(
+    kind: LocalFeedQueryKind,
+    hashes: readonly string[],
+    organizationId: bigint | null,
+  ): Promise<IntelFeedRow[]> {
+    this.feedOrganizations.push(organizationId);
     await this.gate('feedRows');
-    return hashes.flatMap((h) => {
-      const row = this.feed.get(`${kind}:${h}`);
-      return row ? [row] : [];
-    });
+    return hashes.flatMap((h) =>
+      (this.feed.get(`${kind}:${h}`) ?? [])
+        .filter((r) => r.organizationId === null || r.organizationId === organizationId)
+        .map(({ organizationId: _org, ...row }) => row),
+    );
   }
+
+  /** `feedRows` as the runtime's injected query. */
+  readonly feedQuery: IntelFeedQuery = (kind, hashes, organizationId) =>
+    this.feedRows(kind, hashes, organizationId);
 
   async writeClick(event: ClickEventRecord, outbox: OutboxRecord): Promise<void> {
     await this.gate('writeClick');
@@ -308,7 +351,7 @@ export function buildClickStack(
   const clickMetrics = new ClickMetrics(metrics);
   const runtime = buildUrlRuntime(config, {
     redis: redis,
-    feedQuery: (kind, hashes) => repository.feedRows(kind, hashes),
+    feedQuery: repository.feedQuery,
     metrics: clickMetrics,
   });
   const chainCalls: string[] = [];

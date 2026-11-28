@@ -15,13 +15,17 @@ import {
   MAX_ARCHIVE_FINDINGS,
   MAX_REASON_CODES,
   MAX_SIGNALS,
+  type TiGate,
+  type TiSourceKind,
+  intelGateRank,
 } from '@email-gateway/security-contracts';
 import type { ContentResult } from './content';
 import { refineTextType } from './inspector/file-type';
 import { executableDisguised, typeMismatch } from './type-rules';
 
 /**
- * The attachment verdict mapping `attachment-map/1` (step 4.2 A6), pure. Per attachment every
+ * The attachment verdict mapping `attachment-map/2` (step 4.2 A6; step ATP-1 TI7 replaced the
+ * known-hash rule: the gate of the aggregated hash rows decides, not the severity alone), pure. Per attachment every
  * rule that applies adds its reason code; the verdict is the most severe one raised
  * (`malicious > suspicious > unknown > clean`); `clean` only by rule C1 (a complete inspection
  * with a definite ClamAV `OK` and nothing raised, §2.0 invariant 1). Tenant settings (A8) can
@@ -35,10 +39,18 @@ type Raise = AttachmentVerdict | 'info';
 
 const RANK = (raise: Raise): number => (raise === 'info' ? -1 : attachmentVerdictRank(raise));
 
-/** A `malware_signatures` hit (A3, A17). */
+/**
+ * A `malware_signatures` hit (A3, A17; step ATP-1 TI7): the aggregated best row of the hash over
+ * every active, unexpired, enabled-source row (analyst, sandbox, feeds) with its gate.
+ */
 export interface KnownHashHit {
   severity: KnownHashSeverity;
   family: string | null;
+  /** TI5 gate of the deciding row: malicious → M1, suspicious → S2, informational → R. */
+  gate: TiGate;
+  /** Effective confidence (0–100) of the deciding row. */
+  confidence: number;
+  sourceKind: Exclude<TiSourceKind, 'tenant'>;
 }
 
 /** What the parse row says about the attachment (never the filename itself). */
@@ -65,8 +77,18 @@ export interface MapInput {
   durationMs: number;
 }
 
-const isMaliciousHash = (hit: KnownHashHit): boolean =>
-  hit.severity === 'high' || hit.severity === 'critical';
+/** `attachment-map/2` known-hash rule (TI7): the code and the verdict a hash hit raises. */
+export function knownHashRule(hit: KnownHashHit): { code: AttachmentReasonCode; raise: Raise } {
+  switch (hit.gate) {
+    case 'malicious':
+      return { code: 'malware.known_hash', raise: 'malicious' };
+    case 'suspicious':
+      return { code: 'hash.known_suspicious', raise: 'suspicious' };
+    default:
+      // Low-confidence intelligence: recorded, raises nothing, never blocks `clean` by itself.
+      return { code: 'hash.intel_low_confidence', raise: 'info' };
+  }
+}
 
 const HASH_RANK: Record<KnownHashSeverity, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 
@@ -111,6 +133,7 @@ function codeRaise(code: AttachmentReasonCode, settings: AttachmentEffectiveSett
     case 'archive.unsupported_format':
       return 'unknown';
     case 'yara.low':
+    case 'hash.intel_low_confidence':
     case 'office.macros':
     case 'filename.double_extension':
     case 'filename.executable_extension':
@@ -177,10 +200,10 @@ export function mapAttachment(
   const raised = new Raised();
   const detected = effectiveType(content, facts.extensionType);
 
-  // M1 / S2: known hashes (outer; inner below with the entries). Authoritative, never cached.
+  // M1 / S2 / R: known hashes by gate (outer; inner below with the entries; TI7).
   if (hashes.outer) {
-    if (isMaliciousHash(hashes.outer)) raised.add('malware.known_hash', 'malicious');
-    else raised.add('hash.known_suspicious', 'suspicious');
+    const rule = knownHashRule(hashes.outer);
+    raised.add(rule.code, rule.raise);
   }
 
   // S3: not scanned.
@@ -267,9 +290,9 @@ export function mapAttachment(
       for (const entry of archive.entryHashes) {
         const hit = hashes.inner.get(entry.path);
         if (hit) {
-          const code = isMaliciousHash(hit) ? 'malware.known_hash' : 'hash.known_suspicious';
-          raised.add(code, isMaliciousHash(hit) ? 'malicious' : 'suspicious');
-          entryFinding(entry.path, entry.type, code);
+          const rule = knownHashRule(hit);
+          raised.add(rule.code, rule.raise);
+          entryFinding(entry.path, entry.type, rule.code);
         }
         const entryTypes = [entry.type, ...(entry.ext !== null ? [entry.ext] : [])];
         const denied = entryTypes.some((t) => settings.deniedTypes.includes(t));
@@ -355,10 +378,24 @@ export function mapAttachment(
   };
 }
 
-function mostSevereHash(hits: ReadonlyArray<KnownHashHit | null>): AttachmentResult['knownHash'] {
+/**
+ * The stored `knownHash` summary: the best hit by gate, then severity (TI7). Informational hits
+ * are not summarized (they raise nothing; `hash.intel_low_confidence` records them), so the
+ * `hash:` signal and the known-hash detection metric keep meaning "known threat".
+ */
+export function mostSevereHash(
+  hits: ReadonlyArray<KnownHashHit | null>,
+): AttachmentResult['knownHash'] {
   let best: KnownHashHit | null = null;
   for (const hit of hits) {
-    if (hit && (best === null || HASH_RANK[hit.severity] > HASH_RANK[best.severity])) best = hit;
+    if (!hit || hit.gate === 'informational') continue;
+    if (
+      best === null ||
+      intelGateRank(hit.gate) > intelGateRank(best.gate) ||
+      (hit.gate === best.gate && HASH_RANK[hit.severity] > HASH_RANK[best.severity])
+    ) {
+      best = hit;
+    }
   }
   return best ? { severity: best.severity, family: best.family } : null;
 }
@@ -471,7 +508,12 @@ export function mapEngine(input: EngineMapInput): EngineMapping {
 /** The verdict a code of an attachment result carries at the engine level (ordering only). */
 function attachmentRaise(code: AttachmentReasonCode, attachment: AttachmentResult): Raise {
   if (code === 'clean.no_findings') return 'clean';
-  if (code === 'yara.low' || code === 'office.macros' || code.startsWith('filename.')) {
+  if (
+    code === 'yara.low' ||
+    code === 'office.macros' ||
+    code === 'hash.intel_low_confidence' ||
+    code.startsWith('filename.')
+  ) {
     return 'info';
   }
   if (code === 'malware.known_hash' || code === 'malware.clamav' || code === 'yara.high') {

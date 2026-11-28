@@ -23,6 +23,7 @@ const config = loadWorkerConfig({
   REDIS_URL: 'redis://localhost:6379',
   ATTACHMENT_CACHE_HMAC_KEY: 'test-content-cache-mac-key-0123456789',
   URL_CACHE_HMAC_KEY: 'test-url-cache-mac-key-0123456789abcdef',
+  TI_CACHE_HMAC_KEY: 'test-ti-cache-mac-key-0123456789abcdef',
   BEC_CONTEXT_HMAC_KEY: 'test-bec-context-hmac-key-0123456789abcdef',
   // Step 4.5: dlp is a default engine (D1); a synthetic evidence key for its consumer.
   DLP_EVIDENCE_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
@@ -71,7 +72,7 @@ describe('url engine registration (step 4.3 U1, U13)', () => {
   it('resolves tenant settings and falls back to the platform for an invalid row', () => {
     const none = urlSettingsFor(config, null);
     expect(none).toMatchObject({ invalidRow: false, violations: [] });
-    expect(none.settingsVersion).toMatch(/^url-map\/1;p=[0-9a-f]{12};t=none$/);
+    expect(none.settingsVersion).toMatch(/^url-map\/2;p=[0-9a-f]{12};t=none$/);
     const tuned = urlSettingsFor(config, {
       settings: { blockedDomains: ['evil.example'], rewrite: { expiryDays: 7 } },
       version: 3,

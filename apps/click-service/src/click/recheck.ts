@@ -108,7 +108,15 @@ export class Rechecker {
     const scanP = withinBudget(this.repository.latestScanResult(key, url.urlSha256), budget);
     const dynamicP = withinBudget(this.repository.latestDynamic(key, url.urlSha256), budget);
     const urlItems = reputationItemsFor(normalized);
-    const reputationP = withinBudget(this.runtime.reputation.lookup(urlItems, budget), budget);
+    // Tenant indicators of the clicked message's organization (the stored, echo-checked URL row
+    // of the verified token; never a request value, TI-I3).
+    const context = { organizationId: url.organizationId };
+    const reputationP = withinBudget(
+      this.runtime.reputation
+        .lookup(urlItems, budget, context)
+        .then((answers) => this.gates(answers)),
+      budget,
+    );
     // The host's public addresses, looked up as soon as they resolve (in parallel with the
     // chain). A resolution that fails or runs out of budget yields no address (the host's domain
     // reputation and the chain still decide); NXDOMAIN is "no address".
@@ -120,7 +128,12 @@ export class Rechecker {
     const hostIpReputationP = addressesP.then((found) => {
       hostIpItems.push(...addressItems([url.host], found));
       return hostIpItems.length > 0
-        ? withinBudget(this.runtime.reputation.lookup(hostIpItems, budget), budget)
+        ? withinBudget(
+            this.runtime.reputation
+              .lookup(hostIpItems, budget, context)
+              .then((answers) => this.gates(answers)),
+            budget,
+          )
         : null;
     });
     let domainsP: Promise<Settled<string[]>> | null = null;
@@ -237,7 +250,9 @@ export class Rechecker {
     );
     if (extraItems.length > 0) {
       const extraReputation = await withinBudget(
-        this.runtime.reputation.lookup(extraItems, budget),
+        this.runtime.reputation
+          .lookup(extraItems, budget, context)
+          .then((answers) => this.gates(answers)),
         budget,
       );
       record('reputation', extraReputation);
@@ -261,12 +276,17 @@ export class Rechecker {
         truncated: url.truncated,
       },
       flags: parseCodes(url.flags),
+      // `local_feed/2` answers carry scope, gate, effective confidence and trust (url-map/2).
       reputation: reputation.map((answer) => ({
         provider: answer.provider,
         status: answer.status,
         category: answer.category,
         severity: answer.severity,
         detail: answer.detail,
+        ...(answer.scope !== undefined ? { scope: answer.scope } : {}),
+        ...(answer.gate !== undefined ? { gate: answer.gate } : {}),
+        ...(answer.confidence !== undefined ? { confidence: answer.confidence } : {}),
+        ...(answer.trust !== undefined ? { trust: answer.trust } : {}),
       })),
       lookalike,
       shortened,
@@ -305,6 +325,16 @@ export class Rechecker {
   }
 
   /** Chain cache first (U6), else the guarded fetcher; the result is cached for later clicks. */
+  /** `ti_gate_total{consumer="click"}` of the listed local-feed answers (step ATP-1 TI17). */
+  private gates(answers: ReputationLookup[]): ReputationLookup[] {
+    for (const answer of answers) {
+      if (answer.provider === 'local_feed' && answer.status === 'listed') {
+        this.metrics.tiGate(answer.gate, answer.scope);
+      }
+    }
+    return answers;
+  }
+
   private async chain(
     normalized: NormalizedUrl,
     budget: AbortSignal,

@@ -123,6 +123,17 @@
 # its own MinIO user (samples/ read, artifacts/ write in the sandbox bucket) and the artifact
 # PUBLIC key only. `sandbox-detonation` (internal) is used only by the local/CI exec override.
 #   docker compose --profile sandbox up -d --wait sandbox-controller
+#
+# Threat intelligence (step ATP-1, docs/plan/steps/39-atp-threat-intelligence.md, ADR-0108..0110,
+# docs/deployment/intel-worker.md): the `intel-worker` (apps profile, 3088: probes, metrics and the
+# optional Rspamd host map) syncs the platform feed sources an admin enabled (none by default, D2)
+# through the guarded GET client, with its own MySQL account gateway_intel and Redis; no broker, no
+# S3. Consumers (email-worker, click-service, ato-worker) read indicators through the
+# generation-invalidated, HMAC-authenticated Redis cache (TI_CACHE_HMAC_KEY); the api encrypts
+# source credentials (THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY). TEST-ONLY `ti-feed-test`
+# (smtp-test profile) is the local feed server: 203.0.113.30 on `urltest` (dns-sink zone
+# ti-feed.test), admin API on 127.0.0.1:${TI_FEED_TEST_ADMIN_HOST_PORT:-18094}.
+#   docker compose --profile smtp-test --profile apps up -d --wait
 
 name: ${COMPOSE_PROJECT_NAME:-email-gateway}
 
@@ -237,6 +248,24 @@ x-url-platform-env: &url-platform-env
   URL_TOKEN_KEY_CURRENT_ID: ${URL_TOKEN_KEY_CURRENT_ID:-1}
   URL_TOKEN_KEY_PREVIOUS: ${URL_TOKEN_KEY_PREVIOUS:-}
   URL_TOKEN_KEY_PREVIOUS_ID: ${URL_TOKEN_KEY_PREVIOUS_ID:-}
+
+# Threat intelligence (step ATP-1 TI5, TI9, TI18; docs/deployment/intel-worker.md): the gate
+# thresholds of platform indicator rows, read by every consumer (email-worker, click-service,
+# ato-worker, mailbox-worker, api) and the intel-worker (Rspamd map). Nothing secret.
+x-ti-gate-env: &ti-gate-env
+  TI_MALICIOUS_MIN_CONFIDENCE: ${TI_MALICIOUS_MIN_CONFIDENCE:-80}
+  TI_SUSPICIOUS_MIN_CONFIDENCE: ${TI_SUSPICIOUS_MIN_CONFIDENCE:-40}
+
+# The generation-invalidated indicator cache and sightings of the cached consumers (email-worker
+# url and attachment engines, click-service, ato-worker; TI9, TI12). TI_CACHE_HMAC_KEY authenticates
+# the Redis entries (a bad MAC is a cache miss, never a verdict).
+x-ti-cache-env: &ti-cache-env
+  TI_CACHE_ENABLED: ${TI_CACHE_ENABLED:-true}
+  TI_CACHE_HMAC_KEY: ${TI_CACHE_HMAC_KEY:?append the threat intelligence keys from .env.example}
+  TI_CACHE_POSITIVE_TTL_SECONDS: ${TI_CACHE_POSITIVE_TTL_SECONDS:-300}
+  TI_CACHE_NEGATIVE_TTL_SECONDS: ${TI_CACHE_NEGATIVE_TTL_SECONDS:-60}
+  TI_GENERATION_MEMO_MS: ${TI_GENERATION_MEMO_MS:-1000}
+  TI_SIGHTINGS_ENABLED: ${TI_SIGHTINGS_ENABLED:-true}
 
 # Phishing and BEC platform values shared by the email-worker (bec engine) and the api (scan
 # settings bounds, tenant limits; step 4.4 §5). No secret here: BEC_CONTEXT_HMAC_KEY and
@@ -434,6 +463,9 @@ services:
       MYSQL_REPLICATION_PASSWORD: ${MYSQL_REPLICATION_PASSWORD:?}
       MYSQL_CLICK_USER: ${MYSQL_CLICK_USER:-gateway_click}
       MYSQL_CLICK_PASSWORD: ${MYSQL_CLICK_PASSWORD:?append the URL protection keys from .env.example}
+      # intel-worker account (step ATP-1 §3.5): optional, 01-users.sh skips it while unset.
+      MYSQL_INTEL_USER: ${MYSQL_INTEL_USER:-gateway_intel}
+      MYSQL_INTEL_PASSWORD: ${MYSQL_INTEL_PASSWORD:-}
     volumes:
       - ./infrastructure/mysql/replica/setup-replica.sh:/setup/setup-replica.sh:ro
       - ./infrastructure/mysql/init/01-users.sh:/setup/01-users.sh:ro
@@ -1113,6 +1145,41 @@ services:
     depends_on:
       test-pki: { condition: service_completed_successfully }
 
+  ti-feed-test:
+    # TEST-ONLY threat-intelligence feed server of step ATP-1 (TI17): HTTPS 443 (test-CA
+    # certificate feeds.ti-feed.test, SAN mirror.ti-feed.test + 203.0.113.30) and HTTP 80 on
+    # 203.0.113.30 (`urltest`; dns-sink zone ti-feed.test), admin API 8080 (POST /scenario,
+    # GET /requests with header NAMES only, POST /reset, GET /health). Plain list, CSV, JSON pages,
+    # NDJSON, STIX bundle, TAXII 2.1 collection and MISP feed routes with failure modes; generated
+    # content only. Code: infrastructure/ti-feed-test/server.mjs (no build, no dependencies).
+    profiles: [smtp-test]
+    image: node:22-alpine
+    restart: unless-stopped
+    command: ['node', '/ti-feed-test/server.mjs']
+    read_only: true
+    mem_limit: 128m
+    volumes:
+      - ./infrastructure/ti-feed-test:/ti-feed-test:ro
+      - test-pki:/pki:ro
+    environment:
+      TI_FEED_TEST_PKI_DIR: /pki/ti-feed-test
+    networks:
+      urltest: { ipv4_address: 203.0.113.30 }
+      mailtest: {}
+    ports:
+      [
+        '127.0.0.1:${TI_FEED_TEST_ADMIN_HOST_PORT:-18094}:8080',
+        '127.0.0.1:${TI_FEED_TEST_HTTP_HOST_PORT:-18095}:80',
+        '127.0.0.1:${TI_FEED_TEST_HTTPS_HOST_PORT:-18096}:443',
+      ]
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/health']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      test-pki: { condition: service_completed_successfully }
+
   smtp-tools:
     # swaks, smtp-source/smtp-sink, openssl, dig, nc. Use: docker compose exec smtp-tools swaks …
     profiles: [smtp-test]
@@ -1275,6 +1342,9 @@ services:
       MYSQL_REPLICATION_PASSWORD: ${MYSQL_REPLICATION_PASSWORD:?}
       MYSQL_CLICK_USER: ${MYSQL_CLICK_USER:-gateway_click}
       MYSQL_CLICK_PASSWORD: ${MYSQL_CLICK_PASSWORD:?append the URL protection keys from .env.example}
+      # intel-worker account (step ATP-1 §3.5): optional, 01-users.sh skips it while unset.
+      MYSQL_INTEL_USER: ${MYSQL_INTEL_USER:-gateway_intel}
+      MYSQL_INTEL_PASSWORD: ${MYSQL_INTEL_PASSWORD:-}
     volumes: ['./infrastructure/mysql/init/01-users.sh:/setup/01-users.sh:ro']
     depends_on:
       mysql: { condition: service_healthy }
@@ -1298,6 +1368,7 @@ services:
           *dlp-bounds-env,
           *sandbox-platform-env,
           *archive-shared-env,
+          *ti-gate-env,
         ]
       HTTP_PORT: 3000
       # Sandbox (step 4.6 X17): what the deployed controller does, reported by the scan settings
@@ -1561,6 +1632,13 @@ services:
       JOURNAL_INTAKE_MAX_MESSAGE_BYTES: ${JOURNAL_INTAKE_MAX_MESSAGE_BYTES:-52428800}
       JOURNAL_INTAKE_ROTATION_OVERLAP_DAYS: ${JOURNAL_INTAKE_ROTATION_OVERLAP_DAYS:-7}
       JOURNAL_INTAKE_MAX_SOURCES_PER_ORG: ${JOURNAL_INTAKE_MAX_SOURCES_PER_ORG:-20}
+      # Threat intelligence (step ATP-1 TI4, TI11, ATP1-17): the api ENCRYPTS feed source credentials
+      # (the intel-worker decrypts), bounds tenant indicators and refuses protected values.
+      THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY: ${THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY:?append the threat intelligence keys from .env.example}
+      THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS: ${THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS:-}
+      TI_TENANT_MAX_INDICATORS: ${TI_TENANT_MAX_INDICATORS:-10000}
+      TI_TENANT_BULK_MAX: ${TI_TENANT_BULK_MAX:-500}
+      TI_PROTECTED_DOMAINS: ${TI_PROTECTED_DOMAINS:-mail-gateway.test}
     ports: ['127.0.0.1:${API_HOST_PORT:-3000}:3000']
     healthcheck:
       <<: *node-healthcheck
@@ -1713,6 +1791,8 @@ services:
           *bec-env,
           *dlp-env,
           *sandbox-platform-env,
+          *ti-gate-env,
+          *ti-cache-env,
         ]
       HTTP_PORT: 3020
       # Consumes email.received (step 3.2): role user eg-email-worker.
@@ -2352,7 +2432,8 @@ services:
       }
     image: email-gateway/ato-worker:local
     environment:
-      <<: *node-env
+      # Threat intelligence (step ATP-1 TI9): organization-scoped IP lookups through the cache.
+      <<: [*node-env, *ti-gate-env, *ti-cache-env]
       HTTP_PORT: 3085
       RABBITMQ_ATO_URL: amqp://${RABBITMQ_ATO_USER:-eg-ato}:${RABBITMQ_ATO_PASSWORD:?append the RabbitMQ ATO keys from .env.example}@rabbitmq:5672/${RABBITMQ_VHOST:-email-gateway}
       ATO_WORKER_ROLES: ${ATO_WORKER_ROLES:-detect,respond,maintenance,provider}
@@ -2571,7 +2652,8 @@ services:
     tmpfs: ['/tmp:size=64m,mode=1777']
     mem_limit: 256m
     environment:
-      <<: *node-env
+      # Threat intelligence (step ATP-1 TI14): the clawback sweep applies the platform gate.
+      <<: [*node-env, *ti-gate-env]
       MAILBOX_WORKER_HTTP_PORT: 3087
       MAILBOX_WORKER_ROLES: ${MAILBOX_WORKER_ROLES:-copies,feeds,inventory,health,remediate,clawback,reports}
       RABBITMQ_MAILBOX_URL: amqp://${RABBITMQ_MAILBOX_USER:-eg-mailbox}:${RABBITMQ_MAILBOX_PASSWORD:?append the API-mode protection keys from .env.example}@rabbitmq:5672/${RABBITMQ_VHOST:-email-gateway}
@@ -2683,6 +2765,102 @@ services:
           "fetch('http://127.0.0.1:3087/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
         ]
 
+  # Threat intelligence feeds (step ATP-1 TI10, ADR-0108; docs/deployment/intel-worker.md): the
+  # leader-elected scheduler (eg:intel:scheduler), maintenance and sightings flush and the optional
+  # Rspamd host map on 3088 (/health/live, /health/ready, /metrics, /maps/eg-bad-url-hosts.map).
+  # Its own MySQL account gateway_intel (the threat-intelligence tables only; created by the
+  # mysql-grants one-shot after db-migrate) and Redis (sightings buckets); no broker, no S3, no
+  # x-node-env on purpose. The only holder of THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY besides the
+  # api's encryption use. Egress only through the guarded GET client: locally it resolves through
+  # dns-sink (URL_DNS_SERVERS, mailtest .53) and reaches the TEST-ONLY ti-feed-test (smtp-test
+  # profile, 203.0.113.30 on urltest) like the url engine reaches url-test; the test seams below are
+  # refused outside APP_ENV local/ci. No third-party feed is configured or enabled (D2).
+  # RSPAMD_BAD_URL_MAP_URL stays empty; to try the export set TI_RSPAMD_MAP_ENABLED=true here and
+  # RSPAMD_BAD_URL_MAP_URL=http://intel-worker:3088/maps/eg-bad-url-hosts.map for rspamd.
+  intel-worker:
+    profiles: [apps]
+    restart: unless-stopped
+    build:
+      {
+        context: .,
+        dockerfile: infrastructure/docker/node-service.Dockerfile,
+        args: { APP: intel-worker },
+      }
+    image: email-gateway/intel-worker:local
+    read_only: true
+    tmpfs: ['/tmp:size=32m,mode=1777']
+    mem_limit: 384m
+    depends_on:
+      mysql-grants: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *ti-gate-env
+      NODE_ENV: production
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0-local}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      HTTP_HOST: 0.0.0.0
+      INTEL_WORKER_HTTP_PORT: 3088
+      INTEL_DATABASE_URL: mysql://${MYSQL_INTEL_USER:-gateway_intel}:${MYSQL_INTEL_PASSWORD:?append the threat intelligence keys from .env.example}@mysql:3306/${MYSQL_DATABASE:?}
+      DATABASE_SOCKET_TIMEOUT_SECONDS: ${DATABASE_SOCKET_TIMEOUT_SECONDS:-0}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+      THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY: ${THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY:?append the threat intelligence keys from .env.example}
+      THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS: ${THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS:-}
+      TI_SIGHTINGS_ENABLED: ${TI_SIGHTINGS_ENABLED:-true}
+      TI_SIGHTINGS_FLUSH_SECONDS: ${TI_SIGHTINGS_FLUSH_SECONDS:-300}
+      TI_SCHEDULER_TICK_SECONDS: ${TI_SCHEDULER_TICK_SECONDS:-15}
+      TI_SYNC_CONCURRENCY: ${TI_SYNC_CONCURRENCY:-2}
+      TI_RUN_STALE_MINUTES: ${TI_RUN_STALE_MINUTES:-60}
+      TI_MAX_FEED_BYTES: ${TI_MAX_FEED_BYTES:-67108864}
+      TI_MAX_JSON_BYTES: ${TI_MAX_JSON_BYTES:-16777216}
+      TI_MAX_INDICATORS_PER_SOURCE: ${TI_MAX_INDICATORS_PER_SOURCE:-500000}
+      TI_MAX_PAGES: ${TI_MAX_PAGES:-200}
+      TI_MISP_MAX_EVENTS: ${TI_MISP_MAX_EVENTS:-500}
+      TI_FETCH_CONNECT_TIMEOUT_MS: ${TI_FETCH_CONNECT_TIMEOUT_MS:-10000}
+      TI_FETCH_TIMEOUT_MS: ${TI_FETCH_TIMEOUT_MS:-120000}
+      TI_MAX_REMOVAL_PERCENT: ${TI_MAX_REMOVAL_PERCENT:-50}
+      TI_EXPIRED_RETENTION_DAYS: ${TI_EXPIRED_RETENTION_DAYS:-30}
+      TI_SYNC_RUN_RETENTION_DAYS: ${TI_SYNC_RUN_RETENTION_DAYS:-90}
+      TI_EGRESS_PROXY_URL: ${TI_EGRESS_PROXY_URL:-}
+      TI_EGRESS_PROXY_TOKEN: ${TI_EGRESS_PROXY_TOKEN:-}
+      TI_EGRESS_ALLOWED_HOSTS: ${TI_EGRESS_ALLOWED_HOSTS:-}
+      TI_PROTECTED_DOMAINS: ${TI_PROTECTED_DOMAINS:-mail-gateway.test}
+      URL_CLICK_BASE_URL: ${URL_CLICK_BASE_URL:-http://localhost:3080}
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-}
+      TI_RSPAMD_MAP_ENABLED: ${TI_RSPAMD_MAP_ENABLED:-false}
+      TI_RSPAMD_MAP_REFRESH_SECONDS: ${TI_RSPAMD_MAP_REFRESH_SECONDS:-300}
+      TI_RSPAMD_MAP_MAX_ENTRIES: ${TI_RSPAMD_MAP_MAX_ENTRIES:-200000}
+      # The url engine's restricted resolver and deny lists (shared keys): dns-sink only.
+      URL_DNS_SERVERS: 172.31.250.53
+      URL_DNS_TIMEOUT_MS: ${URL_DNS_TIMEOUT_MS:-2000}
+      URL_DNS_TRIES: ${URL_DNS_TRIES:-2}
+      URL_FETCH_DENY_CIDRS: ${URL_FETCH_DENY_CIDRS:-}
+      URL_FETCH_DENY_HOSTS: ${URL_FETCH_DENY_HOSTS:-}
+      # TEST-ONLY seams (refused unless APP_ENV is local or ci): plain-http fixture sources, the
+      # fixture's documentation range and the test CA (volume test-pki, smtp-test profile). The
+      # container reaches 203.0.113.30 directly over urltest, so the host dial map of .env is
+      # deliberately not passed.
+      TI_ALLOW_HTTP_SOURCES: 'true'
+      TI_FETCH_TEST_ALLOW_CIDRS: 203.0.113.0/24
+      TI_FETCH_TEST_DIAL_MAP: ''
+      URL_FETCH_CA_FILE: /pki/ca/ca.pem
+    networks:
+      default: {}
+      mailtest: {}
+      urltest: {}
+    volumes: ['test-pki:/pki:ro']
+    ports: ['127.0.0.1:${INTEL_WORKER_HOST_PORT:-3088}:3088']
+    healthcheck:
+      <<: *node-healthcheck
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3088/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+
   # Time-of-click service (step 4.3 U14, ADR-0031): public 3080 (GET /c/:token), admin 3081
   # (health, metrics). Its own MySQL account (CLICK_DATABASE_URL), Redis for rate limits and the
   # URL cache; no S3, no RabbitMQ, no app DATABASE_URL (x-node-env is not used on purpose).
@@ -2700,7 +2878,8 @@ services:
       mysql-grants: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     environment:
-      <<: *url-platform-env
+      # Threat intelligence (step ATP-1 TI9): the shared cached lookup at time of click.
+      <<: [*url-platform-env, *ti-gate-env, *ti-cache-env]
       NODE_ENV: production
       APP_ENV: local
       LOG_LEVEL: ${LOG_LEVEL:-info}

@@ -2182,6 +2182,31 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
       ],
     },
   },
+  // --- step ATP-1 (design note 39 §5, TI15): the organization's own threat indicators ---
+  { operationId: 'ThreatIntelIndicatorsController_add_v1', precondition: null },
+  { operationId: 'ThreatIntelIndicatorsController_bulkAdd_v1', precondition: null },
+  {
+    operationId: 'ThreatIntelIndicatorsController_update_v1',
+    precondition: {
+      kind: 'single',
+      tool: 'threat_intel_indicators_get',
+      params: { id: 'id' },
+      stateFields: ['version', 'severity', 'confidence', 'category', 'expiresAt'],
+      rowVersionField: 'version',
+      displayFields: ['type', 'value', 'severity', 'confidence', 'category', 'expiresAt'],
+    },
+    inject: { in: 'body', field: 'version', min: 0 },
+  },
+  {
+    operationId: 'ThreatIntelIndicatorsController_remove_v1',
+    precondition: {
+      kind: 'single',
+      tool: 'threat_intel_indicators_get',
+      params: { id: 'id' },
+      stateFields: ['version', 'severity', 'expiresAt'],
+      displayFields: ['type', 'value', 'severity', 'category'],
+    },
+  },
   // --- native (step AI-R D5) ---
   {
     operationId: 'AssistantNative_reportSendEmail',

@@ -16,11 +16,15 @@
 #   webhook-receiver/{cert,key}.pem           step 6.2: SAN hooks.receiver.test, hooks2.receiver.test
 #                                             + 203.0.113.20 (HTTPS of webhook-receiver; trusted by
 #                                             the webhook-worker through WEBHOOK_EXTRA_CA_PATH)
+#   ti-feed-test/{cert,key}.pem               step ATP-1 TI17: SAN feeds.ti-feed.test,
+#                                             mirror.ti-feed.test + 203.0.113.30 (HTTPS of the
+#                                             ti-feed-test fixture feed server; trusted by the
+#                                             intel-worker through URL_FETCH_CA_FILE=/pki/ca/ca.pem)
 #
 # Idempotent per file: each leaf is created when its directory lacks a valid certificate signed
 # by the current CA, so an existing volume gains new leaves without a new CA (and without
 # re-issuing the leaves it already has). The containers that read the keys (Postfix of the sinks,
-# url-test and webhook-receiver on node:22-alpine) run as root.
+# url-test, webhook-receiver and ti-feed-test on node:22-alpine) run as root.
 #
 # The leaves mimic the real providers' certificate names, so postfix-outbound's `secure match=`
 # policies for the Microsoft 365 and Google Workspace presets are verified against the same names
@@ -119,6 +123,11 @@ leaf notify-relay-sink notify-relay.sink.test \
   "DNS:notify-relay.sink.test,IP:172.31.250.31" record-san
 leaf webhook-receiver hooks.receiver.test \
   "DNS:hooks.receiver.test,DNS:hooks2.receiver.test,IP:203.0.113.20" record-san
+
+# Step ATP-1 TI17: the threat-intelligence fixture feed server (dns-sink zone ti-feed.test →
+# 203.0.113.30; mirror.ti-feed.test is the second origin of the cross-origin redirect case).
+leaf ti-feed-test feeds.ti-feed.test \
+  "DNS:feeds.ti-feed.test,DNS:mirror.ti-feed.test,IP:203.0.113.30" record-san
 
 # Hash links (<subject hash>.0) so OpenSSL finds the CA in a CApath directory.
 openssl rehash "$PKI_DIR/ca"

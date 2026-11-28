@@ -1,0 +1,121 @@
+import type { ListItem, SuccessBody } from '@/lib/api/types';
+import type { SourceView } from './source-form';
+
+/** Synthetic fixtures of the page-15 component tests (step ATP-1; `*.example.test` only). */
+
+export const SOURCE_VIEW: SourceView = {
+  id: '01930000-0000-7000-8000-00000000a001',
+  sourceKey: 'acme-phish',
+  displayName: 'Acme phishing list',
+  description: null,
+  format: 'csv',
+  url: 'https://feeds.example.test/feed.csv',
+  config: {
+    delimiter: ',',
+    quote: '"',
+    header: true,
+    columns: { value: 'indicator', severity: 'sev' },
+  },
+  authKind: 'header',
+  authHeaderName: 'X-Api-Key',
+  hasCredential: true,
+  credentialSetAt: '2026-11-20T10:00:00.000Z',
+  trust: 'medium',
+  defaultConfidence: 60,
+  defaultSeverity: 'medium',
+  defaultCategory: 'phishing',
+  defaultTtlDays: 30,
+  removalMode: 'expire_missing',
+  scheduleMinutes: 360,
+  enabled: false,
+  status: 'active',
+  rspamdExport: false,
+  licenceName: 'Example licence 1.0',
+  licenceUrl: 'https://licences.example.test/1.0',
+  termsNote: 'Checked by the platform team',
+  licence: {
+    termsSha256: 'b'.repeat(64),
+    confirmed: false,
+    confirmedAt: null,
+    confirmedByUserId: null,
+  },
+  nextRunAt: null,
+  syncRequestedAt: null,
+  lastSuccessAt: null,
+  lastFailureAt: null,
+  consecutiveFailures: 0,
+  lastErrorCode: null,
+  activeIndicatorCount: 0,
+  stale: false,
+  lastRun: null,
+  version: 3,
+  createdAt: '2026-11-20T10:00:00.000Z',
+  updatedAt: '2026-11-20T10:00:00.000Z',
+};
+
+export const source = (overrides: Partial<SourceView> = {}): SourceView => ({
+  ...SOURCE_VIEW,
+  ...overrides,
+});
+
+export const run = (
+  overrides: Partial<ListItem<'ThreatIntelSourcesController_listRuns_v1'>> = {},
+): ListItem<'ThreatIntelSourcesController_listRuns_v1'> => ({
+  id: '9001',
+  sourceId: SOURCE_VIEW.id,
+  trigger: 'manual',
+  requestedByUserId: null,
+  status: 'succeeded',
+  startedAt: '2026-11-27T09:00:00.000Z',
+  finishedAt: '2026-11-27T09:00:04.000Z',
+  durationMs: 4000,
+  httpStatus: 200,
+  bytesDownloaded: 2048,
+  pages: 1,
+  entriesTotal: 12,
+  entriesAccepted: 10,
+  entriesRejected: 2,
+  inserted: 8,
+  updated: 1,
+  unchanged: 1,
+  reactivated: 0,
+  removed: 0,
+  rejectedByReason: { public_suffix: 1, invalid_value: 1 },
+  errorCode: null,
+  warnings: [],
+  createdAt: '2026-11-27T09:00:00.000Z',
+  ...overrides,
+});
+
+export const tenantIndicator = (
+  overrides: Partial<ListItem<'ThreatIntelIndicatorsController_list_v1'>> = {},
+): ListItem<'ThreatIntelIndicatorsController_list_v1'> => ({
+  id: '3101',
+  type: 'domain',
+  value: 'tenant-only.example.test',
+  valueSha256: 'c'.repeat(64),
+  severity: 'high',
+  confidence: 100,
+  category: 'phishing',
+  reason: 'Reported by our SOC <b>',
+  tags: ['tlp:green'],
+  status: 'active',
+  expiresAt: null,
+  expired: false,
+  hitCount: 4,
+  lastHitAt: '2026-11-27T08:00:00.000Z',
+  addedByUserId: null,
+  createdAt: '2026-11-20T10:00:00.000Z',
+  updatedAt: '2026-11-20T10:00:00.000Z',
+  version: 1_763_632_800_000,
+  ...overrides,
+});
+
+export const SUMMARY: SuccessBody<'ThreatIntelIndicatorsController_summary_v1'> = {
+  total: 3,
+  limit: 10_000,
+  byType: { url: 1, domain: 1, ip: 1, cidr: 0 },
+  byStatus: { active: 3, suppressed: 0 },
+  expired: 1,
+  platform: { enabledSources: 2, latestSuccessAt: '2026-11-27T09:00:04.000Z' },
+};

@@ -179,6 +179,55 @@ describe('ClickService decisions', () => {
     expect(html(response)).toContain(event?.publicId);
   });
 
+  it('step ATP-1: a low-trust feed row is only suspicious → the tenant click policy decides', async () => {
+    const { stack, token } = setupClean();
+    stack.repository.addFeed('domain', 'clean-site.test', 'critical', 'phishing', {
+      trust: 'low',
+      confidence: 100,
+    });
+    const warned = await stack.service.handle({ token, clientIp: ip });
+    expect(warned).toMatchObject({ kind: 'page', status: 200, decision: 'warned' });
+    expect(stack.repository.events[0]?.reasonCodes).toContain('url.feed_suspicious');
+    expect(stack.repository.events[0]?.reasonCodes).not.toContain('url.feed_malicious');
+    stack.repository.settings.set(ORG, { click: { suspicious: 'block' } });
+    expect(await stack.service.handle({ token, clientIp: ip })).toMatchObject({ status: 403 });
+    // A high-trust source at confidence 90 is gated malicious → block.
+    const high = setupClean();
+    high.stack.repository.addFeed('domain', 'clean-site.test', 'high', 'phishing', {
+      trust: 'high',
+      confidence: 90,
+    });
+    expect(await high.stack.service.handle({ token: high.token, clientIp: ip })).toMatchObject({
+      status: 403,
+      decision: 'blocked',
+    });
+    expect(
+      await metricValue(high.stack.metrics, 'ti_gate_total', {
+        consumer: 'click',
+        gate: 'malicious',
+        scope: 'platform',
+      }),
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it('step ATP-1: a tenant indicator applies to its own organization only (from the stored row)', async () => {
+    const { stack, token } = setupClean();
+    stack.repository.addFeed('domain', 'clean-site.test', 'high', 'phishing', {
+      organizationId: ORG + 1n,
+    });
+    expect(await stack.service.handle({ token, clientIp: ip })).toMatchObject({
+      kind: 'redirect',
+      decision: 'allowed',
+    });
+    expect(new Set(stack.repository.feedOrganizations)).toEqual(new Set([ORG]));
+    stack.repository.addFeed('domain', 'clean-site.test', 'high', 'phishing', {
+      organizationId: ORG,
+    });
+    const blocked = await stack.service.handle({ token, clientIp: ip });
+    expect(blocked).toMatchObject({ status: 403, decision: 'blocked' });
+    expect(stack.repository.events.at(-1)?.reasonCodes).toContain('url.tenant_indicator_malicious');
+  });
+
   it('allowedDomains never overrides the feed (M1)', async () => {
     const { stack, token } = setupClean();
     stack.repository.settings.set(ORG, { allowedDomains: ['clean-site.test'] });

@@ -345,6 +345,26 @@ export const API_MODE_WRITES_TESTED_BY: Readonly<Record<string, string>> = Objec
   ].map((id) => [id, API_MODE_WRITES_TESTED_BY_SUITE]),
 );
 
+/** Integration suite of the step ATP-1 tenant threat-indicator writes (design note 39 §5, TI15). */
+export const THREAT_INTEL_WRITES_TESTED_BY_SUITE =
+  'apps/api/integration/assistant-writes-threat-intel.test.ts';
+
+/**
+ * Step ATP-1 TI15 (docs/plan/steps/39-atp-threat-intelligence.md §5): the organization's own
+ * threat indicators become confirmed write tools of the hardening phase (add `medium`, bulk
+ * `high`, update `medium`, delete `medium`) under the MFA-gated write rules of
+ * `ThreatIndicatorsController_add_v1`; the api's `threat_intel:manage` + MFA + user-only checks stay
+ * the authority.
+ */
+export const THREAT_INTEL_WRITES_TESTED_BY: Readonly<Record<string, string>> = Object.fromEntries(
+  [
+    'ThreatIntelIndicatorsController_add_v1',
+    'ThreatIntelIndicatorsController_bulkAdd_v1',
+    'ThreatIntelIndicatorsController_update_v1',
+    'ThreatIntelIndicatorsController_remove_v1',
+  ].map((id) => [id, THREAT_INTEL_WRITES_TESTED_BY_SUITE]),
+);
+
 /**
  * Input properties of enabled writes whose key matches the credential-key pattern
  * (`isCredentialKey`) but which are not credentials (step AI-3 D6, I14). Named per operation and
@@ -419,7 +439,32 @@ export const NOT_APPLICABLE_REASONS = {
   critical: 'critical: portal only by policy (chat links to the page)',
   apiModePortalOnly:
     'API-mode protection mode: portal only (MX conflict checks and the add-domain wizard)',
+  platformThreatIntelPortalOnly:
+    'platform threat-intelligence administration: portal only (licences, source credentials, feed trust)',
 } as const;
+
+/**
+ * Step ATP-1 TI15 (design note 39 §5): every new platform threat-intelligence write — source
+ * create/update, credentials, licence confirmation, enable/disable, sync, delete, and the
+ * suppression of catalog rows — is portal only (licence decisions, write-only credentials and
+ * feed trust stay with a platform admin in the portal). The pre-existing analyst catalog writes
+ * (`ThreatIndicatorsController_add/remove`, `ThreatHashesController_add/remove`) stay tools.
+ */
+export const PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES: ReadonlySet<string> = new Set([
+  'ThreatIntelSourcesController_create_v1',
+  'ThreatIntelSourcesController_update_v1',
+  'ThreatIntelSourcesController_setCredential_v1',
+  'ThreatIntelSourcesController_clearCredential_v1',
+  'ThreatIntelSourcesController_confirmLicence_v1',
+  'ThreatIntelSourcesController_enable_v1',
+  'ThreatIntelSourcesController_disable_v1',
+  'ThreatIntelSourcesController_requestSync_v1',
+  'ThreatIntelSourcesController_remove_v1',
+  'ThreatIndicatorsController_suppress_v1',
+  'ThreatIndicatorsController_unsuppress_v1',
+  'ThreatHashesController_suppress_v1',
+  'ThreatHashesController_unsuppress_v1',
+]);
 
 /**
  * Step API-1 D15 (docs/plan/steps/35-api-mode-protection.md) made the API-mode writes
@@ -494,6 +539,8 @@ export const MODULE_WRITE_PHASE: Readonly<Record<string, ProgramPhase>> = {
   'provider-connections': 'AI-5',
   // Step API-3 C15: the API-mode writes are confirmed write tools of the hardening phase.
   'api-mode': 'AI-6',
+  // Step ATP-1 TI15: the organization's own threat indicators, with the hardening phase.
+  'threat-intelligence': 'AI-6',
 };
 
 /** The facts of one operation the rules look at. */
@@ -630,6 +677,12 @@ export const RISK_OVERRIDES: Readonly<Record<string, ToolRisk>> = {
   // provider ownership check is the same class as restarting a verification.
   ApiModeOnboardingController_putScope_v1: 'high',
   DomainsController_providerOwnershipCheck_v1: 'low',
+  // Step ATP-1 TI15 (design note 39 §5): an indicator only affects the organization's own mail;
+  // a bulk paste can block many senders at once (re-authentication).
+  ThreatIntelIndicatorsController_add_v1: 'medium',
+  ThreatIntelIndicatorsController_bulkAdd_v1: 'high',
+  ThreatIntelIndicatorsController_update_v1: 'medium',
+  ThreatIntelIndicatorsController_remove_v1: 'medium',
 };
 
 export const CONFIRM_OF_RISK: Readonly<Record<ToolRisk, ToolConfirm>> = {
@@ -648,6 +701,8 @@ function notApplicableReason(facts: OperationFacts): string | null {
   }
   if (API_MODE_PORTAL_ONLY_WRITES.has(facts.operationId))
     return NOT_APPLICABLE_REASONS.apiModePortalOnly;
+  if (PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES.has(facts.operationId))
+    return NOT_APPLICABLE_REASONS.platformThreatIntelPortalOnly;
   const { method, path } = facts;
   if (path.startsWith('/platform/overrides')) return NOT_APPLICABLE_REASONS.identity;
   if (facts.returnsSecret) return NOT_APPLICABLE_REASONS.secret;
@@ -960,6 +1015,19 @@ export const CONTROLLER_HINTS: Readonly<
   ThreatIndicatorsController: {
     portalRoute: '/threat-intelligence',
     resourceType: 'threat_indicator',
+  },
+  // Step ATP-1 (design note 39 §5): sources, search and the organization's own indicators.
+  ThreatIntelSourcesController: {
+    portalRoute: '/threat-intelligence',
+    resourceType: 'threat_intel_source',
+  },
+  ThreatIntelSearchController: {
+    portalRoute: '/threat-intelligence',
+    resourceType: 'threat_intel_search',
+  },
+  ThreatIntelIndicatorsController: {
+    portalRoute: '/threat-intelligence',
+    resourceType: 'tenant_threat_indicator',
   },
   ThreatIntelligenceController: {
     portalRoute: '/threat-intelligence',
@@ -1283,7 +1351,18 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
   BecTrustedSendersController_get_v1: { phase: 'AI-4' },
   BecFeedbackController_getSuppression_v1: { phase: 'AI-4', untrustedFields: ['senderValue'] },
   DlpExceptionsController_get_v1: { phase: 'AI-4' },
-  ThreatIndicatorsController_get_v1: { phase: 'AI-4', untrustedFields: ['value'] },
+  ThreatIndicatorsController_get_v1: {
+    phase: 'AI-4',
+    // Step ATP-1: feed values, tags and suppression reasons are third-party or operator text.
+    untrustedFields: ['value', 'tags', 'suppressionReason'],
+  },
+  // Step ATP-1 (design note 39 §5): the extended platform catalog lists.
+  ThreatIndicatorsController_list_v1: {
+    untrustedFields: ['data[].value', 'data[].tags', 'data[].suppressionReason'],
+  },
+  ThreatHashesController_list_v1: {
+    untrustedFields: ['data[].family', 'data[].tags', 'data[].suppressionReason'],
+  },
   // The api never logs, audits or echoes the sample and the pattern (D9).
   DlpPatternsController_test_v1: { redactParams: ['body.sample', 'body.pattern'] },
   // The created hash is row ref r<seq>.1 by its SHA-256 (it has no other id).
@@ -1463,6 +1542,36 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
   },
   // A write of the domains module enabled with the API-mode writes of the hardening phase.
   DomainsController_providerOwnershipCheck_v1: { phase: 'AI-6' },
+  // Step ATP-1 TI15 (design note 39 §5): indicator values, reasons and tags are typed by tenant
+  // users or ingested from third-party feeds; source names, descriptions and licence notes are
+  // operator text.
+  ThreatIntelIndicatorsController_list_v1: {
+    display: columns('type', 'value', 'severity', 'confidence', 'status', 'expiresAt'),
+    untrustedFields: ['data[].value', 'data[].reason', 'data[].tags'],
+  },
+  ThreatIntelIndicatorsController_get_v1: { untrustedFields: ['value', 'reason', 'tags'] },
+  ThreatIntelIndicatorsController_summary_v1: {},
+  ThreatIntelIndicatorsController_add_v1: { untrustedFields: ['value', 'reason', 'tags'] },
+  ThreatIntelIndicatorsController_update_v1: { untrustedFields: ['value', 'reason', 'tags'] },
+  ThreatIntelSourcesController_list_v1: {
+    display: columns('displayName', 'format', 'trust', 'enabled', 'lastSuccessAt', 'stale'),
+    untrustedFields: [
+      'data[].displayName',
+      'data[].description',
+      'data[].termsNote',
+      'data[].licenceName',
+    ],
+  },
+  ThreatIntelSourcesController_get_v1: {
+    untrustedFields: ['displayName', 'description', 'termsNote', 'licenceName'],
+  },
+  ThreatIntelSourcesController_listRuns_v1: {
+    display: columns('startedAt', 'trigger', 'status', 'entriesAccepted', 'errorCode'),
+  },
+  ThreatIntelSourcesController_getRun_v1: {},
+  ThreatIntelSearchController_search_v1: {
+    untrustedFields: ['rows[].value', 'rows[].tags', 'rows[].sourceName'],
+  },
 
   // --- own organization (bind {id}) ---
   ProtectionModeController_getOrganization_v1: { bind: SELF_ORGANIZATION },
@@ -1474,7 +1583,7 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
   OrganizationConfigurationController_getSettings_v1: { bind: SELF_ORGANIZATION },
 };
 
-/** The overrides with the AI-2, AI-3, AI-4, AI-5 and API-3 writes' `testedBy` merged in. */
+/** The overrides with the AI-2, AI-3, AI-4, AI-5, API-3 and ATP-1 writes' `testedBy` merged in. */
 export const OPERATION_OVERRIDES: Readonly<Record<string, OperationOverride>> = (() => {
   const out: Record<string, OperationOverride> = { ...BASE_OVERRIDES };
   for (const [operationId, testedBy] of Object.entries({
@@ -1483,6 +1592,7 @@ export const OPERATION_OVERRIDES: Readonly<Record<string, OperationOverride>> = 
     ...AI4_WRITES_TESTED_BY,
     ...AI5_WRITES_TESTED_BY,
     ...API_MODE_WRITES_TESTED_BY,
+    ...THREAT_INTEL_WRITES_TESTED_BY,
   }))
     out[operationId] = { ...out[operationId], testedBy };
   return out;

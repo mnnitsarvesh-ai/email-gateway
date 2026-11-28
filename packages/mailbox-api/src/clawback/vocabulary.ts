@@ -268,17 +268,32 @@ export const REMEDIATION_PURGE_PERMISSION = 'remediation:purge';
 export const CLAWBACK_TI_TABLES = ['threat_indicators', 'malware_signatures'] as const;
 export type ClawbackTiTable = (typeof CLAWBACK_TI_TABLES)[number];
 
-/** `IndicatorType` (1.1). */
-export const THREAT_INDICATOR_TYPES = ['ip', 'domain', 'url', 'email', 'file_sha256'] as const;
+/** `IndicatorType` (1.1; `cidr` appended by step ATP-1 TI2). */
+export const THREAT_INDICATOR_TYPES = [
+  'ip',
+  'domain',
+  'url',
+  'email',
+  'file_sha256',
+  'cidr',
+] as const;
 export type ThreatIndicatorType = (typeof THREAT_INDICATOR_TYPES)[number];
 
-/** Indicator types a clawback acts on (C2.2: `ip` never). */
+/** Indicator types a clawback acts on (C2.2: `ip` never; ATP-1 TI14: `cidr` never either). */
 export const CLAWBACK_TI_TYPES = [
   'url',
   'domain',
   'file_sha256',
   'email',
 ] as const satisfies readonly ThreatIndicatorType[];
+
+/**
+ * The confidence and source-trust gate of a platform row (step ATP-1 TI5; the values of
+ * security-contracts `TI_GATES`, kept as plain strings here so this library needs no new
+ * dependency). The sweep computes it with `evaluateIntelGate`.
+ */
+export const CLAWBACK_INTEL_GATES = ['malicious', 'suspicious', 'informational'] as const;
+export type ClawbackIntelGate = (typeof CLAWBACK_INTEL_GATES)[number];
 
 /** `Severity` (1.1). */
 export const THREAT_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;

@@ -18,7 +18,9 @@ import {
   clawbackSignalKey,
   signalFacts,
   signatureEligible,
+  signatureGatedEligible,
   tiEligible,
+  tiGatedEligible,
   type SignalFactsInput,
 } from './signal';
 import {
@@ -43,8 +45,11 @@ import {
   CLAWBACK_TARGET_REASON_CODES,
   CLAWBACK_TARGET_RESTORE_STATUSES,
   CLAWBACK_TARGET_STATUSES,
+  CLAWBACK_INTEL_GATES,
+  CLAWBACK_TI_TYPES,
   CLAWBACK_TRIGGERS,
   entryStateRestoreCode,
+  THREAT_INDICATOR_TYPES,
 } from './vocabulary';
 
 const NOW = new Date('2026-11-27T12:00:00.000Z');
@@ -56,6 +61,12 @@ const hashes = (seed: string, n: number) =>
   Array.from({ length: n }, (_, i) => createHash('sha256').update(`${seed}${i}`).digest('hex'));
 
 describe('clawback vocabularies (mirror the Prisma enums of §3.1)', () => {
+  it('step ATP-1: IndicatorType gained cidr (append-only); clawbacks still never act on networks', () => {
+    expect(THREAT_INDICATOR_TYPES).toEqual(['ip', 'domain', 'url', 'email', 'file_sha256', 'cidr']);
+    expect(CLAWBACK_TI_TYPES).toEqual(['url', 'domain', 'file_sha256', 'email']);
+    expect(CLAWBACK_INTEL_GATES).toEqual(['malicious', 'suspicious', 'informational']);
+  });
+
   it('pins every list', () => {
     expect(CLAWBACK_TRIGGERS).toEqual([
       'late_verdict',
@@ -704,6 +715,7 @@ describe('threat-intelligence eligibility (C2.2)', () => {
     ['file hash', ind({ indicatorType: 'file_sha256' }), true],
     ['email', ind({ indicatorType: 'email' }), true],
     ['ip never', ind({ indicatorType: 'ip', severity: 'critical', confidence: 100 }), false],
+    ['cidr never', ind({ indicatorType: 'cidr', severity: 'critical', confidence: 100 }), false],
     ['medium severity', ind({ severity: 'medium' }), false],
     ['low severity', ind({ severity: 'low' }), false],
     ['confidence 79', ind({ confidence: 79 }), false],
@@ -728,6 +740,40 @@ describe('threat-intelligence eligibility (C2.2)', () => {
     expect(signatureEligible({ severity: 'medium', expiresAt: null }, NOW)).toBe(false);
     expect(
       signatureEligible({ severity: 'high', expiresAt: new Date(NOW.getTime() - DAY) }, NOW),
+    ).toBe(false);
+  });
+
+  it('step ATP-1 TI14: platform rows need the gate malicious; tenant rows keep the C2.2 rule', () => {
+    const platform = (gate: 'malicious' | 'suspicious' | 'informational' | null) => ({
+      ...ind({ confidence: 100, severity: 'critical' }),
+      scope: 'platform' as const,
+      gate,
+    });
+    expect(tiGatedEligible(platform('malicious'), 80, NOW)).toBe(true);
+    expect(tiGatedEligible(platform('suspicious'), 80, NOW)).toBe(false);
+    expect(tiGatedEligible(platform('informational'), 80, NOW)).toBe(false);
+    // Disabled / deleting / missing source.
+    expect(tiGatedEligible(platform(null), 80, NOW)).toBe(false);
+    // The gate does not replace the organization floor: both are required.
+    expect(tiGatedEligible({ ...platform('malicious'), confidence: 85 }, 90, NOW)).toBe(false);
+    const tenant = { ...ind(), scope: 'tenant' as const, gate: null };
+    expect(tiGatedEligible(tenant, 80, NOW)).toBe(true);
+    expect(tiGatedEligible({ ...tenant, confidence: 70 }, 80, NOW)).toBe(false);
+    expect(tiGatedEligible({ ...tenant, indicatorType: 'cidr' }, 80, NOW)).toBe(false);
+  });
+
+  it('step ATP-1 TI14: signatures need the gate malicious besides severity and expiry', () => {
+    expect(
+      signatureGatedEligible({ severity: 'high', expiresAt: null, gate: 'malicious' }, NOW),
+    ).toBe(true);
+    expect(
+      signatureGatedEligible({ severity: 'critical', expiresAt: null, gate: 'suspicious' }, NOW),
+    ).toBe(false);
+    expect(signatureGatedEligible({ severity: 'high', expiresAt: null, gate: null }, NOW)).toBe(
+      false,
+    );
+    expect(
+      signatureGatedEligible({ severity: 'medium', expiresAt: null, gate: 'malicious' }, NOW),
     ).toBe(false);
   });
 });

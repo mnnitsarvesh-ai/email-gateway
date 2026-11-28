@@ -5,6 +5,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { ThreatIntelState } from '../seed/threat-intel';
 import { PACKAGE_ROOT } from './env';
 
 export const AUTH_DIR = resolve(PACKAGE_ROOT, '.auth');
@@ -55,6 +56,14 @@ export const USER_KEYS = [
   // wizard) and a read-only user ("ask an administrator").
   'etaAdmin',
   'etaReadOnly',
+  // Step ATP-1: the threat-intelligence tenant theta (seed/threat-intel.ts): an admin without MFA
+  // (step-up), an analyst with MFA (writes), a `threat_intel:read`-only viewer (custom role) and
+  // a read-only user; a platform admin with MFA for the sources.
+  'thetaAdmin',
+  'thetaAnalyst',
+  'thetaViewer',
+  'thetaReadOnly',
+  'platformTi',
   'platformAdmin',
 ] as const;
 export type UserKey = (typeof USER_KEYS)[number];
@@ -63,7 +72,8 @@ export interface E2eUser {
   email: string;
   password: string;
   roles: string[];
-  organization: 'alpha' | 'beta' | 'gamma' | 'delta' | 'epsilon' | 'zeta' | 'eta' | 'platform';
+  organization:
+    'alpha' | 'beta' | 'gamma' | 'delta' | 'epsilon' | 'zeta' | 'eta' | 'theta' | 'platform';
   /** Base32 TOTP secret once MFA is enabled (seeded, or enrolled through the UI). */
   totpSecret?: string;
   /** Last TOTP step sent to the api (each step is accepted once). */
@@ -100,7 +110,7 @@ export interface E2eState {
   seededAt: string;
   users: Record<UserKey, E2eUser>;
   orgs: Record<
-    'alpha' | 'beta' | 'gamma' | 'delta' | 'epsilon' | 'zeta' | 'eta',
+    'alpha' | 'beta' | 'gamma' | 'delta' | 'epsilon' | 'zeta' | 'eta' | 'theta',
     { id: string; name: string; slug: string }
   >;
   alpha: {
@@ -234,6 +244,8 @@ export interface E2eState {
     /** The zone of the domains the spec creates. */
     newZone: string;
   };
+  /** Step ATP-1 (seed/threat-intel.ts). */
+  threatIntel: ThreatIntelState;
   archive: {
     custodian: string;
     policyId: string;

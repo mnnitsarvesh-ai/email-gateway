@@ -1,5 +1,10 @@
 import type { IndicatorType } from '@email-gateway/database';
-import { feedValues, normalizeIndicator, sha256Hex } from '@email-gateway/url-security';
+import {
+  feedLookupKeys,
+  feedValues,
+  normalizeIndicator,
+  sha256Hex,
+} from '@email-gateway/url-security';
 
 /** `type` of `GET /threat-intelligence/lookup` (step 6.1 §3.3). */
 export const LOOKUP_TYPES = ['sha256', 'url', 'domain', 'ip'] as const;
@@ -36,6 +41,11 @@ export interface NormalizedLookup {
    */
   matchHashes: string[];
   indicatorType: IndicatorType;
+  /**
+   * Step ATP-1 TI2/TI9: every `(indicator_type, value_sha256)` key the engines match for the
+   * value — `matchHashes` of `indicatorType`, plus, for an IP, the networks covering it (`cidr`).
+   */
+  lookupKeys: Array<{ kind: IndicatorType; hashes: string[] }>;
 }
 
 export type LookupResult = { ok: true; lookup: NormalizedLookup } | { ok: false; reason: string };
@@ -62,6 +72,7 @@ export function normalizeLookup(type: LookupType, raw: string): LookupResult {
         valueSha256,
         matchHashes: [valueSha256],
         indicatorType: 'file_sha256',
+        lookupKeys: [{ kind: 'file_sha256', hashes: [valueSha256] }],
       },
     };
   }
@@ -71,6 +82,12 @@ export function normalizeLookup(type: LookupType, raw: string): LookupResult {
     ...new Set(feedValues({ kind: type, value: normalized.value }).map((v) => sha256Hex(v))),
   ];
   if (!matchHashes.includes(normalized.valueSha256)) matchHashes.unshift(normalized.valueSha256);
+  const cidrHashes =
+    type === 'ip'
+      ? feedLookupKeys({ kind: 'ip', value: normalized.value })
+          .filter((k) => k.kind === 'cidr')
+          .map((k) => k.sha256)
+      : [];
   return {
     ok: true,
     lookup: {
@@ -79,6 +96,10 @@ export function normalizeLookup(type: LookupType, raw: string): LookupResult {
       valueSha256: normalized.valueSha256,
       matchHashes,
       indicatorType: INDICATOR_TYPE[type],
+      lookupKeys: [
+        { kind: INDICATOR_TYPE[type], hashes: matchHashes },
+        ...(cidrHashes.length > 0 ? [{ kind: 'cidr' as const, hashes: cidrHashes }] : []),
+      ],
     },
   };
 }

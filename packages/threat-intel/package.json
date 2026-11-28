@@ -1,0 +1,30 @@
+{
+  "name": "@email-gateway/threat-intel",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "test:integration": "echo 'no infrastructure suites in @email-gateway/threat-intel (pure library with injected Prisma and Redis; the intel-worker and consumer suites run against MySQL and Redis)'"
+  },
+  "dependencies": {
+    "@email-gateway/database": "workspace:*",
+    "@email-gateway/security-contracts": "workspace:*",
+    "@email-gateway/url-security": "workspace:*",
+    "zod": "^4.1.5"
+  },
+  "devDependencies": {}
+}

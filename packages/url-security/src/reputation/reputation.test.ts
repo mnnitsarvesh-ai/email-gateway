@@ -17,13 +17,14 @@ import {
 } from './cache';
 import { DnsblProvider, parseDnsblZones, parseErrorCodes } from './dnsbl';
 import { reputationItemsFor, uniqueItems } from './items';
-import { LocalFeedProvider, feedValues, type FeedRow } from './local-feed';
+import { LocalFeedProvider, feedLookupKeys, feedValues, type IntelFeedRow } from './local-feed';
 import { RdapProvider, rdapRegistrationDate } from './rdap';
 import { ReputationService, createReputationProviders } from './service';
 import type { ProviderAnswer, ReputationItem, ReputationProvider } from './types';
 import { normalizeUrl } from '../normalize/url';
 
 const signal = new AbortController().signal;
+const CTX = { organizationId: null };
 
 /** A DNS backend answering A queries from a table; `throw:<code>` entries fail. */
 function dnsTable(table: Record<string, string[] | string>): {
@@ -172,7 +173,7 @@ describe('DnsblProvider', () => {
   });
 });
 
-describe('LocalFeedProvider', () => {
+describe('LocalFeedProvider (local_feed/2)', () => {
   it('expands values (url identity, host + parents to the registrable domain, canonical IP)', () => {
     expect(feedValues({ kind: 'url', value: 'HTTP://Evil.test/x#frag' })).toEqual([
       'http://evil.test/x',
@@ -185,29 +186,66 @@ describe('LocalFeedProvider', () => {
     expect(feedValues({ kind: 'ip', value: '0:0::ffff:7f00:1' })).toEqual(['::ffff:7f00:1']);
   });
 
-  it('queries by hash per kind in chunks of 500 and maps rows (most severe wins)', async () => {
-    const calls: Array<[string, number]> = [];
-    const rows: Record<string, FeedRow> = {
-      [sha256Hex('evil.test')]: {
-        valueSha256: sha256Hex('evil.test'),
-        severity: 'high',
-        category: 'phishing',
-      },
-      [sha256Hex('sub.evil.test')]: {
-        valueSha256: sha256Hex('sub.evil.test'),
-        severity: 'low',
-        category: 'spam',
-      },
-      [sha256Hex('http://x.test/a')]: {
-        valueSha256: sha256Hex('http://x.test/a'),
-        severity: 'medium',
-        category: 'weird',
-      },
-    };
-    const provider = new LocalFeedProvider((kind, hashes) => {
-      calls.push([kind, hashes.length]);
-      return Promise.resolve(hashes.flatMap((h) => (rows[h] ? [rows[h]] : [])));
+  it('ip items are also matched by their covering CIDRs (16 IPv4, 12 IPv6 values)', () => {
+    const v4 = feedLookupKeys({ kind: 'ip', value: '198.51.100.77' });
+    expect(v4.filter((k) => k.kind === 'ip').map((k) => k.sha256)).toEqual([
+      sha256Hex('198.51.100.77'),
+    ]);
+    const cidrs = v4.filter((k) => k.kind === 'cidr').map((k) => k.sha256);
+    expect(cidrs).toHaveLength(16);
+    expect(cidrs).toContain(sha256Hex('198.51.100.0/24'));
+    expect(cidrs).toContain(sha256Hex('198.51.0.0/16'));
+    expect(cidrs).toContain(sha256Hex('198.51.100.76/31'));
+    const v6 = feedLookupKeys({ kind: 'ip', value: '2001:db8:1:2::7' });
+    expect(v6.filter((k) => k.kind === 'cidr')).toHaveLength(12);
+    expect(v6.map((k) => k.sha256)).toContain(sha256Hex('2001:db8::/32'));
+    expect(
+      feedLookupKeys({ kind: 'domain', value: 'x.test' }).every((k) => k.kind === 'domain'),
+    ).toBe(true);
+  });
+
+  let nextId = 1n;
+  const row = (
+    kind: IntelFeedRow['indicatorType'],
+    value: string,
+    extra: Partial<IntelFeedRow> = {},
+  ): IntelFeedRow => ({
+    id: nextId++,
+    scope: 'platform',
+    valueSha256: sha256Hex(value),
+    indicatorType: kind,
+    severity: 'high',
+    category: 'phishing',
+    confidence: 100,
+    trust: 'authoritative',
+    sourceKind: 'analyst',
+    ...extra,
+  });
+  const providerOver = (rows: IntelFeedRow[], calls: unknown[][] = []) =>
+    new LocalFeedProvider((kind, hashes, organizationId) => {
+      calls.push([kind, hashes.length, organizationId]);
+      const wanted = new Set(hashes);
+      return Promise.resolve(
+        rows.filter(
+          (r) =>
+            r.indicatorType === kind &&
+            wanted.has(r.valueSha256) &&
+            (r.scope === 'platform' || organizationId !== null),
+        ),
+      );
     });
+  const ORG = { organizationId: 42n };
+
+  it('queries per kind in chunks of 500 with the organization, gates rows (TI5)', async () => {
+    const calls: unknown[][] = [];
+    const provider = providerOver(
+      [
+        row('domain', 'evil.test', { severity: 'high' }),
+        row('domain', 'sub.evil.test', { severity: 'low', category: 'spam' }),
+        row('url', 'http://x.test/a', { severity: 'medium', category: 'weird' }),
+      ],
+      calls,
+    );
     const domains = Array.from({ length: 600 }, (_, i) => ({
       kind: 'domain' as const,
       value: `d${i}.clean.test`,
@@ -216,33 +254,201 @@ describe('LocalFeedProvider', () => {
       [
         { kind: 'domain', value: 'sub.evil.test' },
         { kind: 'url', value: 'http://x.test/a' },
-        { kind: 'ip', value: '1.2.3.4' },
+        { kind: 'ip', value: '192.0.2.4' },
         ...domains,
       ],
       signal,
+      ORG,
     );
-    expect(answers[0]).toMatchObject({
+    expect(answers[0]).toEqual({
+      kind: 'domain',
+      value: 'sub.evil.test',
       status: 'listed',
       severity: 'high',
       category: 'phishing',
       detail: 'feed',
+      scope: 'platform',
+      gate: 'malicious',
+      confidence: 100,
+      trust: 'authoritative',
     });
-    expect(answers[1]).toMatchObject({ status: 'listed', severity: 'medium', category: null });
+    expect(answers[1]).toMatchObject({
+      status: 'listed',
+      severity: 'medium',
+      category: null,
+      gate: 'suspicious',
+    });
     expect(answers[2]).toMatchObject({ status: 'clear' });
     expect(calls.filter(([k]) => k === 'domain').map(([, n]) => n)).toEqual([500, 103]);
+    expect(calls.filter(([k]) => k === 'cidr').map(([, n]) => n)).toEqual([16]);
+    expect(calls.every(([, , org]) => org === 42n)).toBe(true);
     expect(provider.cacheable).toBe(false);
+    expect(provider.version).toBe('local_feed/2');
   });
 
-  it('a failing query is error for every item, never clear', async () => {
-    const provider = new LocalFeedProvider(() => Promise.reject(new Error('db down')));
+  it('a low-trust feed row is at most suspicious; high trust at ≥ 80 is malicious', async () => {
+    const provider = providerOver([
+      row('domain', 'low.test', { trust: 'low', sourceKind: 'feed', severity: 'critical' }),
+      row('domain', 'weak.test', { trust: 'medium', sourceKind: 'feed', confidence: 30 }),
+      row('domain', 'strong.test', { trust: 'high', sourceKind: 'feed', confidence: 85 }),
+      row('domain', 'sandbox.test', { trust: 'high', sourceKind: 'sandbox', confidence: 90 }),
+    ]);
+    const answers = await provider.lookup(
+      ['low.test', 'weak.test', 'strong.test', 'sandbox.test'].map((value) => ({
+        kind: 'domain' as const,
+        value,
+      })),
+      signal,
+      { organizationId: null },
+    );
+    expect(answers.map((a) => [a.gate, a.confidence, a.trust])).toEqual([
+      ['suspicious', 50, 'low'],
+      ['informational', 30, 'medium'],
+      ['malicious', 85, 'high'],
+      ['malicious', 90, 'high'],
+    ]);
+  });
+
+  it('honours custom thresholds and refuses invalid ones', async () => {
+    const provider = new LocalFeedProvider(
+      () => Promise.resolve([row('domain', 'x.test', { trust: 'high', confidence: 85 })]),
+      { thresholds: { maliciousMin: 90, suspiciousMin: 40 } },
+    );
+    const [answer] = await provider.lookup([{ kind: 'domain', value: 'x.test' }], signal, ORG);
+    expect(answer?.gate).toBe('suspicious');
+    expect(
+      () =>
+        new LocalFeedProvider(() => Promise.resolve([]), {
+          thresholds: { maliciousMin: 40, suspiciousMin: 10 },
+        }),
+    ).toThrow(/thresholds/);
+  });
+
+  it('evaluates platform and tenant rows separately; stronger wins, a tie goes to the tenant', async () => {
+    const tenant = (
+      value: string,
+      severity: string,
+      kind: IntelFeedRow['indicatorType'] = 'domain',
+    ) =>
+      row(kind, value, {
+        scope: 'tenant',
+        trust: null,
+        sourceKind: 'tenant',
+        severity,
+        confidence: 10,
+      });
+    const provider = providerOver([
+      // tie (both malicious) → tenant
+      row('domain', 'both.test'),
+      tenant('both.test', 'critical'),
+      // platform malicious beats tenant suspicious
+      row('domain', 'platform-wins.test'),
+      tenant('platform-wins.test', 'low'),
+      // tenant suspicious beats platform informational
+      row('domain', 'tenant-wins.test', { trust: 'low', sourceKind: 'feed', confidence: 10 }),
+      tenant('tenant-wins.test', 'medium'),
+      // tenant only (not gated: confidence 10 still malicious)
+      tenant('only.test', 'high'),
+      // tenant CIDR covering an IP
+      tenant('203.0.113.0/24', 'high', 'cidr'),
+    ]);
     const answers = await provider.lookup(
       [
-        { kind: 'domain', value: 'a.test' },
-        { kind: 'ip', value: '1.2.3.4' },
+        ...['both.test', 'platform-wins.test', 'tenant-wins.test', 'only.test'].map((value) => ({
+          kind: 'domain' as const,
+          value,
+        })),
+        { kind: 'ip', value: '203.0.113.9' },
       ],
       signal,
+      ORG,
     );
-    expect(answers.map((a) => a.status)).toEqual(['error', 'error']);
+    expect(answers.map((a) => [a.scope, a.gate, a.detail])).toEqual([
+      ['tenant', 'malicious', 'tenant'],
+      ['platform', 'malicious', 'feed'],
+      ['tenant', 'suspicious', 'tenant'],
+      ['tenant', 'malicious', 'tenant'],
+      ['tenant', 'malicious', 'tenant'],
+    ]);
+    expect(answers[0]).not.toHaveProperty('trust');
+    expect(answers[3]).toMatchObject({ confidence: 10, severity: 'high' });
+  });
+
+  it('picks the best of several rows of one scope (gate, severity, confidence)', async () => {
+    const provider = providerOver([
+      row('domain', 'multi.test', {
+        trust: 'low',
+        sourceKind: 'feed',
+        severity: 'critical',
+        category: 'c2',
+      }),
+      row('domain', 'multi.test', {
+        trust: 'high',
+        sourceKind: 'feed',
+        severity: 'high',
+        confidence: 81,
+        category: 'malware',
+      }),
+      row('domain', 'evil.multi.test', { trust: 'medium', sourceKind: 'feed', severity: 'medium' }),
+    ]);
+    const [answer] = await provider.lookup(
+      [{ kind: 'domain', value: 'evil.multi.test' }],
+      signal,
+      ORG,
+    );
+    expect(answer).toMatchObject({
+      gate: 'malicious',
+      category: 'malware',
+      confidence: 81,
+      trust: 'high',
+    });
+  });
+
+  it('a failing query or a row outside the request is error for every item, never clear', async () => {
+    const failing = new LocalFeedProvider(() => Promise.reject(new Error('db down')));
+    const items = [
+      { kind: 'domain' as const, value: 'a.test' },
+      { kind: 'ip' as const, value: '192.0.2.1' },
+    ];
+    expect((await failing.lookup(items, signal, ORG)).map((a) => [a.status, a.detail])).toEqual([
+      ['error', 'query_failed'],
+      ['error', 'query_failed'],
+    ]);
+    const shifted = new LocalFeedProvider((kind) =>
+      Promise.resolve(kind === 'domain' ? [row('domain', 'other.test')] : []),
+    );
+    expect((await shifted.lookup(items, signal, ORG)).map((a) => a.status)).toEqual([
+      'error',
+      'error',
+    ]);
+    // A tenant row for a lookup without an organization is a wrong read.
+    const leaking = new LocalFeedProvider((kind, hashes) =>
+      Promise.resolve(
+        kind === 'domain'
+          ? [
+              {
+                ...row('domain', 'a.test', { scope: 'tenant', trust: null }),
+                valueSha256: hashes[0]!,
+              },
+            ]
+          : [],
+      ),
+    );
+    expect((await leaking.lookup(items, signal, { organizationId: null }))[0]?.status).toBe(
+      'error',
+    );
+  });
+
+  it('a platform-only lookup never sees tenant rows', async () => {
+    const provider = providerOver([
+      row('domain', 'tenant-only.test', { scope: 'tenant', trust: null, sourceKind: 'tenant' }),
+    ]);
+    const [answer] = await provider.lookup(
+      [{ kind: 'domain', value: 'tenant-only.test' }],
+      signal,
+      { organizationId: null },
+    );
+    expect(answer?.status).toBe('clear');
   });
 });
 
@@ -540,6 +746,33 @@ describe('CircuitBreaker', () => {
   });
 });
 
+describe('cached provider answers (local_feed/2 fields, TI6)', () => {
+  it('round-trips the optional gate fields and still reads entries without them', async () => {
+    const cache = new UrlCache({ client: new MemoryRedis(), hmacKey: KEY });
+    const gated: ProviderAnswer = {
+      ...listed,
+      scope: 'platform',
+      gate: 'suspicious',
+      confidence: 70,
+      trust: 'medium',
+    };
+    await cache.setAnswer('x', 'v', gated);
+    expect(await cache.getAnswer('x', 'v', gated.kind, gated.value)).toEqual({
+      result: 'hit',
+      value: gated,
+    });
+    await cache.setAnswer('x', 'v2', listed);
+    expect((await cache.getAnswer('x', 'v2', listed.kind, listed.value)).result).toBe('hit');
+    for (const bad of [{ gate: 'nope' }, { confidence: 101 }, { trust: 'total' }, { scope: 'x' }]) {
+      const key = reputationCacheKey('x', 'bad', listed.kind, listed.value);
+      const redis = new MemoryRedis();
+      const c = new UrlCache({ client: redis, hmacKey: KEY });
+      await redis.set(key, c.seal(key, { ...listed, ...bad }), 'EX', 60);
+      expect((await c.getAnswer('x', 'bad', listed.kind, listed.value)).result).toBe('rejected');
+    }
+  });
+});
+
 describe('ReputationService', () => {
   const item: ReputationItem = { kind: 'domain', value: 'evil.test' };
   const provider = (
@@ -554,7 +787,7 @@ describe('ReputationService', () => {
       calls: 0,
       lookup(items: readonly ReputationItem[], s: AbortSignal) {
         p.calls += 1;
-        return impl(items, s);
+        return impl(items, s, CTX);
       },
     };
     return p;
@@ -571,10 +804,10 @@ describe('ReputationService', () => {
       breakerResetMs: 1000,
       cache,
     });
-    const [first] = await service.lookup([item], signal);
+    const [first] = await service.lookup([item], signal, CTX);
     expect(first).toMatchObject({ provider: 'dnsbl', status: 'listed', cache: 'miss' });
     await new Promise((r) => setTimeout(r, 10));
-    const [second] = await service.lookup([item], signal);
+    const [second] = await service.lookup([item], signal, CTX);
     expect(second).toMatchObject({ status: 'listed', cache: 'hit' });
     expect(p.calls).toBe(1);
     expect(service.versionsHash).toMatch(/^[0-9a-f]{8}$/);
@@ -592,8 +825,8 @@ describe('ReputationService', () => {
       breakerResetMs: 1000,
       cache: new UrlCache({ client: redis, hmacKey: KEY }),
     });
-    await service.lookup([item], signal);
-    await service.lookup([item], signal);
+    await service.lookup([item], signal, CTX);
+    await service.lookup([item], signal, CTX);
     expect(p.calls).toBe(2);
     expect(redis.store.size).toBe(0);
   });
@@ -605,14 +838,14 @@ describe('ReputationService', () => {
       breakerThreshold: 2,
       breakerResetMs: 60_000,
     });
-    expect((await service.lookup([item], signal))[0]).toMatchObject({
+    expect((await service.lookup([item], signal, CTX))[0]).toMatchObject({
       status: 'error',
       detail: 'timeout',
     });
-    expect((await service.lookup([item], signal))[0]).toMatchObject({ status: 'error' });
+    expect((await service.lookup([item], signal, CTX))[0]).toMatchObject({ status: 'error' });
     expect(service.breakerState('dnsbl')).toBe('open');
     const before = p.calls;
-    expect((await service.lookup([item], signal))[0]).toMatchObject({
+    expect((await service.lookup([item], signal, CTX))[0]).toMatchObject({
       status: 'error',
       detail: 'breaker_open',
     });
@@ -626,7 +859,7 @@ describe('ReputationService', () => {
       breakerResetMs: 1,
     });
     expect(
-      (await throwing.lookup([item, { kind: 'domain', value: 'b.test' }], signal)).map(
+      (await throwing.lookup([item, { kind: 'domain', value: 'b.test' }], signal, CTX)).map(
         (a) => a.status,
       ),
     ).toEqual(['error', 'error']);
@@ -635,7 +868,7 @@ describe('ReputationService', () => {
       breakerThreshold: 5,
       breakerResetMs: 1,
     });
-    expect((await short.lookup([item], signal))[0]?.status).toBe('error');
+    expect((await short.lookup([item], signal, CTX))[0]?.status).toBe('error');
   });
 
   it('attributes answers to the queried item and skips kinds the provider does not serve', async () => {
@@ -647,7 +880,11 @@ describe('ReputationService', () => {
       breakerThreshold: 5,
       breakerResetMs: 1,
     });
-    const answers = await service.lookup([item, { kind: 'url', value: 'http://x.test/' }], signal);
+    const answers = await service.lookup(
+      [item, { kind: 'url', value: 'http://x.test/' }],
+      signal,
+      CTX,
+    );
     expect(answers).toHaveLength(1);
     expect(answers[0]?.value).toBe('evil.test');
   });

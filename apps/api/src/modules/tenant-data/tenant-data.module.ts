@@ -16,6 +16,7 @@ import { ProviderTenantDataRepository } from './provider-tenant-data.repository'
 import { QuarantineRepository } from './quarantine.repository';
 import { QuarantineTenantDataRepository } from './quarantine-tenant-data.repository';
 import { RiskTenantDataRepository } from './risk-tenant-data.repository';
+import { ThreatIntelTenantDataRepository } from './threat-intel-tenant-data.repository';
 
 /**
  * Read-only, tenant-scoped repositories (D9, §10) for later steps (domains in 2.1, policies,
@@ -38,7 +39,9 @@ import { RiskTenantDataRepository } from './risk-tenant-data.repository';
  * counters and connections (before the provider connections, which they reference; step API-2:
  * first its remediation actions and policies, so it also runs before the domain purge); step AI-1:
  * AssistantTenantDataRepository its AI assistant tool executions, messages, turns,
- * conversations, daily usage and settings (step AI-2: and its action confirmations, first).
+ * conversations, daily usage and settings (step AI-2: and its action confirmations, first);
+ * step ATP-1 (§3.6): ThreatIntelTenantDataRepository its own threat indicators and its cache
+ * generation row (before the organization row, which the indicators reference).
  */
 @Module({
   providers: [
@@ -59,6 +62,7 @@ import { RiskTenantDataRepository } from './risk-tenant-data.repository';
     JournalIntakeTenantDataRepository,
     ApiModeTenantDataRepository,
     AssistantTenantDataRepository,
+    ThreatIntelTenantDataRepository,
   ],
   exports: [
     DomainsRepository,
@@ -76,6 +80,7 @@ import { RiskTenantDataRepository } from './risk-tenant-data.repository';
     JournalIntakeTenantDataRepository,
     ApiModeTenantDataRepository,
     AssistantTenantDataRepository,
+    ThreatIntelTenantDataRepository,
   ],
 })
 export class TenantDataModule {}

@@ -110,10 +110,14 @@ export const PERMISSIONS = Object.freeze([
   },
   // Step 4.2 (docs/plan/steps/10-attachment-scanning.md A16, A17): the known-threat hash catalog
   // (malware_signatures) is platform-wide; a hash added by one party changes every tenant's
-  // verdicts, so managing it is a platform permission.
+  // verdicts, so managing it is a platform permission. Step 4.3 added the platform indicators;
+  // step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §3.4) widens the description to
+  // the feed sources (the migration `threat_intelligence_platform` writes the same text).
   {
     key: 'platform:threat_intel_manage',
-    description: "Manage the platform's known-threat file hashes",
+    description:
+      "Manage the platform's threat intelligence: sources and feeds, indicators and known-threat " +
+      'file hashes',
   },
   // Step 4.2 (A13): bulk attachment rescans select messages of every organization.
   {
@@ -360,6 +364,16 @@ export const PERMISSIONS = Object.freeze([
       "approve another administrator's purge",
     category: 'remediation',
   },
+  // Step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §3.4, TI4, ADR-0109): tenant
+  // indicators (URL, domain, IP, CIDR) that influence only the organization's own verdicts.
+  // organization_admin and super_admin hold it through TENANT_PERMISSIONS / ALL_PERMISSIONS,
+  // security_analyst explicitly; platform_admin keeps threat_intel:read only. NOT in
+  // TENANT_READ_PERMISSIONS. The migration `threat_intelligence_platform` writes the same row
+  // (category `threat_intel`, the default of the key).
+  {
+    key: 'threat_intel:manage',
+    description: "Add, change and remove the organization's own threat indicators (step ATP-1)",
+  },
 ] as const satisfies readonly PermissionDef[]);
 
 /** Every permission key of the catalog. */
@@ -589,6 +603,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'remediation:write',
       // Step API-3 (§3.3): clawbacks, search and purge, approval of another user's purge.
       'remediation:purge',
+      // Step ATP-1 (§3.4): the organization's own threat indicators.
+      'threat_intel:manage',
     ],
   },
   {

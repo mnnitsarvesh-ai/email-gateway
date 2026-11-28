@@ -123,7 +123,7 @@ const CATALOG: { key: string; description: string }[] = [
   {
     key: 'platform:threat_intel_manage',
     description:
-      "Manage the platform's known-threat file hashes (step 4.2) and URL/domain/IP threat indicators (step 4.3)",
+      "Manage the platform's threat intelligence: sources and feeds, indicators and known-threat file hashes (steps 4.2, 4.3, ATP-1)",
   },
   {
     key: 'platform:scan_rescan',
@@ -187,7 +187,13 @@ const CATALOG: { key: string; description: string }[] = [
   },
   {
     key: 'threat_intel:read',
-    description: 'Look up platform threat intelligence (hash catalogue, indicators) (step 6.1)',
+    description:
+      "Look up threat intelligence (hash catalogue, indicators) (step 6.1); list the organization's own indicators (step ATP-1)",
+  },
+  {
+    key: 'threat_intel:manage',
+    description:
+      "Add, change and remove the organization's own threat indicators (step ATP-1; category `threat_intel`)",
   },
   { key: 'billing:read', description: 'View the plan, entitlements and metered usage (step 6.1)' },
   {

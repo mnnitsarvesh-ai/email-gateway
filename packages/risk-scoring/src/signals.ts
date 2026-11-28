@@ -250,7 +250,19 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   // reputation_ip (max)
   sig('ip_listed', 'reputation_ip', ['rspamd:reputation.ip_listed'], 150, T, IN),
   // reputation_domain (max)
-  sig('domain_feed_suspicious', 'reputation_domain', ['url:url.feed_suspicious'], 200, T, ALL),
+  sig(
+    'domain_feed_suspicious',
+    'reputation_domain',
+    [
+      'url:url.feed_suspicious',
+      // Additive placement of step ATP-1 (TI8): S10 of url-map/2, the tenant's own low/medium
+      // indicator (no existing assertion changes, so risk-signals/1 replays identically).
+      'url:url.tenant_indicator_suspicious',
+    ],
+    200,
+    T,
+    ALL,
+  ),
   sig(
     'domain_listed',
     'reputation_domain',
@@ -285,7 +297,19 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     N,
     ALL,
   ),
-  sig('url_tenant_blocked', 'url_threat', ['url:url.tenant_blocked'], 700, N, ALL),
+  sig(
+    'url_tenant_blocked',
+    'url_threat',
+    [
+      'url:url.tenant_blocked',
+      // Additive placement of step ATP-1 (TI8): M6 of url-map/2, the tenant's own high/critical
+      // indicator (the tenant's own control, like its block list → hb.url_tenant_blocked).
+      'url:url.tenant_indicator_malicious',
+    ],
+    700,
+    N,
+    ALL,
+  ),
   sig(
     'url_unsafe_scheme',
     'url_threat',
@@ -697,7 +721,8 @@ export function signalForAssertion(assertion: string): RiskSignalDefinition | un
 /**
  * Codes that contribute 0 (R3 "Informational"), as `engine:code`. Built from the engine code
  * lists so that it stays complete: the `clean.*` codes, `URL_INFORMATIONAL_CODES` except
- * `url.fetch_skipped_limit` (coverage), `url.none`, `attachment.none`, `bayes.ham`,
+ * `url.fetch_skipped_limit` (coverage), `url.none`, `attachment.none`, the ATP-1 low-confidence
+ * intelligence codes `url.intel_low_confidence` and `hash.intel_low_confidence` (TI8), `bayes.ham`,
  * `fuzzy.unknown`, `auth.dmarc_fail_arc_trusted`, the Rspamd `engine.*` codes (their effect is the
  * `unknown` status), the attachment `engine.*` attempt-failure codes (their effect is the
  * `failed` status, R6), `bec.trusted_sender` (trust is R7), `bec.feedback_suppressed`,
@@ -730,6 +755,9 @@ export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
   'url:url.in_attachment',
   'url:url.allowlisted',
   'url:url.charset_guess',
+  // Step ATP-1 (TI6/TI7/TI8): platform intelligence below the suspicious gate never contributes.
+  'url:url.intel_low_confidence',
+  'attachment:hash.intel_low_confidence',
   // bec
   'bec:clean.below_threshold',
   'bec:bec.trusted_sender',

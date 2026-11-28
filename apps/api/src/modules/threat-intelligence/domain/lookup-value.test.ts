@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  type FeedRow,
+  type IntelFeedRow,
   LocalFeedProvider,
   normalizeIndicator,
   normalizeUrl,
-  type ReputationKind,
   reputationItemsFor,
 } from '@email-gateway/url-security';
 import { describe, expect, it } from 'vitest';
@@ -13,15 +12,17 @@ import { normalizeLookup } from './lookup-value';
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 
 /** The hashes the URL engine's local feed asks MySQL for, per kind, for one URL in a message. */
-async function engineHashes(rawUrl: string): Promise<Map<ReputationKind, string[]>> {
+async function engineHashes(rawUrl: string): Promise<Map<string, string[]>> {
   const normalized = normalizeUrl(rawUrl);
   if (!normalized.ok) throw new Error('fixture URL does not normalize');
-  const asked = new Map<ReputationKind, string[]>();
-  const provider = new LocalFeedProvider((kind, hashes): Promise<FeedRow[]> => {
+  const asked = new Map<string, string[]>();
+  const provider = new LocalFeedProvider((kind, hashes): Promise<IntelFeedRow[]> => {
     asked.set(kind, [...(asked.get(kind) ?? []), ...hashes]);
     return Promise.resolve([]);
   });
-  await provider.lookup(reputationItemsFor(normalized.url), new AbortController().signal);
+  await provider.lookup(reputationItemsFor(normalized.url), new AbortController().signal, {
+    organizationId: null,
+  });
   return asked;
 }
 
@@ -55,10 +56,11 @@ describe('threat lookup normalization (parity with the engines)', () => {
     expect(idn.matchHashes).toEqual(askedIdn.get('domain'));
   });
 
-  it('ip: the canonical text the engine hashes', async () => {
+  it('ip: the canonical text the engine hashes, and its covering networks (step ATP-1 TI2)', async () => {
     const asked = await engineHashes('http://[2001:DB8:0:0::1]/');
     const l = lookup('ip', '2001:db8::0:1');
     expect(l.matchHashes).toEqual(asked.get('ip'));
+    expect(l.lookupKeys.find((k) => k.kind === 'cidr')?.hashes).toEqual(asked.get('cidr'));
     expect(l.value).toBe('2001:db8::1');
     expect(lookup('ip', '192.0.2.1').valueSha256).toBe(sha('192.0.2.1'));
   });

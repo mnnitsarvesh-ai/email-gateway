@@ -2,7 +2,10 @@
  * Step 6.1 WP3 e2e (stubbed infrastructure): `GET /threat-intelligence/lookup`
  * (docs/plan/steps/18-rest-api.md §3.3, §8): normalization and matching inputs, the response
  * without analyst data, the audit row, strict queries and invalid values, RBAC, the expensive
- * class and the OpenAPI operation.
+ * class and the OpenAPI operation. Step ATP-1 (§6.2, TI5): the caller's organization is passed to
+ * the lookup (never a header), the IP's covering networks are asked too, each match carries its
+ * scope, source kind, trust, effective confidence and gate, the answer the strongest gate, the
+ * platform source count and the reputation score.
  */
 // @covers get /api/v1/threat-intelligence/lookup
 import { createHash } from 'node:crypto';
@@ -33,7 +36,22 @@ beforeEach(() => {
     asked.push(args);
     return Promise.resolve([]);
   };
-  t.doubles.threatIntel.signature = () => Promise.resolve(null);
+  t.doubles.threatIntel.signatures = () => Promise.resolve([]);
+});
+
+const platformRow = (overrides: Record<string, unknown> = {}) => ({
+  id: 7n,
+  scope: 'platform',
+  sourceKind: 'analyst',
+  sourceId: null,
+  trust: 'authoritative',
+  valueSha256: sha('example.com'),
+  severity: 'high',
+  category: 'phishing',
+  confidence: 100,
+  expiresAt: null,
+  ...seen,
+  ...overrides,
 });
 
 const lookup = async (query: string, auth?: Record<string, string>) =>
@@ -46,15 +64,7 @@ describe('GET /threat-intelligence/lookup', () => {
   it('normalizes a domain like the engines and returns matches without analyst data', async () => {
     t.doubles.threatIntel.indicators = (...args: unknown[]) => {
       asked.push(args);
-      return Promise.resolve([
-        {
-          valueSha256: sha('example.com'),
-          severity: 'high',
-          category: 'phishing',
-          expiresAt: null,
-          ...seen,
-        },
-      ]);
+      return Promise.resolve([platformRow()]);
     };
     const res = await lookup('type=domain&value=Login.EXAMPLE.com.');
     expect(res.status).toBe(200);
@@ -62,9 +72,17 @@ describe('GET /threat-intelligence/lookup', () => {
       type: 'domain',
       valueSha256: sha('login.example.com'),
       known: true,
+      gate: 'malicious',
+      sources: 1,
+      reputationScore: 100,
       matches: [
         {
           source: 'platform_indicator',
+          scope: 'platform',
+          sourceKind: 'analyst',
+          trust: 'authoritative',
+          effectiveConfidence: 100,
+          gate: 'malicious',
           severity: 'high',
           category: 'phishing',
           firstSeenAt: '2026-11-01T00:00:00.000Z',
@@ -73,8 +91,11 @@ describe('GET /threat-intelligence/lookup', () => {
         },
       ],
     });
-    expect(asked[0]![0]).toBe('domain');
-    expect(asked[0]![1]).toEqual([sha('login.example.com'), sha('example.com')]);
+    expect(asked[0]![0]).toEqual([
+      { kind: 'domain', hashes: [sha('login.example.com'), sha('example.com')] },
+    ]);
+    // The organization comes from the authenticated principal (never a header).
+    expect(asked[0]![1]).toBe(1n);
     expect(t.doubles.audit.entries).toHaveLength(1);
     expect(t.doubles.audit.entries[0]).toMatchObject({
       organizationId: 1n,
@@ -84,18 +105,64 @@ describe('GET /threat-intelligence/lookup', () => {
         valueSha256: sha('login.example.com'),
         known: true,
         matchCount: 1,
+        gate: 'malicious',
       },
     });
     expect(JSON.stringify(t.doubles.audit.entries[0]!.metadata)).not.toContain('example');
   });
 
+  it('gates a low-trust feed row to suspicious and shows tenant matches without source names (TI5, TI-I7)', async () => {
+    t.doubles.threatIntel.indicators = () =>
+      Promise.resolve([
+        platformRow({ id: 8n, sourceKind: 'feed', sourceId: 3n, trust: 'low', confidence: 95 }),
+        platformRow({ id: 9n, sourceKind: 'feed', sourceId: 4n, trust: 'medium', confidence: 60 }),
+        platformRow({
+          id: 10n,
+          scope: 'tenant',
+          sourceKind: 'tenant',
+          trust: null,
+          severity: 'medium',
+          confidence: 100,
+        }),
+      ]);
+    const res = await lookup('type=domain&value=example.com');
+    expect(res.status).toBe(200);
+    expect(res.body.gate).toBe('suspicious');
+    expect(res.body.sources).toBe(2);
+    // best platform row 60 (medium ceiling 70) + 5 for the other suspicious source.
+    expect(res.body.reputationScore).toBe(65);
+    expect(
+      res.body.matches.map((m: Record<string, unknown>) => [m.source, m.trust, m.gate]),
+    ).toEqual([
+      ['platform_indicator', 'medium', 'suspicious'],
+      ['platform_indicator', 'low', 'suspicious'],
+      ['tenant_indicator', null, 'suspicious'],
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/feed:|sourceId|sourceName/);
+  });
+
+  it('asks the networks covering an IP too (cidr, TI2)', async () => {
+    await lookup('type=ip&value=198.51.100.7');
+    const keys = asked[0]![0] as Array<{ kind: string; hashes: string[] }>;
+    expect(keys.map((k) => k.kind)).toEqual(['ip', 'cidr']);
+    expect(keys[1]!.hashes).toHaveLength(16);
+    expect(keys[1]!.hashes).toContain(sha('198.51.100.0/24'));
+  });
+
   it('looks up sha256 values in the indicators and the hash catalogue (API keys accepted)', async () => {
-    t.doubles.threatIntel.signature = () =>
-      Promise.resolve({
-        severity: 'critical',
-        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
-        ...seen,
-      });
+    t.doubles.threatIntel.signatures = () =>
+      Promise.resolve([
+        {
+          id: 3n,
+          sourceKind: 'sandbox',
+          sourceId: null,
+          trust: 'high',
+          severity: 'critical',
+          confidence: 90,
+          expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+          ...seen,
+        },
+      ]);
     const hex = 'EF'.repeat(32);
     const res = await lookup(`type=sha256&value=${hex}`, t.principals.apiKeyHeaders);
     expect(res.status).toBe(200);
@@ -103,9 +170,19 @@ describe('GET /threat-intelligence/lookup', () => {
       type: 'sha256',
       valueSha256: sha('ef'.repeat(32)),
       known: true,
-      matches: [{ source: 'hash_catalog', severity: 'critical', category: null }],
+      gate: 'malicious',
+      matches: [
+        {
+          source: 'hash_catalog',
+          severity: 'critical',
+          category: null,
+          sourceKind: 'sandbox',
+          gate: 'malicious',
+          effectiveConfidence: 90,
+        },
+      ],
     });
-    expect(asked[0]!.slice(0, 2)).toEqual(['file_sha256', [sha('ef'.repeat(32))]]);
+    expect(asked[0]![0]).toEqual([{ kind: 'file_sha256', hashes: [sha('ef'.repeat(32))] }]);
   });
 
   it('answers known=false for url and ip values without matches', async () => {

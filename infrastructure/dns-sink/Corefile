@@ -18,6 +18,8 @@
 #                                  responder (172.31.250.72:5300): DKIM public keys of the provider
 #                                  relay stack tests, registered at runtime (smtp-adapter
 #                                  PROVIDER_RELAY_DNS_SERVERS, integration-worker probes)
+#   ti-feed.test                   step ATP-1 TI17: feeds / mirror / indicator names → ti-feed-test
+#                                  (203.0.113.30), resolved by the intel-worker (URL_DNS_SERVERS)
 # Published on 127.0.0.1:${DNS_SINK_HOST_PORT:-1053} (udp+tcp) for host-run suites (step 4.3).
 sink.test:53 {
     file /etc/coredns/sink.test.db
@@ -90,6 +92,14 @@ receiver.test:53 {
 # `cache` plugin, so a key registered through the provider-fake admin API is visible at once.
 relay-proof.test:53 {
     forward . 172.31.250.72:5300
+    errors
+    log
+}
+
+# Step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md TI17): the threat-intelligence fixture
+# feed server ti-feed-test.
+ti-feed.test:53 {
+    file /etc/coredns/ti-feed.test.db
     errors
     log
 }

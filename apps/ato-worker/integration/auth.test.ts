@@ -503,13 +503,65 @@ describe('IP reputation through ReputationService (scenario 6)', () => {
     const success = await fx.prisma.atoAuthEvent.findFirst({
       where: { organizationId: org.id, accountId: account!.id, outcome: 'success' },
     });
+    // Step ATP-1: a high-trust source at confidence 90 is gated malicious → confidence high.
     expect(success!.reputation).toEqual({
       status: 'listed',
       severity: 'high',
       category: 'other',
-      confidence: null,
+      confidence: 'high',
       providers: ['local_feed'],
     });
+  });
+
+  it('step ATP-1: a low-trust feed IP is moderate only; a tenant CIDR counts for its organization only', async () => {
+    const org = await fx.organization('rep-ti');
+    const other = await fx.organization('rep-ti-b');
+    await configure(h, org.id);
+    await configure(h, other.id);
+    const user = await fx.user(org.id, 'repti', org.domain);
+    const userB = await fx.user(other.id, 'reptib', other.domain);
+    const success = async (o: { id: bigint }, u: { id: bigint; email: string }, ip: string) => {
+      clock.advance(MIN);
+      await deliver(
+        h,
+        await fx.login({
+          organizationId: o.id,
+          userId: u.id,
+          email: u.email,
+          outcome: 'success',
+          ip,
+          at: clock.now(),
+        }),
+      );
+      const account = await accountOf(fx, o.id, 'gateway_user', u.id);
+      const event = await fx.prisma.atoAuthEvent.findFirst({
+        where: { organizationId: o.id, accountId: account!.id, outcome: 'success' },
+        orderBy: { id: 'desc' },
+      });
+      const signal = await fx.prisma.atoRiskSignal.findFirst({
+        where: {
+          organizationId: o.id,
+          accountId: account!.id,
+          ruleCode: 'ato.ti.malicious_ip_success',
+        },
+        orderBy: { id: 'desc' },
+      });
+      return { reputation: event!.reputation as Record<string, unknown>, signal };
+    };
+    // Low trust (ceiling 50) → suspicious → listed, confidence medium → T1 moderate.
+    const low = ips.pune();
+    await fx.indicator('ip', canonicalIp(low)!, 'critical', { trust: 'low', confidence: 100 });
+    const a = await success(org, user, low);
+    expect(a.reputation).toMatchObject({ status: 'listed', confidence: 'medium' });
+    expect(a.signal).toMatchObject({ strength: 'moderate' });
+    // A tenant CIDR of org: org's sign-in is listed (high), the other organization's is not.
+    const net = '198.51.100.0/24';
+    await fx.tenantIndicator(org.id, 'cidr', net, 'high');
+    const b = await success(org, user, '198.51.100.77');
+    expect(b.reputation).toMatchObject({ status: 'listed', confidence: 'high' });
+    const c = await success(other, userB, '198.51.100.77');
+    expect(c.reputation).toMatchObject({ status: 'clear' });
+    expect(c.signal).toBeNull();
   });
 
   it('T2 on a success from an IP listed by the DNSBL test zone; answers cached under eg:ato:rep:v1', async () => {

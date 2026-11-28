@@ -233,8 +233,9 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // report and settings operations of step API-3
     // (docs/plan/steps/37-api-mode-clawback-reporting.md C14): 483; plus the 5 onboarding
     // operations of step API-4 (docs/plan/steps/38-api-mode-parity-onboarding.md A10, B3, B6, B8):
-    // 488, all under /api/v1.
-    expect(count).toBe(488);
+    // 488; plus the 25 threat-intelligence operations of step ATP-1
+    // (docs/plan/steps/39-atp-threat-intelligence.md §6.2): 513, all under /api/v1.
+    expect(count).toBe(513);
   });
 
   it('gives every /api/v1 operation a tag', () => {
@@ -957,8 +958,10 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // remediate, restore); step API-3: 12 transactional clawback, report and settings mutations
     // (create, submit, hard-delete submit, approve, deny, cancel, restore, triage, report
     // clawback, report mailbox add and set, settings put); step API-4: 2 transactional
-    // mutations (the domain scope put and the provider ownership check).
-    expect(keyed).toHaveLength(120);
+    // mutations (the domain scope put and the provider ownership check); step ATP-1: 13
+    // transactional source and tenant-indicator mutations and 4 suppression routes (interceptor,
+    // key required).
+    expect(keyed).toHaveLength(137);
   });
 
   it('documents the 17 step 6.2 routes with their tags, permissions and the redacted replay (§6.1, ADR-0057)', () => {
@@ -2276,6 +2279,130 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
 
   // Serializing the ~420-operation document through Prettier takes seconds when the whole e2e
   // suite runs in parallel: an explicit timeout instead of the 5 s default.
+  it('documents the 25 step ATP-1 threat-intelligence operations with ids, permissions, keys, cursors and no secret-shaped examples (§6.2, TI11)', () => {
+    const ops: Record<string, [string, string]> = {
+      'GET /api/v1/platform/threat-intel/sources': [
+        'ThreatIntelSourcesController_list_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-intel/sources': [
+        'ThreatIntelSourcesController_create_v1',
+        'platform:threat_intel_manage',
+      ],
+      'GET /api/v1/platform/threat-intel/sources/{publicId}': [
+        'ThreatIntelSourcesController_get_v1',
+        'platform:threat_intel_manage',
+      ],
+      'PATCH /api/v1/platform/threat-intel/sources/{publicId}': [
+        'ThreatIntelSourcesController_update_v1',
+        'platform:threat_intel_manage',
+      ],
+      'DELETE /api/v1/platform/threat-intel/sources/{publicId}': [
+        'ThreatIntelSourcesController_remove_v1',
+        'platform:threat_intel_manage',
+      ],
+      'PUT /api/v1/platform/threat-intel/sources/{publicId}/credential': [
+        'ThreatIntelSourcesController_setCredential_v1',
+        'platform:threat_intel_manage',
+      ],
+      'DELETE /api/v1/platform/threat-intel/sources/{publicId}/credential': [
+        'ThreatIntelSourcesController_clearCredential_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-intel/sources/{publicId}/licence-confirmation': [
+        'ThreatIntelSourcesController_confirmLicence_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-intel/sources/{publicId}/enable': [
+        'ThreatIntelSourcesController_enable_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-intel/sources/{publicId}/disable': [
+        'ThreatIntelSourcesController_disable_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-intel/sources/{publicId}/sync': [
+        'ThreatIntelSourcesController_requestSync_v1',
+        'platform:threat_intel_manage',
+      ],
+      'GET /api/v1/platform/threat-intel/sources/{publicId}/sync-runs': [
+        'ThreatIntelSourcesController_listRuns_v1',
+        'platform:threat_intel_manage',
+      ],
+      'GET /api/v1/platform/threat-intel/sync-runs/{id}': [
+        'ThreatIntelSourcesController_getRun_v1',
+        'platform:threat_intel_manage',
+      ],
+      'GET /api/v1/platform/threat-intel/search': [
+        'ThreatIntelSearchController_search_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-indicators/{id}/suppress': [
+        'ThreatIndicatorsController_suppress_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-indicators/{id}/unsuppress': [
+        'ThreatIndicatorsController_unsuppress_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-hashes/{sha256}/sources/{source}/suppress': [
+        'ThreatHashesController_suppress_v1',
+        'platform:threat_intel_manage',
+      ],
+      'POST /api/v1/platform/threat-hashes/{sha256}/sources/{source}/unsuppress': [
+        'ThreatHashesController_unsuppress_v1',
+        'platform:threat_intel_manage',
+      ],
+      'GET /api/v1/threat-intelligence/indicators': [
+        'ThreatIntelIndicatorsController_list_v1',
+        'threat_intel:read',
+      ],
+      'GET /api/v1/threat-intelligence/indicators/{id}': [
+        'ThreatIntelIndicatorsController_get_v1',
+        'threat_intel:read',
+      ],
+      'GET /api/v1/threat-intelligence/summary': [
+        'ThreatIntelIndicatorsController_summary_v1',
+        'threat_intel:read',
+      ],
+      'POST /api/v1/threat-intelligence/indicators': [
+        'ThreatIntelIndicatorsController_add_v1',
+        'threat_intel:manage',
+      ],
+      'POST /api/v1/threat-intelligence/indicators/bulk': [
+        'ThreatIntelIndicatorsController_bulkAdd_v1',
+        'threat_intel:manage',
+      ],
+      'PATCH /api/v1/threat-intelligence/indicators/{id}': [
+        'ThreatIntelIndicatorsController_update_v1',
+        'threat_intel:manage',
+      ],
+      'DELETE /api/v1/threat-intelligence/indicators/{id}': [
+        'ThreatIntelIndicatorsController_remove_v1',
+        'threat_intel:manage',
+      ],
+    };
+    for (const [key, [operationId, permission]] of Object.entries(ops)) {
+      const [method, path] = key.split(' ') as [string, string];
+      const op = (doc.paths[path] as Record<string, Record<string, unknown>> | undefined)?.[
+        method.toLowerCase()
+      ];
+      expect(op?.operationId, key).toBe(operationId);
+      expect(op?.['x-eg-permissions'], key).toEqual({ mode: 'all', permissions: [permission] });
+      const text = JSON.stringify(op);
+      // No secret-shaped example (TI-I8): no webhook/AWS/PEM shapes, never a credential value.
+      expect(text, key).not.toMatch(/whsec_|AKIA[0-9A-Z]{12}|BEGIN [A-Z ]*PRIVATE KEY|egk_/);
+    }
+    // The tenant reads accept API keys; every write and every platform route is users only.
+    const lookup = doc.paths['/api/v1/threat-intelligence/lookup']!.get as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(JSON.stringify(lookup)).toContain('tenant_indicator');
+    const tag = (doc.tags ?? []).find((t) => t.name === 'threat-intelligence')!;
+    expect(tag.description).toContain('ATP-1');
+  });
+
   it('matches the committed snapshot docs/api/openapi.json', async () => {
     const serialized = await serialize(doc);
     if (UPDATE) {

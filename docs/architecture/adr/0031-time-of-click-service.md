@@ -2,6 +2,8 @@
 
 **Status:** Accepted. Design: [step 4.3](../../plan/steps/11-url-protection.md) U14.
 
+Superseded in part by [ADR-0110](0110-indicator-lookup-cache-sightings-clawback.md) (decision 2, "local feed uncached") (step ATP-1, proposed 2026-11-28): the click-service reads the local feed (platform rows and the tenant indicators of the token's organization) through the shared generation-invalidated cache; its account gains SELECT on `threat_intel_generations` and the columns `id, trust, enabled, status` of `threat_intel_sources` (never the credential columns).
+
 **Decision.**
 
 1. A new NestJS deployable `apps/click-service`, separate from the api: anonymous, Internet-facing, rate limited per client network and per token, public port for `/c/{token}` only, health and metrics on a separate admin port.

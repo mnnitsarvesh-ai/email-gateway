@@ -1,8 +1,9 @@
 /**
  * Every page of design §1.3 (22 pages, their tabs and sub-routes) and the routes linked from
  * emails (§1.2) render with the seeded data, show no error state, and pass axe (no serious or
- * critical violation). The unavailable states of step 8.3 and the two "Not offered"
- * states are present where the design puts them (step 8.1 replaced its states with the
+ * critical violation). The unavailable states of step 8.3 and the "Not offered" state of the
+ * billing page are present where the design puts them; step ATP-1 replaced the threat-intelligence
+ * one with the organization's own indicators (step 8.1 replaced its states with the
  * Compliance pages and the Settings archive tab, step 8.2 the Integrations card with the
  * Microsoft 365 and Google Workspace connections); since step 7.2 the explorer, the
  * details and the scan rounds page carry no "arrives in 7.2" state any more, and since step 7.3
@@ -102,7 +103,13 @@ test('organization admin: overview, mail and security pages', async ({ page }) =
     },
     { path: `/policies/${s.policies.policyId}/compare?from=1&to=2`, heading: /compare/i },
     { path: '/policies/new', heading: 'New policy' },
-    { path: '/threat-intelligence', heading: 'Threat intelligence', notOffered: 1 },
+    // Step ATP-1: tenant indicators are offered (the "Not offered" state of step 7.1 is gone).
+    { path: '/threat-intelligence', heading: 'Threat intelligence', absent: ['Not offered'] },
+    {
+      path: '/threat-intelligence?tab=ours',
+      heading: 'Threat intelligence',
+      markers: ['Our indicators'],
+    },
     {
       path: '/url-protection?range=7d',
       heading: 'URL protection',

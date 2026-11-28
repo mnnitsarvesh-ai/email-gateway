@@ -41,7 +41,7 @@ describe('attachment verdicts and reason codes (A6)', () => {
       (a, b) => attachmentVerdictRank(a) - attachmentVerdictRank(b),
     );
     expect(ordered).toEqual(['clean', 'unknown', 'suspicious', 'malicious']);
-    expect(ATTACHMENT_MAPPING_VERSION).toBe('attachment-map/1');
+    expect(ATTACHMENT_MAPPING_VERSION).toBe('attachment-map/2');
   });
 
   it('lists every code of the A6 table, the engine-level codes and the failure codes', () => {
@@ -80,6 +80,7 @@ describe('attachment verdicts and reason codes (A6)', () => {
       'filename.double_extension',
       'filename.executable_extension',
       'filename.bidi_control',
+      'hash.intel_low_confidence',
       'clean.no_findings',
     ];
     const engineLevel = ['attachment.none', 'attachment.parse_incomplete'];
@@ -369,7 +370,7 @@ describe('attachmentSettingsBounds', () => {
 describe('settingsVersion for the attachment engine (4.1 S8 format)', () => {
   it('hashes the platform attachment settings and fits VARCHAR(96)', () => {
     const version = settingsVersion(ATTACHMENT_MAPPING_VERSION, platform, null);
-    expect(version).toMatch(/^attachment-map\/1;p=[0-9a-f]{12};t=none$/);
+    expect(version).toMatch(/^attachment-map\/2;p=[0-9a-f]{12};t=none$/);
     expect(settingsVersion(ATTACHMENT_MAPPING_VERSION, platform, 7)).toMatch(/;t=7$/);
     expect(
       settingsVersion(ATTACHMENT_MAPPING_VERSION, { ...platform, archiveMaxDepth: 4 }, null),

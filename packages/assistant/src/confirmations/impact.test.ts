@@ -1626,6 +1626,55 @@ Object.assign(ARGS, {
   },
 });
 
+// Step ATP-1 (design note 39 §5): the organization's own threat indicators.
+Object.assign(READS, {
+  threat_intel_indicators_get: {
+    id: '61234',
+    type: 'domain',
+    value: 'invoice-portal.example',
+    valueSha256: 'f'.repeat(64),
+    severity: 'high',
+    confidence: 100,
+    category: 'phishing',
+    reason: 'Lookalike of our billing portal',
+    tags: ['tlp:amber'],
+    status: 'active',
+    expiresAt: null,
+    expired: false,
+    hitCount: 2,
+    lastHitAt: null,
+    addedByUserId: ID(95),
+    createdAt: '2026-11-28T09:30:00.000Z',
+    updatedAt: '2026-11-28T09:30:00.000Z',
+    version: 1795858200000,
+  },
+});
+Object.assign(ARGS, {
+  ThreatIntelIndicatorsController_add_v1: {
+    body: {
+      type: 'domain',
+      value: 'invoice-portal.example',
+      severity: 'high',
+      category: 'phishing',
+      reason: 'Lookalike of our billing portal',
+      expiresAt: '2027-03-01T00:00:00.000Z',
+    },
+  },
+  ThreatIntelIndicatorsController_bulkAdd_v1: {
+    body: {
+      entries: [
+        { type: 'domain', value: 'invoice-portal.example', severity: 'high' },
+        { type: 'cidr', value: '198.51.100.0/24', severity: 'medium' },
+      ],
+    },
+  },
+  ThreatIntelIndicatorsController_update_v1: {
+    id: '61234',
+    body: { version: 0, severity: 'medium', reason: 'Campaign ended' },
+  },
+  ThreatIntelIndicatorsController_remove_v1: { id: '61234' },
+});
+
 const toolOf = (operationId: string) => findOperation(operationId) as OperationTool;
 
 /** What the executor does (D1): snapshot, CAS injection, items; then the summary. */
@@ -1675,7 +1724,7 @@ describe('impact templates (D5)', () => {
       CONFIRMATION_SPECS.map((s) => s.operationId).sort(),
     );
     expect(Object.keys(ARGS).sort()).toEqual(Object.keys(IMPACT_TEMPLATES).sort());
-    expect(Object.keys(IMPACT_TEMPLATES)).toHaveLength(190);
+    expect(Object.keys(IMPACT_TEMPLATES)).toHaveLength(194);
     expect(hasImpactTemplate('LegalHoldsController_release_v1')).toBe(false);
   });
 

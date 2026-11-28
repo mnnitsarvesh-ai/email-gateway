@@ -185,3 +185,87 @@ describe('RISK_REASON_CODES', () => {
     }
   });
 });
+
+describe('step ATP-1 additive placements (TI8)', () => {
+  it('keeps the map version and places the new codes additively', () => {
+    expect(signalForAssertion('url:url.tenant_indicator_malicious')?.id).toBe('url_tenant_blocked');
+    expect(signalForAssertion('url:url.tenant_blocked')?.id).toBe('url_tenant_blocked');
+    expect(signalForAssertion('url:url.tenant_indicator_suspicious')?.id).toBe(
+      'domain_feed_suspicious',
+    );
+    expect(signalForAssertion('url:url.feed_suspicious')?.id).toBe('domain_feed_suspicious');
+    expect(signalForAssertion('url:url.intel_low_confidence')).toBeUndefined();
+    expect(signalForAssertion('attachment:hash.intel_low_confidence')).toBeUndefined();
+    expect(isInformationalAssertion('url', 'url.intel_low_confidence')).toBe(true);
+    expect(isInformationalAssertion('attachment', 'hash.intel_low_confidence')).toBe(true);
+    // Unchanged existing placements (group, weight) of the signals that gained a code.
+    const blocked = RISK_SIGNALS.find((s) => s.id === 'url_tenant_blocked')!;
+    expect([blocked.group, blocked.weight]).toEqual(['url_threat', 700]);
+    const feed = RISK_SIGNALS.find((s) => s.id === 'domain_feed_suspicious')!;
+    expect([feed.group, feed.weight]).toEqual(['reputation_domain', 200]);
+    expect(signalForAssertion('url:url.feed_malicious')?.id).toBe('url_known_phishing');
+    expect(signalForAssertion('attachment:malware.known_hash')?.id).toBe('attachment_malware');
+    expect(signalForAssertion('attachment:hash.known_suspicious')).toBeDefined();
+  });
+
+  it('a tenant indicator (M6) fires the tenant hard block like the block list', () => {
+    const indicator = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'malicious', ['url.tenant_indicator_malicious'])),
+      PROFILE,
+    );
+    const blockList = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'malicious', ['url.tenant_blocked'])),
+      PROFILE,
+    );
+    expect(indicator.hardBlocks.map((h) => h.id)).toContain('hb.url_tenant_blocked');
+    expect(indicator.score).toBe(blockList.score);
+    expect(indicator.level).toBe(blockList.level);
+    const both = scoreRisk(
+      build(
+        withCodes(cleanRows(), 'url', 'malicious', [
+          'url.tenant_blocked',
+          'url.tenant_indicator_malicious',
+        ]),
+      ),
+      PROFILE,
+    );
+    // Same signal, one contribution (max group): never double counted.
+    expect(both.contributions.filter((c) => c.signal === 'url_tenant_blocked')).toHaveLength(1);
+    expect(both.score).toBe(blockList.score);
+  });
+
+  it('a tenant suspicious indicator (S10) scores like a suspicious feed hit', () => {
+    const s10 = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'suspicious', ['url.tenant_indicator_suspicious'])),
+      PROFILE,
+    );
+    const s6 = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'suspicious', ['url.feed_suspicious'])),
+      PROFILE,
+    );
+    expect(s10.score).toBe(s6.score);
+    expect(s10.contributions.map((c) => c.signal)).toEqual(s6.contributions.map((c) => c.signal));
+  });
+
+  it('low-confidence intelligence contributes 0 and is not an unmapped code', () => {
+    const url = scoreRisk(
+      build(
+        withCodes(cleanRows(), 'url', 'clean', ['url.intel_low_confidence', 'clean.no_findings']),
+      ),
+      PROFILE,
+    );
+    expect(url.score).toBe(0);
+    expect(url.evidence.unmappedCodes).toEqual([]);
+    const attachment = scoreRisk(
+      build(
+        withCodes(cleanRows(), 'attachment', 'clean', [
+          'hash.intel_low_confidence',
+          'clean.no_findings',
+        ]),
+      ),
+      PROFILE,
+    );
+    expect(attachment.score).toBe(0);
+    expect(attachment.evidence.unmappedCodes).toEqual([]);
+  });
+});

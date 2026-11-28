@@ -14,6 +14,7 @@ import { ARCHIVE_TABLES, cleanupArchiveStores } from './archive';
 import { ATO_PARTITION_COLUMNS, ATO_TABLES } from './ato';
 import { mailBucket } from './db';
 import { LATE_MESSAGE_AGE_DAYS } from './plan';
+import { cleanupThreatIntel } from './threat-intel';
 
 export const ORG_SLUG_PREFIX = 'e2e-portal-';
 export const PLATFORM_EMAIL_SUFFIX = '@e2e-portal.test';
@@ -221,7 +222,9 @@ const ORDER = [
   'bec_executive_profiles',
   'bec_contact_history',
   'attachment_rescan_jobs',
+  // Step ATP-1: tenant indicators and the tenant cache generation (THREAT_INTEL_PURGE_ORDER).
   'threat_indicators',
+  'threat_intel_generations',
   'yara_rules',
   'roles',
   'users',
@@ -305,6 +308,9 @@ export async function cleanup(prisma: PrismaClient): Promise<CleanupResult> {
     select: { id: true },
   });
   const userIds = platformUsers.map((u) => u.id);
+  // Step ATP-1: the run's platform sources (`e2e-portal-*`) with their rows, before the users
+  // their audit columns reference (SET NULL either way).
+  await cleanupThreatIntel(prisma);
 
   if (userIds.length > 0) {
     const byUser = { userId: { in: userIds } };

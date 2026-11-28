@@ -1,11 +1,19 @@
 import type { PrismaClient } from '@email-gateway/database';
+import type { IntelThresholds, TiGate, TiScope } from '@email-gateway/security-contracts';
+import {
+  aggregateHashRows,
+  InconsistentReadError,
+  type IntelHashRow,
+} from '@email-gateway/threat-intel';
 import type { KnownHashHit } from './verdict-mapper';
 
 /**
  * The writer reads of the attachment engine (step 4.2 A3 steps 1 and 3): the message's parse row,
  * its attachment rows (organization from the trusted envelope, ordered by `part_index`,
- * bounded) and the known-threat hash catalog (`malware_signatures`, platform-wide, never cached,
- * expired rows ignored, `IN` lists in chunks of 500).
+ * bounded) and the known-threat hash catalog (`malware_signatures`, platform-wide: since step
+ * ATP-1 TI7/TI9 through the shared `IntelRepository.hashRows` behind the generation-invalidated
+ * cache `eg:ti:v1:h:<gen>:<sha256>`; active, unexpired, enabled-source rows only; aggregated per
+ * hash with `evaluateIntelGate`; chunks of 500).
  *
  * Every read selects and verifies its identifying columns (the message, organization and
  * `received_at` echo; part indexes strictly ascending; returned hashes among the requested
@@ -48,6 +56,15 @@ const sameTime = (a: Date, b: Date): boolean => a.getTime() === b.getTime();
 
 export const HASH_LOOKUP_CHUNK = 500;
 
+/** The threat-intelligence hash lookup of the engine (`IntelLookup` of `../../intel`). */
+export interface HashIntel {
+  hashRows(sha256s: readonly string[], signal?: AbortSignal): Promise<IntelHashRow[]>;
+  thresholds: IntelThresholds;
+  metrics?: { gate(gate: TiGate | undefined, scope: TiScope | undefined): void };
+}
+
+const KNOWN_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
+
 export interface ParseRow {
   status: string;
   limitsExceeded: string[];
@@ -84,7 +101,10 @@ const stringArray = (value: unknown): string[] => {
 };
 
 export class PrismaAttachmentStore implements AttachmentStore {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly intel: HashIntel,
+  ) {}
 
   async loadParse(
     messageId: bigint,
@@ -169,22 +189,43 @@ export class PrismaAttachmentStore implements AttachmentStore {
     }));
   }
 
-  async knownHashes(sha256s: readonly string[], now: Date): Promise<Map<string, KnownHashHit>> {
+  /**
+   * Known hashes of the requested SHA-256 values (TI7): per hash the aggregated best row (gate
+   * rank, severity, effective confidence) with its gate, effective confidence and source kind.
+   * `now` is the engine's clock; the repository filters expiry with the lookup's clock (the
+   * same process time). A row outside the request → `InconsistentAttachmentReadError`.
+   */
+  async knownHashes(sha256s: readonly string[], _now: Date): Promise<Map<string, KnownHashHit>> {
     const unique = [...new Set(sha256s)];
-    const hits = new Map<string, KnownHashHit>();
-    for (let i = 0; i < unique.length; i += HASH_LOOKUP_CHUNK) {
-      const chunk = unique.slice(i, i + HASH_LOOKUP_CHUNK);
-      const rows = await this.prisma.malwareSignature.findMany({
-        where: { sha256: { in: chunk }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-        select: { sha256: true, severity: true, family: true },
-      });
-      const requested = new Set(chunk);
-      for (const row of rows) {
-        if (!requested.has(row.sha256)) {
-          throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
-        }
-        hits.set(row.sha256, { severity: row.severity, family: row.family });
+    const rows: IntelHashRow[] = [];
+    try {
+      for (let i = 0; i < unique.length; i += HASH_LOOKUP_CHUNK) {
+        rows.push(...(await this.intel.hashRows(unique.slice(i, i + HASH_LOOKUP_CHUNK))));
       }
+    } catch (error) {
+      if (error instanceof InconsistentReadError) {
+        throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
+      }
+      throw error;
+    }
+    const requested = new Set(unique);
+    for (const row of rows) {
+      if (!requested.has(row.sha256)) {
+        throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
+      }
+    }
+    const hits = new Map<string, KnownHashHit>();
+    for (const [sha, best] of aggregateHashRows(rows, this.intel.thresholds)) {
+      hits.set(sha, {
+        severity: (KNOWN_SEVERITIES.has(best.severity)
+          ? best.severity
+          : 'medium') as KnownHashHit['severity'],
+        family: best.family,
+        gate: best.gate,
+        confidence: best.confidence,
+        sourceKind: best.sourceKind,
+      });
+      this.intel.metrics?.gate(best.gate, 'platform');
     }
     return hits;
   }

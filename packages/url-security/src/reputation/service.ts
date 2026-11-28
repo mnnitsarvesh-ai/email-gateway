@@ -4,12 +4,14 @@ import { type RestrictedResolver } from '../net/resolver';
 import { CircuitBreaker, type BreakerState } from './breaker';
 import { type UrlCache } from './cache';
 import { DnsblProvider, parseDnsblZones, parseErrorCodes } from './dnsbl';
-import { LocalFeedProvider, type FeedQuery } from './local-feed';
+import { type IntelThresholds } from '@email-gateway/security-contracts';
+import { LocalFeedProvider, type IntelFeedQuery } from './local-feed';
 import { RdapProvider } from './rdap';
 import {
   errorAnswer,
   type ProviderAnswer,
   type ReputationItem,
+  type ReputationLookupContext,
   type ReputationProvider,
 } from './types';
 
@@ -46,8 +48,10 @@ export interface ProviderDeps {
   resolver: RestrictedResolver;
   /** Required by rdap. */
   fetcher?: GuardedFetcher | null;
-  /** Required by local_feed. */
-  feedQuery?: FeedQuery | null;
+  /** Required by local_feed (`local_feed/2`: platform + tenant rows, TI9). */
+  feedQuery?: IntelFeedQuery | null;
+  /** The TI5 gate thresholds of local_feed (default 80 / 40). */
+  intelThresholds?: IntelThresholds | null;
   now?: () => number;
 }
 
@@ -65,7 +69,12 @@ export function createReputationProviders(
     switch (id) {
       case 'local_feed':
         if (!deps.feedQuery) throw new Error('local_feed needs a feed query function');
-        providers.push(new LocalFeedProvider(deps.feedQuery));
+        providers.push(
+          new LocalFeedProvider(
+            deps.feedQuery,
+            deps.intelThresholds ? { thresholds: deps.intelThresholds } : {},
+          ),
+        );
         break;
       case 'dnsbl': {
         const domainZones = parseDnsblZones(config.dnsblDomainZones);
@@ -157,9 +166,18 @@ export class ReputationService {
     return createHash('sha256').update(text).digest('hex').slice(0, 8);
   }
 
-  async lookup(items: readonly ReputationItem[], signal: AbortSignal): Promise<ReputationLookup[]> {
+  /**
+   * Every provider's answers for the items. `context` is required (TI-I3): the organization the
+   * lookup is for (null = platform only), from the authenticated or the worker's own message
+   * context; only `local_feed` uses it, and its answers are never put in the shared URL cache.
+   */
+  async lookup(
+    items: readonly ReputationItem[],
+    signal: AbortSignal,
+    context: ReputationLookupContext,
+  ): Promise<ReputationLookup[]> {
     const perProvider = await Promise.all(
-      this.providers.map((provider) => this.lookupProvider(provider, items, signal)),
+      this.providers.map((provider) => this.lookupProvider(provider, items, signal, context)),
     );
     return perProvider.flat();
   }
@@ -168,6 +186,7 @@ export class ReputationService {
     provider: ReputationProvider,
     allItems: readonly ReputationItem[],
     signal: AbortSignal,
+    context: ReputationLookupContext,
   ): Promise<ReputationLookup[]> {
     const items = allItems.filter((item) => provider.kinds.includes(item.kind));
     if (items.length === 0) return [];
@@ -206,7 +225,7 @@ export class ReputationService {
         const combined = AbortSignal.any([signal, timeout]);
         try {
           answers = await Promise.race([
-            provider.lookup(query, combined),
+            provider.lookup(query, combined, context),
             new Promise<never>((_, reject) => {
               if (combined.aborted) reject(new Error('aborted'));
               combined.addEventListener('abort', () => reject(new Error('timeout')), {

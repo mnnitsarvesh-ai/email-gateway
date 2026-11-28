@@ -1,0 +1,142 @@
+# promtool unit tests of rules/intel-worker.rules.yml (step ATP-1 TI17):
+#   docker run --rm -v "$PWD/infrastructure/monitoring:/m:ro" --entrypoint promtool \
+#     prom/prometheus:v3.6.0 test rules /m/tests/intel-worker.rules.test.yml
+rule_files:
+  - ../rules/intel-worker.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: worker down, failing source, stale source
+    interval: 1m
+    input_series:
+      # Replica b stops answering at minute 5; a stays up.
+      - series: 'up{job="intel-worker",instance="a"}'
+        values: '1x60'
+      - series: 'up{job="intel-worker",instance="b"}'
+        values: '1x5 0x55'
+      # Both replicas report the same gauges: it-ti-a fails from minute 10 (3 failures).
+      - series: 'ti_source_consecutive_failures{job="intel-worker",instance="a",source="it-ti-a"}'
+        values: '0x10 3x50'
+      - series: 'ti_source_consecutive_failures{job="intel-worker",instance="b",source="it-ti-a"}'
+        values: '0x10 3x50'
+      - series: 'ti_source_consecutive_failures{job="intel-worker",instance="a",source="it-ti-b"}'
+        values: '2x60'
+      # it-ti-b becomes stale at minute 10.
+      - series: 'ti_source_stale{job="intel-worker",instance="a",source="it-ti-b"}'
+        values: '0x10 1x50'
+      - series: 'ti_source_stale{job="intel-worker",instance="a",source="it-ti-a"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: IntelWorkerDown
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: IntelWorkerDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: intel-worker, instance: b }
+            exp_annotations:
+              summary: intel-worker instance down
+              description: >-
+                An intel-worker instance has not answered its scrape for 5 minutes. With every
+                replica down no feed source syncs, sync_requested_at stays pending, sighting buckets
+                are not flushed (they expire after 3 days) and the Rspamd host map (when enabled) is
+                not served.
+              runbook_url: docs/runbooks/threat-intelligence.md#intelworkerdown
+      - eval_time: 20m
+        alertname: TiFeedSyncFailing
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: TiFeedSyncFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, source: it-ti-a }
+            exp_annotations:
+              summary: 'Threat-intelligence source it-ti-a keeps failing'
+              description: >-
+                The last 3 sync runs of source it-ti-a failed (http_status, auth_error, timeout,
+                blocked, credential_unavailable, …: see last_error_code and the sync-run history in
+                the portal). Its indicators stay as last synced; no removals and no cursor advance
+                happen while it fails.
+              runbook_url: docs/runbooks/threat-intelligence.md#tifeedsyncfailing
+      - eval_time: 35m
+        alertname: TiFeedStale
+        exp_alerts: []
+      - eval_time: 41m
+        alertname: TiFeedStale
+        exp_alerts:
+          - exp_labels: { severity: warning, source: it-ti-b }
+            exp_annotations:
+              summary: 'Threat-intelligence source it-ti-b is stale'
+              description: >-
+                Source it-ti-b has had no successful (succeeded or partial) sync within three times
+                its schedule. Check the scheduler leader (ti_leader{job="scheduler"}), the source's
+                failures and the egress path (proxy, allowed hosts, DNS).
+              runbook_url: docs/runbooks/threat-intelligence.md#tifeedstale
+
+  - name: removal guard, lookup errors, sightings flush
+    interval: 1m
+    input_series:
+      # One removal_guard warning of it-ti-c at minute 10.
+      - series: 'ti_sync_warnings_total{job="intel-worker",instance="a",source="it-ti-c",warning="removal_guard"}'
+        values: '0x10 1x80'
+      - series: 'ti_sync_warnings_total{job="intel-worker",instance="a",source="it-ti-d",warning="cursor_reset"}'
+        values: '0x10 1x80'
+      # email-worker: 100 lookups/min, 10 errors/min from minute 10 (~9 %); click-service: 1 %.
+      - series: 'ti_lookup_total{job="email-worker",instance="e",consumer="email-worker",result="hit"}'
+        values: '0+100x90'
+      - series: 'ti_lookup_total{job="email-worker",instance="e",consumer="email-worker",result="error"}'
+        values: '0x10 10+10x80'
+      - series: 'ti_lookup_total{job="click-service",instance="c",consumer="click-service",result="miss"}'
+        values: '0+100x90'
+      - series: 'ti_lookup_total{job="click-service",instance="c",consumer="click-service",result="error"}'
+        values: '0+1x90'
+      # Sightings: successful flushes every 5 minutes until minute 30, then only failures.
+      - series: 'ti_sightings_flush_total{job="intel-worker",instance="a",result="succeeded"}'
+        values: '0x4 1x5 2x5 3x5 4x5 5x5 6x60'
+      - series: 'ti_sightings_flush_total{job="intel-worker",instance="a",result="failed"}'
+        values: '0x30 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5 11x10'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: TiFeedRemovalGuard
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TiFeedRemovalGuard
+        exp_alerts:
+          - exp_labels: { severity: warning, source: it-ti-c }
+            exp_annotations:
+              summary: 'Mass removal refused for source it-ti-c'
+              description: >-
+                A sync of it-ti-c in the last hour listed far fewer entries than the source holds
+                (more than TI_MAX_REMOVAL_PERCENT would have expired), so nothing was removed.
+                Either the feed was truncated or broken (keep the guard) or it really shrank (raise
+                the limit temporarily or disable and re-enable the source).
+              runbook_url: docs/runbooks/threat-intelligence.md#tifeedremovalguard
+      - eval_time: 80m
+        alertname: TiFeedRemovalGuard
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TiLookupErrors
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: TiLookupErrors
+        exp_alerts:
+          - exp_labels: { severity: warning, consumer: email-worker }
+            exp_annotations:
+              summary: 'Indicator lookups of email-worker failing above 5 %'
+              description: >-
+                More than 5 % of the threat-intelligence lookups of email-worker failed for 10
+                minutes (MySQL errors or inconsistent reads; a Redis failure alone is a bypass, not
+                an error). Affected URLs are scored reputation_unavailable and attachments retried.
+              runbook_url: docs/runbooks/threat-intelligence.md#tilookuperrors
+      - eval_time: 40m
+        alertname: TiSightingsFlushFailing
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TiSightingsFlushFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Sightings flush failing
+              description: >-
+                The sightings leader has not flushed successfully for 30 minutes while flushes
+                failed (Redis or MySQL errors). Hit counts in the portal fall behind; buckets older
+                than 3 days are lost (counts are approximate by design).
+              runbook_url: docs/runbooks/threat-intelligence.md#tisightingsflushfailing

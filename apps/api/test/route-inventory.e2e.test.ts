@@ -67,6 +67,11 @@
  * adds 16 operations (`NEW_IN_API_1`, examples required, the api-mode manifest): five keyed
  * `sensitive` mutations, two v1 lists (mailboxes, detections) and the two public Graph callbacks
  * (`PROVIDER_CALLBACKS`: documented public routes, an empty `202`, a deliberately non-strict body).
+ * Step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §6.2) adds 25 threat-intelligence
+ * operations (`NEW_IN_ATP_1`, examples required except the write-only credential body, the
+ * threat-intel manifest): 13 transactional keyed `sensitive` mutations (9 source, 4 tenant
+ * indicator), 4 suppression routes keyed by the reservation interceptor without the legacy
+ * switch (`SENSITIVE_RESERVED_ATP_1`), three v1 lists.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -253,6 +258,20 @@ const SECRET_BEARING_REDACTED_REPLAY = [
 
 /** §3.5: sensitive mutations keyed transactionally (IdempotencyService.execute). */
 const SENSITIVE_TRANSACTIONAL = [
+  // Step ATP-1 §6.2: the keyed source and tenant indicator mutations.
+  'post /api/v1/platform/threat-intel/sources',
+  'patch /api/v1/platform/threat-intel/sources/:publicId',
+  'delete /api/v1/platform/threat-intel/sources/:publicId',
+  'put /api/v1/platform/threat-intel/sources/:publicId/credential',
+  'delete /api/v1/platform/threat-intel/sources/:publicId/credential',
+  'post /api/v1/platform/threat-intel/sources/:publicId/licence-confirmation',
+  'post /api/v1/platform/threat-intel/sources/:publicId/enable',
+  'post /api/v1/platform/threat-intel/sources/:publicId/disable',
+  'post /api/v1/platform/threat-intel/sources/:publicId/sync',
+  'post /api/v1/threat-intelligence/indicators',
+  'post /api/v1/threat-intelligence/indicators/bulk',
+  'patch /api/v1/threat-intelligence/indicators/:id',
+  'delete /api/v1/threat-intelligence/indicators/:id',
   // Step API-1 D12 (the keyed protection-mode and API-mode mutations).
   'put /api/v1/organizations/:id/protection-mode',
   'put /api/v1/domains/:domainId/protection-mode',
@@ -722,10 +741,57 @@ const NEW_IN_API_4 = [
 ];
 
 /**
+ * Step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §6.2): the 25 threat-intelligence
+ * operations (examples required; exactly the threat-intel manifest).
+ */
+const NEW_IN_ATP_1 = [
+  'get /api/v1/platform/threat-intel/sources',
+  'post /api/v1/platform/threat-intel/sources',
+  'get /api/v1/platform/threat-intel/sources/:publicId',
+  'patch /api/v1/platform/threat-intel/sources/:publicId',
+  'delete /api/v1/platform/threat-intel/sources/:publicId',
+  'put /api/v1/platform/threat-intel/sources/:publicId/credential',
+  'delete /api/v1/platform/threat-intel/sources/:publicId/credential',
+  'post /api/v1/platform/threat-intel/sources/:publicId/licence-confirmation',
+  'post /api/v1/platform/threat-intel/sources/:publicId/enable',
+  'post /api/v1/platform/threat-intel/sources/:publicId/disable',
+  'post /api/v1/platform/threat-intel/sources/:publicId/sync',
+  'get /api/v1/platform/threat-intel/sources/:publicId/sync-runs',
+  'get /api/v1/platform/threat-intel/sync-runs/:id',
+  'get /api/v1/platform/threat-intel/search',
+  'post /api/v1/platform/threat-indicators/:id/suppress',
+  'post /api/v1/platform/threat-indicators/:id/unsuppress',
+  'post /api/v1/platform/threat-hashes/:sha256/sources/:source/suppress',
+  'post /api/v1/platform/threat-hashes/:sha256/sources/:source/unsuppress',
+  'get /api/v1/threat-intelligence/indicators',
+  'post /api/v1/threat-intelligence/indicators',
+  'post /api/v1/threat-intelligence/indicators/bulk',
+  'get /api/v1/threat-intelligence/indicators/:id',
+  'patch /api/v1/threat-intelligence/indicators/:id',
+  'delete /api/v1/threat-intelligence/indicators/:id',
+  'get /api/v1/threat-intelligence/summary',
+];
+
+/**
+ * Step ATP-1 TI13: the four suppression routes of the legacy catalog controllers, keyed by the
+ * reservation interceptor (`@Idempotent`) WITHOUT the legacy switch (a key is required).
+ */
+const SENSITIVE_RESERVED_ATP_1 = [
+  'post /api/v1/platform/threat-indicators/:id/suppress',
+  'post /api/v1/platform/threat-indicators/:id/unsuppress',
+  'post /api/v1/platform/threat-hashes/:sha256/sources/:source/suppress',
+  'post /api/v1/platform/threat-hashes/:sha256/sources/:source/unsuppress',
+];
+
+/**
  * Step AI-6 D7, I27: request bodies that carry a write-only secret and therefore no example (an
  * example would be a key-shaped value in the published document); the schema describes it.
  */
-const WRITE_ONLY_SECRET_BODIES = ['put /api/v1/assistant/settings/provider-key'];
+const WRITE_ONLY_SECRET_BODIES = [
+  'put /api/v1/assistant/settings/provider-key',
+  // Step ATP-1 TI11: the source credential (write-only).
+  'put /api/v1/platform/threat-intel/sources/:publicId/credential',
+];
 
 /** Step AI-6 D7: the tenant-key routes are `sensitive` without an Idempotency-Key (CAS/status). */
 const SENSITIVE_UNKEYED_AI_6 = [
@@ -1002,7 +1068,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     await api?.close();
   });
 
-  it('discovers every route once (483 operations under /api/v1 plus the 3 internal endpoints)', () => {
+  it('discovers every route once (513 operations under /api/v1 plus the 3 internal endpoints)', () => {
     expect(facts.length).toBe(byKey.size);
     // 249 after step 6.1, plus the 17 routes of step 6.2, plus the 3 reports of step 7.1, plus
     // the 5 saved views routes (WP1) and the headers and two reveal routes (WP2) of step 7.2,
@@ -1017,8 +1083,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // (§4.1, contracts §35.6), plus the 16 operations of step API-1 (D12: 14 API-mode and
     // protection-mode operations and the 2 public Graph callbacks), plus the 9 remediation
     // operations of step API-2 (R13), plus the 19 clawback, report and settings operations of
-    // step API-3 (C14), plus the 5 onboarding operations of step API-4 (A10, B3, B6, B8).
-    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(488);
+    // step API-3 (C14), plus the 5 onboarding operations of step API-4 (A10, B3, B6, B8), plus
+    // the 25 threat-intelligence operations of step ATP-1 (§6.2).
+    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(513);
     expect(
       facts
         .filter((f) => isInternal(f.key))
@@ -1136,6 +1203,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       ...NEW_IN_API_2,
       ...NEW_IN_API_3,
       ...NEW_IN_API_4,
+      ...NEW_IN_ATP_1,
     ]) {
       const op = operation(key);
       if (!op) {
@@ -1250,6 +1318,11 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     const legacyRoutes = COVERAGE_BY_AREA.legacy.map((c) => c.route);
     expect(NEW_IN_AI_4.filter((r) => !legacyRoutes.includes(r))).toEqual([]);
     expect(NEW_IN_AI_5).toHaveLength(1);
+    // NEW_IN_ATP_1 is exactly the step ATP-1 threat-intel manifest (25 operations).
+    expect(COVERAGE_BY_AREA['threat-intel'].map((c) => c.route).sort()).toEqual(
+      [...NEW_IN_ATP_1].sort(),
+    );
+    expect(NEW_IN_ATP_1).toHaveLength(25);
   });
 
   it('has one coverage entry per served route and none for a route that does not exist (§3.8)', () => {
@@ -1276,6 +1349,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       expect(NEW_IN_AI_R.includes(route), route).toBe(false);
       expect(NEW_IN_AI_5.includes(route), route).toBe(false);
       expect(NEW_IN_AI_6.includes(route), route).toBe(false);
+      expect(NEW_IN_ATP_1.includes(route), route).toBe(false);
     }
   });
 
@@ -1337,7 +1411,8 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
           NEW_IN_API_1.includes(key) ||
           NEW_IN_API_2.includes(key) ||
           NEW_IN_API_3.includes(key) ||
-          NEW_IN_API_4.includes(key)) &&
+          NEW_IN_API_4.includes(key) ||
+          NEW_IN_ATP_1.includes(key)) &&
         route.cursor === 'v0'
       )
         failures.push(`${key}: 6.1/6.2/7.1/7.2/7.3/8.1/8.4/8.2 list on v0`);
@@ -1354,8 +1429,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // sources list of 8.6 and the 2 of AI-1 (conversations, messages) and the 5 of AI-6 (search,
     // usage per user, admin feedback, audit conversations and executions) and the 2 of API-1
     // (mailboxes, detections) and the remediation history of API-2 and the 3 of API-3
-    // (clawbacks, clawback targets, reports) and protection by mode of API-4 are signed v1.
-    expect(counts).toEqual({ v0: 33, v1: 50 });
+    // (clawbacks, clawback targets, reports) and protection by mode of API-4 and the 3 of ATP-1
+    // (sources, sync runs, tenant indicators) are signed v1.
+    expect(counts).toEqual({ v0: 33, v1: 53 });
   });
 
   it('every body and query schema of every route is strict at every object node (D1)', () => {
@@ -1403,6 +1479,21 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       );
       if (!header?.required) failures.push(`${key}: Idempotency-Key header not documented`);
     }
+    // Step ATP-1 TI13: reservation-keyed without the legacy switch (the key is required).
+    for (const key of SENSITIVE_RESERVED_ATP_1) {
+      const fact = byKey.get(key);
+      const op = operation(key);
+      if (!fact || !op) {
+        failures.push(`${key}: missing`);
+        continue;
+      }
+      if (fact.route.idempotency === null || fact.route.idempotency.legacy) {
+        failures.push(`${key}: not @Idempotent() without the legacy switch`);
+      }
+      if (fact.transactional !== null) failures.push(`${key}: unexpected transactional marker`);
+      if (fact.route.rateClass !== 'sensitive') failures.push(`${key}: not sensitive`);
+      if (op['x-eg-idempotency'] !== 'required') failures.push(`${key}: x-eg-idempotency`);
+    }
     expect(failures).toEqual([]);
     // Nothing else is keyed, and every operation name is unique (one key space per tenant).
     const keyed = facts
@@ -1415,6 +1506,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
         ...SENSITIVE_LEGACY,
         ...EXPENSIVE_TRANSACTIONAL,
         ...KEYED_8_2,
+        ...SENSITIVE_RESERVED_ATP_1,
       ].sort(),
     );
     for (const key of KEYED_8_2) {
@@ -1433,8 +1525,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // step 8.5, plus the 4 keyed journaling mutations of step 8.6, plus the 5 keyed
     // protection-mode and API-mode mutations of step API-1, plus the 6 keyed remediation
     // mutations of step API-2, plus the 12 keyed clawback, report and settings mutations of step
-    // API-3, plus the 2 keyed scope and provider ownership mutations of step API-4.
-    expect(operations).toHaveLength(120);
+    // API-3, plus the 2 keyed scope and provider ownership mutations of step API-4, plus the 13
+    // transactional and 4 reservation-keyed threat-intelligence mutations of step ATP-1.
+    expect(operations).toHaveLength(137);
   });
 
   it('no route is both @Idempotent() and @ReturnsSecret(); secret-bearing and expensive routes carry their class (D8, D9, ADR-0057)', () => {
@@ -1487,6 +1580,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
           ...SENSITIVE_UNKEYED_AI_1,
           ...SENSITIVE_UNKEYED_AI_2,
           ...SENSITIVE_UNKEYED_AI_6,
+          ...SENSITIVE_RESERVED_ATP_1,
         ]),
       ].sort(),
     );

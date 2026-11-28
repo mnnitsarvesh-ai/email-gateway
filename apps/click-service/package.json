@@ -20,6 +20,7 @@
     "@email-gateway/logger": "workspace:*",
     "@email-gateway/security-contracts": "workspace:*",
     "@email-gateway/shared-types": "workspace:*",
+    "@email-gateway/threat-intel": "workspace:*",
     "@email-gateway/url-security": "workspace:*",
     "@nestjs/common": "^11.1.6",
     "@nestjs/core": "^11.1.6",

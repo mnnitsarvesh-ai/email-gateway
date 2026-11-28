@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { MetricsService } from '@email-gateway/common';
+import { TI_GATES, TI_SCOPES } from '@email-gateway/security-contracts';
 import type { BreakerState, CacheName, CacheResult } from '@email-gateway/url-security';
 
 /** `click_requests_total{decision}` values (U18). */
@@ -44,6 +45,9 @@ export class ClickMetrics {
   private readonly fetchDuration;
   private readonly fetchBlocked;
   private readonly cache;
+  private readonly tiLookups;
+  private readonly tiDuration;
+  private readonly tiGates;
 
   constructor(metrics: MetricsService) {
     this.requests = metrics.counter('click_requests_total', 'Click requests by decision', [
@@ -96,7 +100,41 @@ export class ClickMetrics {
       ['reason', 'component'],
     );
     this.cache = metrics.counter('url_cache_total', 'URL cache operations', ['cache', 'result']);
+    // Step ATP-1 TI17: the shared threat-intelligence lookup series (consumer="click").
+    this.tiLookups = metrics.counter(
+      'ti_lookup_total',
+      'Threat-intelligence lookups per key, by consumer and result (hit, miss, bypass, error)',
+      ['consumer', 'result'],
+    );
+    this.tiDuration = metrics.histogram(
+      'ti_lookup_duration_seconds',
+      'Duration of one threat-intelligence lookup call (cache and MySQL), by consumer',
+      ['consumer'],
+      [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5],
+    );
+    this.tiGates = metrics.counter(
+      'ti_gate_total',
+      'Threat-intelligence answers by consumer, gate (malicious, suspicious, informational) and scope (platform, tenant)',
+      ['consumer', 'gate', 'scope'],
+    );
+    for (const result of ['hit', 'miss', 'bypass', 'error'])
+      this.tiLookups.inc({ consumer: 'click', result }, 0);
     this.pending.set(0);
+  }
+
+  tiLookup(result: 'hit' | 'miss' | 'bypass' | 'error', count: number): void {
+    if (count > 0) this.tiLookups.inc({ consumer: 'click', result }, count);
+  }
+
+  tiLookupDuration(seconds: number): void {
+    this.tiDuration.observe({ consumer: 'click' }, Math.max(0, seconds));
+  }
+
+  /** One listed `local_feed/2` answer (bounded labels; anything else is not counted). */
+  tiGate(gate: string | undefined, scope: string | undefined): void {
+    if (gate === undefined || !(TI_GATES as readonly string[]).includes(gate)) return;
+    const s = scope !== undefined && (TI_SCOPES as readonly string[]).includes(scope);
+    this.tiGates.inc({ consumer: 'click', gate, scope: s ? scope : 'platform' });
   }
 
   request(decision: ClickRequestDecision, seconds: number): void {

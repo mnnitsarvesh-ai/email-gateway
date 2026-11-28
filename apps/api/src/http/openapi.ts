@@ -292,11 +292,13 @@ export const OPENAPI_DESCRIPTION = [
     'for mail, threat, quarantine and domain events.',
   '**Not offered, by design.** `delivery_routes` management: no service reads that table ' +
     '(inbound destinations are `/domains/{id}/destinations`, outbound relay is SMTP connectors), ' +
-    'so a management API would change nothing. Tenant-managed threat indicators and ' +
-    'IP/domain/URL reputation: no engine reads tenant rows; tenants can look up the platform ' +
-    'data the engines use (`GET /threat-intelligence/lookup`) and keep their own allow-lists ' +
-    'as BEC trusted senders, DLP exceptions and policy conditions. Prices, invoices and ' +
-    'payments: no such data exists (`GET /billing/plan` says `pricing: null`).',
+    'so a management API would change nothing. IP/domain/URL reputation tables: no engine reads ' +
+    'them; organizations add their own threat indicators instead (step ATP-1, ' +
+    '`/threat-intelligence/indicators`: URLs, domains, IPs, networks that affect only their own ' +
+    'mail), look up the intelligence the engines use (`GET /threat-intelligence/lookup`) and ' +
+    'keep their own allow-lists as BEC trusted senders, DLP exceptions and policy conditions. ' +
+    'Tenant feed sources and tenant file hashes are not offered. Prices, invoices and payments: ' +
+    'no such data exists (`GET /billing/plan` says `pricing: null`).',
   '**Deferred to later steps.** Microsoft 365 and Google Workspace connectors: step 8.2. ' +
     'Deployment manager: step 8.3. Admin-portal screens (webhooks, delivery history, ' +
     'preferences): steps 7.x.',
@@ -437,8 +439,10 @@ export const OPENAPI_TAGS: ReadonlyArray<{ name: string; description: string }> 
   {
     name: 'threat-intelligence',
     description:
-      'Step 6.1: look up a hash, URL, domain or IP in the platform threat data the engines ' +
-      'use (audited, expensive class). Tenant-managed indicators are not offered.',
+      'Step 6.1: look up a hash, URL, domain or IP in the threat data the engines use (audited, ' +
+      'expensive class); step ATP-1: the gate of every match (confidence and source trust), the ' +
+      'organization’s own threat indicators (URL, domain, IP, network; MFA writes) and a ' +
+      'summary with the platform intelligence freshness (never source names).',
   },
   {
     name: 'webhooks',
@@ -595,7 +599,9 @@ export const OPENAPI_TAGS: ReadonlyArray<{ name: string; description: string }> 
     description:
       'Platform staff only: overrides (1.3), dead letters (3.2), scan training (4.1), threat ' +
       'hashes and attachment rescans (4.2), threat indicators (4.3), cross-tenant audit log ' +
-      '(6.1, users with MFA, audited).',
+      '(6.1, users with MFA, audited), threat-intelligence sources, sync runs, cross-source ' +
+      'search and suppression (ATP-1: licence-gated, disabled by default, write-only ' +
+      'credentials).',
   },
 ];
 

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { IntelSharedModule } from '../threat-intelligence/shared/intel-shared.module';
 import { AttachmentRescansController } from './controllers/attachment-rescans.controller';
 import { ScanSettingsController } from './controllers/scan-settings.controller';
 import { ScanTrainingController } from './controllers/scan-training.controller';
@@ -27,6 +28,7 @@ import { ThreatIndicatorsService } from './services/threat-indicators.service';
  * transactions, S3 and the database clients are global.
  */
 @Module({
+  imports: [IntelSharedModule],
   controllers: [
     ScanSettingsController,
     ScanTrainingController,

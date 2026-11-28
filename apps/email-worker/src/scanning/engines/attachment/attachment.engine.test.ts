@@ -32,7 +32,7 @@ import { inspectBytes } from './inspector/inspect';
 import type { InspectOutcome } from './inspector/pool';
 import { YaraXScanner } from './inspector/yara-scanner';
 import type { PartRead, PartSource } from '../../parts/part-reader';
-import type { KnownHashHit } from './verdict-mapper';
+import { type KnownHashHit, MAPPING_VERSION } from './verdict-mapper';
 
 const ORG = 7n;
 const CACHE_KEY = 'unit-test-content-cache-mac-key-0123456789';
@@ -245,7 +245,7 @@ const ctx = (): EngineScanContext => ({
     open: () => Promise.reject(new Error('not used')),
   },
   settings: SETTINGS,
-  settingsVersion: 'attachment-map/1;p=000000000000;t=none',
+  settingsVersion: `${MAPPING_VERSION};p=000000000000;t=none`,
 });
 const scan = (s: ReturnType<typeof setup>) => s.engine.scan(ctx(), AbortSignal.timeout(10_000));
 const definite = async (s: ReturnType<typeof setup>) => {
@@ -268,7 +268,7 @@ describe('AttachmentEngine (step 4.2 A3)', () => {
       outcome: 'skipped',
       reasonCodes: ['attachment.none'],
       score: null,
-      mappingVersion: 'attachment-map/1',
+      mappingVersion: 'attachment-map/2',
     });
     expect(outcome.childRows).toEqual({});
     // body_size (a body part not stored) never hides an attachment.
@@ -541,7 +541,13 @@ describe('AttachmentEngine (step 4.2 A3)', () => {
     const s = setup();
     const inner = corpus.pdfLike(2048, 9);
     s.add(await corpus.zip([{ name: 'a.pdf', data: inner }]), { filename: 'a.zip' });
-    s.store.hashes.set(sha(inner), { severity: 'high', family: 'Test' });
+    s.store.hashes.set(sha(inner), {
+      severity: 'high',
+      family: 'Test',
+      gate: 'malicious',
+      confidence: 100,
+      sourceKind: 'analyst',
+    });
     const outcome = await definite(s);
     expect(outcome.result).toMatchObject({
       outcome: 'malicious',

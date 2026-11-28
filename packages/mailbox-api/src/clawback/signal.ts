@@ -14,6 +14,7 @@ import {
   type ClawbackSignalLevel,
   type ClawbackTiTable,
   type ThreatCategory,
+  type ClawbackIntelGate,
   type ThreatIndicatorType,
   type ThreatSeverity,
 } from './vocabulary';
@@ -130,7 +131,8 @@ export type SignalFactsInput =
   | { kind: 'url_dynamic'; urlVerdict: 'malicious' | 'suspicious' }
   | {
       kind: 'threat_indicator';
-      indicatorType: Exclude<ThreatIndicatorType, 'ip'>;
+      /** Network indicators (`ip`, `cidr`) never produce clawback facts (C2.2, TI14). */
+      indicatorType: Exclude<ThreatIndicatorType, 'ip' | 'cidr'>;
       severity: ThreatSeverity;
       /** 0..100. */
       confidence: number;
@@ -272,4 +274,30 @@ export function signatureEligible(
 ): boolean {
   if (signature.severity !== 'high' && signature.severity !== 'critical') return false;
   return signature.expiresAt === null || signature.expiresAt.getTime() > now.getTime();
+}
+
+/**
+ * Step ATP-1 TI14: an indicator row of the sweep. Tenant rows keep the C2.2 rule (`tiEligible`
+ * with the organization's `ti_min_confidence`); platform rows additionally need the platform
+ * gate `malicious` (TI5: confidence capped by the source trust, analyst/sandbox/high-trust feed
+ * only). `gate` null = the row's source is disabled, deleting or missing → never eligible.
+ */
+export function tiGatedEligible(
+  indicator: TiIndicatorFacts & { scope: 'platform' | 'tenant'; gate: ClawbackIntelGate | null },
+  minConfidence: number,
+  now: Date,
+): boolean {
+  if (!tiEligible(indicator, minConfidence, now)) return false;
+  return indicator.scope === 'tenant' || indicator.gate === 'malicious';
+}
+
+/**
+ * Step ATP-1 TI14: `signatureEligible` and the gate `malicious` (analyst 100 / sandbox 90 rows
+ * and high-trust feed hashes above the threshold); `gate` null = disabled/deleting source.
+ */
+export function signatureGatedEligible(
+  signature: { severity: ThreatSeverity; expiresAt: Date | null; gate: ClawbackIntelGate | null },
+  now: Date,
+): boolean {
+  return signatureEligible(signature, now) && signature.gate === 'malicious';
 }

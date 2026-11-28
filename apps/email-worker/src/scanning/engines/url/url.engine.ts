@@ -13,7 +13,7 @@ import {
   EXTRACTOR_VERSION,
   extractMessageUrls,
   type ExtractionPart,
-  type FeedQuery,
+  type IntelFeedQuery,
   type FetchResult,
   FETCHER_VERSION,
   isShortener,
@@ -53,6 +53,7 @@ import {
   type UrlRewriteInput,
   type UrlScanResultInput,
 } from '../../engine';
+import type { IntelMetrics } from '../../intel/intel-lookup';
 import type { PartSource } from '../../parts/part-reader';
 import type { UrlMetrics } from './url-metrics';
 import {
@@ -112,10 +113,10 @@ export class FeedErrorScope {
   }
 
   /** Wraps the store's feed query: a failure is recorded for the engine call, then rethrown. */
-  wrap(query: FeedQuery): FeedQuery {
-    return async (kind, hashes, signal) => {
+  wrap(query: IntelFeedQuery): IntelFeedQuery {
+    return async (kind, hashes, organizationId, signal) => {
       try {
-        return await query(kind, hashes, signal);
+        return await query(kind, hashes, organizationId, signal);
       } catch (error) {
         this.record(error);
         throw error;
@@ -159,6 +160,8 @@ export interface UrlEngineOptions {
     mode: 'direct' | 'proxy';
   };
   metrics: UrlMetrics;
+  /** `ti_gate_total{consumer="url"}` of the listed local-feed answers (step ATP-1 TI17). */
+  intelMetrics?: Pick<IntelMetrics, 'gate'>;
   logger: Logger;
   now?: () => Date;
 }
@@ -210,7 +213,7 @@ interface WorkUrl {
  * the stored bodies and extra parts from S3 (org prefix, SHA-256 and size verified), extracts and
  * normalizes the URLs (U4, U5), assigns stable seqs, runs the static analysis (U7), the
  * reputation providers (U6, breaker + authenticated cache), the fetch selection and the guarded
- * fetcher (U8, U9; final URLs through reputation too), maps every URL with `url-map/1` and
+ * fetcher (U8, U9; final URLs through reputation too), maps every URL with `url-map/2` (step ATP-1 TI6) and
  * aggregates (U10), streams the rewritten copy to S3 when eligible (U11) and selects the dynamic
  * inspections (U15). Nothing is persisted here: the rows travel as `childRows.urls` to the
  * finalize transaction (U16).
@@ -445,7 +448,11 @@ export class UrlEngine implements ScanEngineAdapter {
       const ips = w.url.url.hostKind === 'domain' ? (addresses.get(w.url.url.host) ?? []) : [];
       if (ips.length > 0) w.items = reputationItemsFor(w.url.url, ips);
     }
-    const firstAnswers = await this.lookup(uniqueItems(work.map((w) => w.items)), signal);
+    const firstAnswers = await this.lookup(
+      uniqueItems(work.map((w) => w.items)),
+      ctx.organizationId,
+      signal,
+    );
     let index = answersByItem(firstAnswers);
     this.checkAborted(signal);
 
@@ -490,7 +497,10 @@ export class UrlEngine implements ScanEngineAdapter {
       (item) => !known.has(`${item.kind}\u0000${item.value}`),
     );
     if (extra.length > 0) {
-      index = answersByItem([...firstAnswers, ...(await this.lookup(extra, signal))]);
+      index = answersByItem([
+        ...firstAnswers,
+        ...(await this.lookup(extra, ctx.organizationId, signal)),
+      ]);
       this.checkAborted(signal);
     }
 
@@ -655,13 +665,29 @@ export class UrlEngine implements ScanEngineAdapter {
     return { kind: 'definite', result: parsed.data, childRows };
   }
 
-  /** Reputation lookup with local-feed MySQL failures surfaced as internal errors (U3). */
-  private async lookup(items: ReputationItem[], signal: AbortSignal): Promise<ReputationLookup[]> {
+  /**
+   * Reputation lookup with local-feed MySQL failures surfaced as internal errors (U3). The
+   * organization is the round's own (trusted message context, TI-I3): `local_feed/2` adds that
+   * organization's tenant indicators to the platform rows.
+   */
+  private async lookup(
+    items: ReputationItem[],
+    organizationId: bigint,
+    signal: AbortSignal,
+  ): Promise<ReputationLookup[]> {
     if (items.length === 0) return [];
     const { value, error } = await this.options.feedErrors.run(() =>
-      this.options.reputation.lookup(items, signal),
+      this.options.reputation.lookup(items, signal, { organizationId }),
     );
     if (error !== null) throw error instanceof Error ? error : new Error('local feed query failed');
+    const intel = this.options.intelMetrics;
+    if (intel) {
+      for (const answer of value) {
+        if (answer.provider === 'local_feed' && answer.status === 'listed') {
+          intel.gate(answer.gate, answer.scope);
+        }
+      }
+    }
     return value;
   }
 

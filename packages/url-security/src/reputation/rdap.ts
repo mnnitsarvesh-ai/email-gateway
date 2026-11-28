@@ -6,6 +6,7 @@ import {
   errorAnswer,
   type ProviderAnswer,
   type ReputationItem,
+  type ReputationLookupContext,
   type ReputationProvider,
 } from './types';
 
@@ -61,7 +62,12 @@ export class RdapProvider implements ReputationProvider {
     this.base = url.href.replace(/\/+$/, '');
   }
 
-  async lookup(items: readonly ReputationItem[], signal: AbortSignal): Promise<ProviderAnswer[]> {
+  /** The lookup context is not used (no tenant data). */
+  async lookup(
+    items: readonly ReputationItem[],
+    signal: AbortSignal,
+    _context?: ReputationLookupContext,
+  ): Promise<ProviderAnswer[]> {
     return mapLimit(items, this.options.concurrency ?? 4, (item) => this.one(item, signal));
   }
 

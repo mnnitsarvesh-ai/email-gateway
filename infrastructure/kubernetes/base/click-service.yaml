@@ -66,6 +66,11 @@ spec:
             # Shared non-secret URL_* and CLICK_* keys (config.yaml).
             - configMapRef: { name: email-gateway-config }
           env:
+            # Threat intelligence (step ATP-1 TI9): MAC key of the indicator cache entries in Redis
+            # (Secret email-gateway-ti-cache-key; a bad MAC is a cache miss, never a verdict).
+            - name: TI_CACHE_HMAC_KEY
+              valueFrom:
+                secretKeyRef: { name: email-gateway-ti-cache-key, key: hmac-key }
             # Without APP_ENV the shared base schema would default to `local` (test seams); the
             # click-service also treats NODE_ENV=production without APP_ENV as production.
             - { name: APP_ENV, value: production }

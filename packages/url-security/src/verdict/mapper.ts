@@ -14,11 +14,18 @@ import {
 } from './codes';
 
 /**
- * The verdict map `url-map/1` (U10), pure, shared by the URL engine (scan time) and the
- * click-service (click time, with M5/S9/U3). Every applicable rule adds its code; the verdict is
- * the most severe (`malicious > suspicious > unknown > clean`); `clean` only by C1. Tenant
- * `allowedDomains` suppresses lookalike, new-domain, structure and landing rules
- * (`url.allowlisted`), never M1/M2.
+ * The verdict map `url-map/2` (U10; step ATP-1 TI6, ADR-0109), pure, shared by the URL engine
+ * (scan time) and the click-service (click time, with M5/S9/U3). Every applicable rule adds its
+ * code; the verdict is the most severe (`malicious > suspicious > unknown > clean`); `clean` only
+ * by C1. Tenant `allowedDomains` suppresses lookalike, new-domain, structure and landing rules
+ * (`url.allowlisted`), never M1′/M2/M6/S10.
+ *
+ * Local-feed answers that carry a `gate` (`local_feed/2`): a tenant answer maps by severity —
+ * high/critical → M6 `url.tenant_indicator_malicious`, low/medium → S10
+ * `url.tenant_indicator_suspicious`; a platform answer maps by gate — `malicious` → M1′
+ * `url.feed_malicious`, `suspicious` → S6′ `url.feed_suspicious`, `informational` → R-TI
+ * `url.intel_low_confidence` (informational). An answer without `gate` (stored `url-map/1`
+ * evidence, `local_feed/1`) keeps the `url-map/1` rule (high/critical → M1, else S6).
  */
 
 export interface UrlMapInput {
@@ -28,7 +35,9 @@ export interface UrlMapInput {
   flags: readonly string[];
   /** Answers for the URL's items, its chain hops and its final URL (all providers). */
   reputation: ReadonlyArray<
-    Pick<ProviderAnswer, 'status' | 'category' | 'severity' | 'detail'> & { provider: string }
+    Pick<ProviderAnswer, 'status' | 'category' | 'severity' | 'detail' | 'scope' | 'gate'> & {
+      provider: string;
+    }
   >;
   /** Lookalike result of the URL (and, merged by the caller, of its final URL). */
   lookalike: {
@@ -119,6 +128,24 @@ const R_FLAGS: readonly UrlReasonCode[] = [
 const isMaliciousCategory = (category: string | null): boolean =>
   category === 'phishing' || category === 'malware' || category === 'c2';
 
+const isHighSeverity = (severity: string | null): boolean =>
+  severity === 'high' || severity === 'critical';
+
+/** M1′ / S6′ / R-TI / M6 / S10 for a listed local-feed answer (TI6); legacy answers: M1 / S6. */
+function localFeedCode(answer: Pick<ProviderAnswer, 'severity' | 'scope' | 'gate'>): UrlReasonCode {
+  if (answer.gate === undefined) {
+    return isHighSeverity(answer.severity) ? 'url.feed_malicious' : 'url.feed_suspicious';
+  }
+  if (answer.scope === 'tenant') {
+    const high =
+      answer.severity === null ? answer.gate === 'malicious' : isHighSeverity(answer.severity);
+    return high ? 'url.tenant_indicator_malicious' : 'url.tenant_indicator_suspicious';
+  }
+  if (answer.gate === 'malicious') return 'url.feed_malicious';
+  if (answer.gate === 'suspicious') return 'url.feed_suspicious';
+  return 'url.intel_low_confidence';
+}
+
 function hostOf(url: string | null): string | null {
   if (!url) return null;
   const result = normalizeUrl(url);
@@ -133,7 +160,7 @@ export function mapUrlVerdict(input: UrlMapInput): UrlMapResult {
     (input.url.registrableDomain !== null &&
       hostMatchesAny(input.url.registrableDomain, input.tenant.allowedDomains));
 
-  // M1 / S6 (local feed), M2 / S6 (DNSBL), S2 (rdap), U2 (any provider error).
+  // M1′ / S6′ / R-TI / M6 / S10 (local feed), M2 / S6 (DNSBL), S2 (rdap), U2 (any provider error).
   for (const answer of input.reputation) {
     if (answer.status === 'error') {
       codes.add('url.reputation_unavailable');
@@ -141,11 +168,7 @@ export function mapUrlVerdict(input: UrlMapInput): UrlMapResult {
     }
     if (answer.status !== 'listed') continue;
     if (answer.provider === 'local_feed') {
-      codes.add(
-        answer.severity === 'high' || answer.severity === 'critical'
-          ? 'url.feed_malicious'
-          : 'url.feed_suspicious',
-      );
+      codes.add(localFeedCode(answer));
     } else if (answer.provider === 'dnsbl') {
       if (answer.category === 'phishing') codes.add('url.dnsbl_phishing');
       else if (answer.category === 'malware') codes.add('url.dnsbl_malware');

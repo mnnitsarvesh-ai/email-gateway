@@ -1,19 +1,25 @@
 import type { PrismaClient } from '@email-gateway/database';
-import type { FeedQuery, FeedRow, ReputationKind } from '@email-gateway/url-security';
+import { InconsistentReadError } from '@email-gateway/threat-intel';
+import type { IntelFeedQuery } from '@email-gateway/url-security';
 import type { UrlRead } from './url-metrics';
 
 /**
  * The writer reads of the url engine (step 4.3 U3 step 1): the message's parse row (status,
  * limits, body keys/hashes/sizes/charsets, `structure`), its attachment rows (html/text extra
  * parts, U4), the `message_urls` rows of earlier rounds (stable seqs on rescans), the tenant's
- * active domains (LRU, 60 s per organization) and the platform threat feed (`local_feed`,
- * `org_scope = 0`, not expired; the provider sends chunks of 500 hashes).
+ * active domains (LRU, 60 s per organization) and the threat-intelligence indicators of
+ * `local_feed/2` (step ATP-1 TI9: platform rows and the round organization's own tenant rows
+ * through the injected `@email-gateway/threat-intel` lookup — the echo-checked
+ * `IntelRepository` behind the generation-invalidated cache; the provider sends chunks of 500
+ * hashes).
  *
  * Every read selects and verifies its identifying columns (message, organization and
  * `received_at`; seq/hash uniqueness; returned hashes among the requested ones). A result that
  * does not belong to the request throws `InconsistentUrlReadError` (the Prisma 6.19 wrong-read
  * defect, step 4.2 §6): the engine turns it into the retryable attempt failure
- * `error`/`inconsistent_read`, never into a verdict.
+ * `error`/`inconsistent_read`, never into a verdict. The repository's own
+ * `InconsistentReadError` (a threat-intelligence row outside the request) is mapped to
+ * `InconsistentUrlReadError('feed', …)` (step 4.3 WP3 deviation 9 kept).
  */
 
 export class InconsistentUrlReadError extends Error {
@@ -93,8 +99,8 @@ export interface UrlStore {
     organizationId: bigint,
   ): Promise<StoredUrlRow[]>;
   activeDomains(organizationId: bigint): Promise<string[]>;
-  /** The `local_feed` query (U6), injected into `LocalFeedProvider`. */
-  readonly feedQuery: FeedQuery;
+  /** The `local_feed/2` query (U6, TI9), injected into `LocalFeedProvider`. */
+  readonly feedQuery: IntelFeedQuery;
 }
 
 function parseStructure(value: unknown): StructureEntry[] | null {
@@ -163,19 +169,44 @@ export class TtlLru<K, V> {
   }
 }
 
+/**
+ * Wraps a threat-intelligence query: a row outside the request (`InconsistentReadError` of the
+ * repository) becomes `InconsistentUrlReadError('feed', 'indicator echo')`; every other failure
+ * (MySQL) is rethrown unchanged.
+ */
+export function echoCheckedFeedQuery(query: IntelFeedQuery): IntelFeedQuery {
+  return async (kind, hashes, organizationId, signal) => {
+    if (hashes.length === 0) return [];
+    try {
+      return await query(kind, hashes, organizationId, signal);
+    } catch (error) {
+      if (error instanceof InconsistentReadError) {
+        throw new InconsistentUrlReadError('feed', 'indicator echo');
+      }
+      throw error;
+    }
+  };
+}
+
 export class PrismaUrlStore implements UrlStore {
   private readonly domains: TtlLru<string, string[]>;
-  readonly feedQuery: FeedQuery;
+  readonly feedQuery: IntelFeedQuery;
 
   constructor(
     private readonly prisma: PrismaClient,
-    options: { domainTtlMs?: number; domainCacheSize?: number; now?: () => Date } = {},
+    options: {
+      /** The `@email-gateway/threat-intel` lookup (`IntelLookup.feedQuery`). */
+      intel: IntelFeedQuery;
+      domainTtlMs?: number;
+      domainCacheSize?: number;
+      now?: () => Date;
+    },
   ) {
     const now = options.now ?? (() => new Date());
     this.domains = new TtlLru(options.domainCacheSize ?? 1_000, options.domainTtlMs ?? 60_000, () =>
       now().getTime(),
     );
-    this.feedQuery = (kind, hashes) => this.feed(kind, hashes, now());
+    this.feedQuery = echoCheckedFeedQuery(options.intel);
   }
 
   async loadParse(
@@ -334,51 +365,5 @@ export class PrismaUrlStore implements UrlStore {
     const names = rows.map((r) => r.name.toLowerCase());
     this.domains.set(key, names);
     return names;
-  }
-
-  /**
-   * Platform indicators (`org_scope = 0`, i.e. `organization_id` NULL), not expired, of one kind
-   * whose `value_sha256` is in `hashes` (the provider sends at most 500 per call). Never cached.
-   */
-  private async feed(
-    kind: ReputationKind,
-    hashes: readonly string[],
-    now: Date,
-  ): Promise<FeedRow[]> {
-    if (hashes.length === 0) return [];
-    const rows = await this.prisma.threatIndicator.findMany({
-      where: {
-        orgScope: 0n,
-        indicatorType: kind,
-        valueSha256: { in: [...hashes] },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      },
-      select: {
-        orgScope: true,
-        organizationId: true,
-        indicatorType: true,
-        valueSha256: true,
-        severity: true,
-        category: true,
-        expiresAt: true,
-      },
-    });
-    const requested = new Set(hashes);
-    for (const r of rows) {
-      if (
-        r.indicatorType !== kind ||
-        r.organizationId !== null ||
-        (r.orgScope !== null && r.orgScope !== 0n) ||
-        !requested.has(r.valueSha256) ||
-        (r.expiresAt !== null && r.expiresAt.getTime() <= now.getTime())
-      ) {
-        throw new InconsistentUrlReadError('feed', 'indicator echo');
-      }
-    }
-    return rows.map((r) => ({
-      valueSha256: r.valueSha256,
-      severity: r.severity,
-      category: r.category,
-    }));
   }
 }

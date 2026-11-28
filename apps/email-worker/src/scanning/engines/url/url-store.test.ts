@@ -1,4 +1,6 @@
-import type { PrismaClient } from '@email-gateway/database';
+import type { Prisma, PrismaClient } from '@email-gateway/database';
+import { IntelRepository } from '@email-gateway/threat-intel';
+import type { IntelFeedQuery, IntelFeedRow } from '@email-gateway/url-security';
 import { describe, expect, it } from 'vitest';
 import { InconsistentUrlReadError, PrismaUrlStore, TtlLru } from './url-store';
 
@@ -34,11 +36,12 @@ interface Fake {
   attachments?: unknown[];
   urls?: unknown[];
   domains?: unknown[];
-  indicators?: unknown[];
   calls: Record<string, unknown[]>;
 }
 
-function store(fake: Fake, now?: () => Date): PrismaUrlStore {
+const noIntel: IntelFeedQuery = () => Promise.reject(new Error('not used'));
+
+function store(fake: Fake, now?: () => Date, intel: IntelFeedQuery = noIntel): PrismaUrlStore {
   const record = (name: string) => (args: unknown) => {
     (fake.calls[name] ??= []).push(args);
   };
@@ -53,11 +56,8 @@ function store(fake: Fake, now?: () => Date): PrismaUrlStore {
     domain: {
       findMany: (a: unknown) => (record('domains')(a), Promise.resolve(fake.domains ?? [])),
     },
-    threatIndicator: {
-      findMany: (a: unknown) => (record('feed')(a), Promise.resolve(fake.indicators ?? [])),
-    },
   } as unknown as PrismaClient;
-  return new PrismaUrlStore(prisma, now ? { now } : {});
+  return new PrismaUrlStore(prisma, { intel, ...(now ? { now } : {}) });
 }
 
 const inconsistent = (read: string): unknown =>
@@ -203,46 +203,71 @@ describe('url store reads (U3 step 1, echo checks, step 4.2 §6)', () => {
     ).rejects.toEqual(inconsistent('domains'));
   });
 
-  it('the local feed reads platform rows that are not expired, and echo-checks them', async () => {
+  it('the local feed goes through the threat-intel repository with the round organization (TI9)', async () => {
     const now = new Date('2026-11-05T10:00:00Z');
-    const hit = {
-      orgScope: 0n,
-      organizationId: null,
-      indicatorType: 'domain',
-      valueSha256: SHA('c'),
+    const platform = {
+      id: 11n,
+      organization_id: null,
+      org_scope: 0n,
+      source: 'feed:it-high',
+      source_id: 3n,
+      indicator_type: 'domain',
+      value_sha256: SHA('c'),
       severity: 'high',
       category: 'phishing',
-      expiresAt: null,
+      confidence: 95,
+      expires_at: null,
+      status: 'active',
     };
-    const fake: Fake = { indicators: [hit], calls: {} };
-    const s = store(fake, () => now);
-    expect(await s.feedQuery('domain', [SHA('c'), SHA('d')], AbortSignal.timeout(1000))).toEqual([
-      { valueSha256: SHA('c'), severity: 'high', category: 'phishing' },
-    ]);
-    expect(fake.calls.feed?.[0]).toEqual({
-      where: {
-        orgScope: 0n,
-        indicatorType: 'domain',
-        valueSha256: { in: [SHA('c'), SHA('d')] },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    const tenant = {
+      ...platform,
+      id: 12n,
+      organization_id: ORG,
+      org_scope: ORG,
+      source: 'tenant',
+      source_id: null,
+    };
+    const sql: string[] = [];
+    let indicators: unknown[] = [platform, tenant];
+    let fail: Error | null = null;
+    const client = {
+      $queryRaw: <T>(query: Prisma.Sql): Promise<T> => {
+        sql.push(query.sql);
+        if (fail) return Promise.reject(fail);
+        if (query.sql.includes('FROM threat_intel_sources')) {
+          return Promise.resolve([{ id: 3n, trust: 'high', enabled: 1, status: 'active' }] as T);
+        }
+        return Promise.resolve(indicators as T);
       },
-      select: expect.any(Object),
-    });
-    expect(await s.feedQuery('url', [], AbortSignal.timeout(1000))).toEqual([]);
-    for (const over of [
-      { indicatorType: 'url' },
-      { organizationId: 5n, orgScope: 5n },
-      { valueSha256: SHA('e') },
-      { expiresAt: new Date(now.getTime() - 1) },
-    ]) {
-      await expect(
-        store({ indicators: [{ ...hit, ...over }], calls: {} }, () => now).feedQuery(
-          'domain',
-          [SHA('c')],
-          AbortSignal.timeout(1000),
-        ),
-      ).rejects.toEqual(inconsistent('feed'));
-    }
+    };
+    const repository = new IntelRepository(client);
+    const intel: IntelFeedQuery = async (kind, hashes, organizationId) =>
+      (await repository.indicatorRows(kind, hashes, organizationId, now)) as IntelFeedRow[];
+    const s = store({ calls: {} }, () => now, intel);
+    const rows = await s.feedQuery('domain', [SHA('c'), SHA('d')], ORG, AbortSignal.timeout(1000));
+    expect(rows.map((r) => [r.scope, r.trust, r.sourceKind, r.confidence])).toEqual([
+      ['platform', 'high', 'feed', 95],
+      ['tenant', null, 'tenant', 95],
+    ]);
+    // Only the permitted source columns are read (the click account's column grant).
+    expect(sql.find((q) => q.includes('threat_intel_sources'))).toMatch(
+      /SELECT id, trust, enabled, status\s+FROM threat_intel_sources/,
+    );
+    expect(await s.feedQuery('url', [], ORG, AbortSignal.timeout(1000))).toEqual([]);
+    // A tenant row of another organization is a wrong read → retryable inconsistent read.
+    indicators = [{ ...tenant, organization_id: 8n, org_scope: 8n }];
+    await expect(s.feedQuery('domain', [SHA('c')], ORG, AbortSignal.timeout(1000))).rejects.toEqual(
+      inconsistent('feed'),
+    );
+    indicators = [{ ...platform, value_sha256: SHA('e') }];
+    await expect(
+      s.feedQuery('domain', [SHA('c')], ORG, AbortSignal.timeout(1000)),
+    ).rejects.toBeInstanceOf(InconsistentUrlReadError);
+    // MySQL failures stay internal errors (never a verdict).
+    fail = new Error('connection lost');
+    await expect(s.feedQuery('domain', [SHA('c')], ORG, AbortSignal.timeout(1000))).rejects.toBe(
+      fail,
+    );
   });
 });
 

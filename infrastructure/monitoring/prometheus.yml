@@ -112,6 +112,17 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ['mailbox-worker:3087']
+  # intel-worker (step ATP-1 TI17; apps profile): ti_sync_runs_total{source,status},
+  # ti_sync_duration_seconds, ti_sync_entries_total{source,outcome}, ti_sync_rejected_total,
+  # ti_sync_warnings_total, ti_fetch_total{outcome}, the per-source gauges ti_source_* (refreshed
+  # from MySQL by every replica), ti_sightings_flush_total{result}, ti_rspamd_map_entries,
+  # ti_leader{job} and the process series. Probes, metrics and the optional Rspamd map on 3088.
+  # Alerts: rules/intel-worker.rules.yml (with the consumers' ti_lookup_total of the jobs
+  # email-worker, click-service and ato-worker).
+  - job_name: intel-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['intel-worker:3088']
   # event-relay (step 3.2 §5.3): outbox relay (outbox_relay_*), outbox health (outbox_*),
   # reconciliation (reconcile_*), AMQP client (amqp_*).
   - job_name: event-relay

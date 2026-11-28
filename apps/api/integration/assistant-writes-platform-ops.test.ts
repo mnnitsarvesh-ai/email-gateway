@@ -177,9 +177,17 @@ describe('threat intelligence through chat (D5 #61–#64)', () => {
     const refused = await platform.confirm(add, { reauth: false });
     expect(refused.status).toBe(401);
     expect(refused.body.code).toBe('assistant_reauth_required');
-    expect(await ctx.prisma.malwareSignature.findUnique({ where: { sha256 } })).toBeNull();
+    expect(
+      await ctx.prisma.malwareSignature.findUnique({
+        where: { sha256_source: { sha256, source: 'analyst' } },
+      }),
+    ).toBeNull();
     expect(await executed(await platform.confirm(add), 201)).toEqual(['threat_hash.added']);
-    expect(await ctx.prisma.malwareSignature.findUnique({ where: { sha256 } })).toMatchObject({
+    expect(
+      await ctx.prisma.malwareSignature.findUnique({
+        where: { sha256_source: { sha256, source: 'analyst' } },
+      }),
+    ).toMatchObject({
       source: 'analyst',
       addedByUserId: platform.member.user.id,
     });
@@ -197,7 +205,11 @@ describe('threat intelligence through chat (D5 #61–#64)', () => {
     everyOrganization(remove);
     expect(JSON.stringify(remove.confirmation.summary)).toContain('Win.Test.Chat');
     expect(await executed(await platform.confirm(remove), 204)).toEqual(['threat_hash.removed']);
-    expect(await ctx.prisma.malwareSignature.findUnique({ where: { sha256 } })).toBeNull();
+    expect(
+      await ctx.prisma.malwareSignature.findUnique({
+        where: { sha256_source: { sha256, source: 'analyst' } },
+      }),
+    ).toBeNull();
   });
 
   it('threat_indicators_add (high) then threat_indicators_remove (high, the new single read)', async () => {

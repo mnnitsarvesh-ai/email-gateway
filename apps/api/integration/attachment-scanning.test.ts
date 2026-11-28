@@ -365,7 +365,9 @@ describe('platform known-threat hashes (A16, A17)', () => {
       source: 'analyst',
       addedByUserId: platformAdminUser.publicId,
     });
-    const row = await ctx.prisma.malwareSignature.findUnique({ where: { sha256 } });
+    const row = await ctx.prisma.malwareSignature.findUnique({
+      where: { sha256_source: { sha256, source: 'analyst' } },
+    });
     expect(row).toMatchObject({
       source: 'analyst',
       addedByUserId: platformAdminUser.id,
@@ -411,7 +413,11 @@ describe('platform known-threat hashes (A16, A17)', () => {
       .delete(`${url}/${sha256}?reason=false%20positive`)
       .set(headers(platformAdmin))
       .expect(204);
-    expect(await ctx.prisma.malwareSignature.findUnique({ where: { sha256 } })).toBeNull();
+    expect(
+      await ctx.prisma.malwareSignature.findUnique({
+        where: { sha256_source: { sha256, source: 'analyst' } },
+      }),
+    ).toBeNull();
     const removed = await ctx.prisma.auditLog.findFirst({
       where: { action: 'threat_hash.removed', resourceId: sha256 },
     });
@@ -435,7 +441,11 @@ describe('platform known-threat hashes (A16, A17)', () => {
     await ctx.http.get(url).set(headers(key)).expect(403);
     const noMfa = await tokenOf(await fx.createPlatformUser(['platform_admin'], { mfa: false }));
     await ctx.http.post(url).set(idem()).set(headers(noMfa)).send(body).expect(403);
-    expect(await ctx.prisma.malwareSignature.findUnique({ where: { sha256 } })).toBeNull();
+    expect(
+      await ctx.prisma.malwareSignature.findUnique({
+        where: { sha256_source: { sha256, source: 'analyst' } },
+      }),
+    ).toBeNull();
   });
 });
 

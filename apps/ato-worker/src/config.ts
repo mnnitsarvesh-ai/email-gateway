@@ -8,6 +8,11 @@ import {
 } from '@email-gateway/config';
 import { idpAdapterEnvSchema, loadIdpAdapterConfig } from '@email-gateway/idp-adapters';
 import { parseDnsblZones } from '@email-gateway/url-security';
+import {
+  TI_CACHE_CONFIG_FIELDS,
+  TI_GATE_CONFIG_FIELDS,
+  validateThreatIntelGateConfig,
+} from '@email-gateway/threat-intel';
 import { z } from 'zod';
 import { ATO_TX_MAX_WAIT_MS } from './shared/db';
 
@@ -196,8 +201,14 @@ export const configSchema = baseConfigSchema
     PROVIDER_ALLOW_HTTP_ENDPOINTS: flag.default(false),
     PROVIDER_M365_ALLOW_PLATFORM_SECRET: flag.default(false),
     ...platformCredentialShape,
+    // Threat intelligence of the sign-in IP lookup (step ATP-1 TI9, TI18): gate thresholds and
+    // the shared generation-invalidated cache under TI_CACHE_HMAC_KEY (the DNSBL cache keeps
+    // ATO_HMAC_KEY), generation memo, sightings.
+    ...TI_GATE_CONFIG_FIELDS,
+    ...TI_CACHE_CONFIG_FIELDS,
   })
   .superRefine((cfg, ctx) => {
+    validateThreatIntelGateConfig(cfg, ctx);
     const testEnv = TEST_ENVIRONMENTS.includes(cfg.APP_ENV);
     if (cfg.ATO_DATABASE_POOL_TIMEOUT_SECONDS * 1000 < ATO_TX_MAX_WAIT_MS) {
       ctx.addIssue({

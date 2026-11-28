@@ -32,6 +32,7 @@
     "@email-gateway/sandbox": "workspace:*",
     "@email-gateway/security-contracts": "workspace:*",
     "@email-gateway/shared-types": "workspace:*",
+    "@email-gateway/threat-intel": "workspace:*",
     "@email-gateway/url-security": "workspace:*",
     "@litko/yara-x": "0.10.0",
     "@nestjs/common": "^11.1.6",

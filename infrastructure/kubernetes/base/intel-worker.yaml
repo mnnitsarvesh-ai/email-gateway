@@ -1,0 +1,212 @@
+# Threat intelligence feeds (step ATP-1 TI10, ADR-0108; docs/deployment/intel-worker.md): the
+# intel-worker image. Every replica runs the same components; the leader-elected ones hold MySQL
+# named locks on a dedicated connection, so 2 replicas are safe and give failover:
+#   scheduler    GET_LOCK('eg:intel:scheduler'): every TI_SCHEDULER_TICK_SECONDS the due feed
+#                sources (enabled, active, "sync now" first) are synced, at most
+#                TI_SYNC_CONCURRENCY at once, each under GET_LOCK('eg:intel:source:<id>').
+#   maintenance  GET_LOCK('eg:intel:maintenance'), hourly: stale runs, feed-row expiry purge,
+#                sync-run retention, deleting sources.
+#   sightings    GET_LOCK('eg:intel:sightings'): Redis hit buckets → hit_count / last_hit_at.
+#   map          (every replica, off unless TI_RSPAMD_MAP_ENABLED=true) GET
+#                /maps/eg-bad-url-hosts.map for rspamd's RSPAMD_BAD_URL_MAP_URL.
+# Data plane: the MySQL writer through its own account gateway_intel (Secret item
+# intel-database-url; table grants on the threat-intelligence tables only) and Redis. No RabbitMQ,
+# no S3, no event. Feed egress only through the guarded GET client and, in this base, the egress
+# proxy (TI_EGRESS_PROXY_URL in config.yaml + the proxy token); components/intel-direct-egress is
+# the alternative with allowed CIDRs. The only holder of the feed credential key besides the api's
+# encrypt-only use (Secret email-gateway-threat-intel-credential-key). No third-party feed is
+# configured or enabled by any manifest (D2): a platform admin adds and enables sources after a
+# licence check.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: intel-worker
+  labels:
+    {
+      app.kubernetes.io/name: intel-worker,
+      app.kubernetes.io/component: threat-intel,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app.kubernetes.io/name: intel-worker }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: {
+          app.kubernetes.io/name: intel-worker,
+          app.kubernetes.io/component: threat-intel,
+          app.kubernetes.io/part-of: email-gateway,
+          # Allowed to use the egress proxy (url-egress-proxy NetworkPolicy).
+          email-gateway.io/egress-client: 'true',
+        }
+    spec:
+      serviceAccountName: intel-worker
+      automountServiceAccountToken: false
+      # A sync in progress stops at its next batch boundary; an interrupted run is marked
+      # worker_lost by the stale-run recovery and the next leader re-syncs idempotently (TI-I6).
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: intel-worker }
+      containers:
+        - name: intel-worker
+          image: email-gateway/intel-worker:latest
+          ports:
+            - { name: http, containerPort: 3088 }
+          envFrom:
+            - configMapRef: { name: email-gateway-config }
+          env:
+            - { name: INTEL_WORKER_HTTP_PORT, value: '3088' }
+            - { name: INTEL_DATABASE_URL_FILE, value: /var/run/secrets/gateway/intel-database-url }
+            - { name: REDIS_URL_FILE, value: /var/run/secrets/gateway/redis-url }
+            # Decrypts feed source credentials (the api encrypts); the previous key only during a
+            # rotation (docs/deployment/intel-worker.md "Credentials and key rotation").
+            - {
+                name: THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_FILE,
+                value: /var/run/secrets/threat-intel-credential-key/key,
+              }
+            - name: THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  {
+                    name: email-gateway-threat-intel-credential-key,
+                    key: previous-key,
+                    optional: true,
+                  }
+            # Basic credentials of the egress proxy (TI_EGRESS_PROXY_URL from config.yaml; the
+            # url-egress-proxy token is reused).
+            - { name: TI_EGRESS_PROXY_TOKEN_FILE, value: /var/run/secrets/url-egress/token }
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/secrets/gateway, readOnly: true }
+            - {
+                name: threat-intel-credential-key,
+                mountPath: /var/run/secrets/threat-intel-credential-key,
+                readOnly: true,
+              }
+            - { name: egress-token, mountPath: /var/run/secrets/url-egress, readOnly: true }
+            # Feed bodies are streamed (never written to disk); /tmp only for the runtime.
+            - { name: tmp, mountPath: /tmp }
+          # Readiness: MySQL (gateway_intel) and Redis. Feed endpoints are never readiness checks
+          # (a feed outage is a failed run and an alert, not an unready pod).
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 24
+          # Streams feeds (≤ TI_MAX_FEED_BYTES per response, JSON documents ≤ TI_MAX_JSON_BYTES in
+          # memory) for ≤ TI_SYNC_CONCURRENCY concurrent syncs, plus the optional map.
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: email-gateway-secrets
+            items:
+              - { key: intel-database-url, path: intel-database-url }
+              - { key: redis-url, path: redis-url }
+        - name: threat-intel-credential-key
+          secret:
+            secretName: email-gateway-threat-intel-credential-key
+            items: [{ key: key, path: key }]
+        - name: egress-token
+          secret: { secretName: email-gateway-url-egress-token }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: intel-worker
+  # No cloud role: the worker uses no S3 and no other AWS API.
+---
+# Metrics (/metrics), health and the optional Rspamd map on 3088 (Prometheus target; rspamd's
+# RSPAMD_BAD_URL_MAP_URL=http://intel-worker.email-gateway:3088/maps/eg-bad-url-hosts.map).
+apiVersion: v1
+kind: Service
+metadata:
+  name: intel-worker
+  labels: { app.kubernetes.io/name: intel-worker }
+spec:
+  selector: { app.kubernetes.io/name: intel-worker }
+  ports:
+    - { name: http, port: 3088, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: intel-worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: intel-worker }
+---
+# Ingress: 3088 from Prometheus and from the mail plane subnet (rspamd fetches the host map; the
+# port serves nothing else of value: health and metrics). Egress: DNS, the MySQL writer, Redis,
+# OTLP and the egress proxy only; no route to the Internet in this base (feeds go through the
+# proxy, which applies the SSRF guard again and allows only public addresses). Without the proxy,
+# components/intel-direct-egress adds HTTPS to the operator's allowed feed CIDRs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: intel-worker
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: intel-worker }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: observability }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports: [{ protocol: TCP, port: 3088 }]
+    # rspamd (EC2 mail plane, the subnet of the Postfix/rspamd Auto Scaling Groups): host map.
+    - from: [{ ipBlock: { cidr: 10.0.96.0/22 } }]
+      ports: [{ protocol: TCP, port: 3088 }]
+  egress:
+    # MySQL writer (RDS/Aurora subnet).
+    - to: [{ ipBlock: { cidr: 10.0.32.0/20 } }]
+      ports: [{ protocol: TCP, port: 3306 }]
+    # Redis (ElastiCache subnet).
+    - to: [{ ipBlock: { cidr: 10.0.48.0/20 } }]
+      ports: [{ protocol: TCP, port: 6379 }]
+    # Cluster DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    # OTLP traces / logs to the collector.
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: observability }
+      ports: [{ protocol: TCP, port: 4318 }]
+    # The egress proxy (feed fetches in proxy mode).
+    - to:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: url-egress-proxy }
+      ports: [{ protocol: TCP, port: 3128 }]

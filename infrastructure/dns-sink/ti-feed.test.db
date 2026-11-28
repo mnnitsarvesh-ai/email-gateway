@@ -1,0 +1,14 @@
+; Zone ti-feed.test (TEST-ONLY, step ATP-1 TI17): the threat-intelligence fixture feed server
+; (ti-feed-test, 203.0.113.30 on `urltest`). Feed sources of the stack suites point at
+; https://feeds.ti-feed.test/… (test-CA certificate, SAN mirror.ti-feed.test); mirror is the second
+; origin of the cross-origin redirect case. Indicator values the fixture serves (phish.ti-feed.test,
+; bad.ti-feed.test, …) resolve to the same documentation address so the URL engine and the
+; click-service can fetch them. Every other name is NXDOMAIN.
+$ORIGIN ti-feed.test.
+$TTL 60
+@       IN SOA  ns.ti-feed.test. hostmaster.ti-feed.test. ( 2026112801 3600 600 86400 60 )
+@       IN NS   ns.ti-feed.test.
+ns      IN A    172.31.250.53
+feeds   IN A    203.0.113.30
+mirror  IN A    203.0.113.30
+*       IN A    203.0.113.30

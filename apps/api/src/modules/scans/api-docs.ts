@@ -14,10 +14,13 @@ import {
   SCAN_ENGINE_NOT_FOUND,
   SCAN_SETTINGS_INVALID,
   SCAN_TRAINING_NOT_APPLICABLE,
+  TI_HASH_FEED_MANAGED,
+  TI_INDICATOR_FEED_MANAGED,
   VERSION_CONFLICT,
 } from './scans.errors';
 import { MESSAGE_NOT_FOUND } from '../messages/messages.errors';
-import type { ThreatIndicatorView } from './dto/threat-indicators.schemas';
+import type { ThreatHashView } from './dto/threat-hashes.schemas';
+import type { SuppressionBody, ThreatIndicatorView } from './dto/threat-indicators.schemas';
 
 /** Permissions of the scan routes (seed catalog; `scan:settings_manage` and `platform:scan_training` are new in step 4.1, the last two in step 4.2). */
 export const POLICY_READ = 'policy:read';
@@ -127,7 +130,22 @@ export const ApiRspamdUnavailable = (): MethodDecorator =>
   ]);
 
 export const ApiHashExists = (): MethodDecorator =>
-  ApiCodedError(409, 'The SHA-256 is already in the catalog', [HASH_EXISTS]);
+  ApiCodedError(409, 'The SHA-256 already has an analyst row in the catalog', [HASH_EXISTS]);
+
+export const ApiHashFeedManaged = (): MethodDecorator =>
+  ApiCodedError(
+    409,
+    'Only feed or sandbox rows list the hash (no analyst row): suppress them instead',
+    [TI_HASH_FEED_MANAGED],
+  );
+
+export const ApiIndicatorFeedManaged = (): MethodDecorator =>
+  ApiCodedError(
+    409,
+    'The indicator belongs to a feed source (`source` names it): suppress it instead',
+    [TI_INDICATOR_FEED_MANAGED],
+    { source: { type: 'string' } },
+  );
 
 export const ApiThreatHashNotFound = (): MethodDecorator =>
   ApiCodedError(404, 'The SHA-256 is not in the catalog', [THREAT_HASH_NOT_FOUND]);
@@ -173,4 +191,50 @@ export const THREAT_INDICATOR_EXAMPLE = {
   lastSeenAt: '2026-11-20T09:30:00.000Z',
   createdAt: '2026-11-20T09:30:00.000Z',
   updatedAt: '2026-11-20T09:30:00.000Z',
+  confidence: 100,
+  sourceKind: 'analyst',
+  sourcePublicId: null,
+  trust: 'authoritative',
+  effectiveConfidence: 100,
+  gate: 'malicious',
+  status: 'active',
+  suppressedAt: null,
+  suppressionReason: null,
+  tags: ['tlp:green'],
+  listedAt: '2026-11-20T09:30:00.000Z',
+  hitCount: 12,
+  lastHitAt: '2026-11-21T07:00:00.000Z',
 } satisfies ThreatIndicatorView;
+
+/** A feed row of a hash (step ATP-1; synthetic values only). */
+export const THREAT_HASH_EXAMPLE = {
+  sha256: '3f9a2c1e5b7d4f60a8e1c2b3d4e5f6071829304a5b6c7d8e9f0a1b2c3d4e5f60',
+  md5: null,
+  severity: 'high',
+  family: null,
+  source: 'feed:example-feed',
+  reason: null,
+  expiresAt: '2026-12-20T09:30:00.000Z',
+  addedByUserId: null,
+  firstSeenAt: '2026-11-20T09:30:00.000Z',
+  lastSeenAt: '2026-11-21T06:00:00.000Z',
+  createdAt: '2026-11-20T09:30:00.000Z',
+  updatedAt: '2026-11-21T06:00:00.000Z',
+  confidence: 70,
+  sourceKind: 'feed',
+  sourcePublicId: '0190f0f0-0000-7000-8000-0000000000b2',
+  trust: 'medium',
+  effectiveConfidence: 70,
+  gate: 'suspicious',
+  status: 'suppressed',
+  suppressedAt: '2026-11-21T08:00:00.000Z',
+  suppressionReason: 'Vendor installer, confirmed benign',
+  tags: [],
+  listedAt: '2026-11-20T09:30:00.000Z',
+  hitCount: 3,
+  lastHitAt: '2026-11-21T07:00:00.000Z',
+} satisfies ThreatHashView;
+
+export const SUPPRESSION_BODY_EXAMPLE = {
+  reason: 'False positive: the vendor’s own download host',
+} satisfies SuppressionBody;

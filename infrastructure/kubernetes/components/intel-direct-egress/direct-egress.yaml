@@ -1,0 +1,8 @@
+# JSON 6902 patch of the intel-worker NetworkPolicy: HTTPS to the allowed feed CIDRs (placeholder
+# 192.0.2.0/24, fails closed until an overlay replaces it).
+- op: add
+  path: /spec/egress/-
+  value:
+    to:
+      - ipBlock: { cidr: 192.0.2.0/24 }
+    ports: [{ protocol: TCP, port: 443 }]

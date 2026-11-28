@@ -6,8 +6,10 @@
 #     /docker-entrypoint-initdb.d and it connects over the local socket.
 #   - mysql-replica-setup re-runs it with MYSQL_HOST=mysql on every `docker compose up`, which
 #     adds accounts introduced later (reader, replication, click) to an existing volume over TCP.
-#   - mysql-grants (apps profile, step 4.3) re-runs it after db-migrate, so the click account's
-#     table grants are applied once the migrations have created the tables.
+#   - mysql-grants (apps profile, step 4.3) re-runs it after db-migrate, so the click and intel
+#     accounts' table grants are applied once the migrations have created the tables. To re-run
+#     it by hand against a running stack (for example after a migration added a granted table):
+#       docker compose run --rm --no-deps mysql-grants
 #
 # Accounts:
 #   app        DML on the gateway schema (DATABASE_URL, writer)
@@ -18,9 +20,17 @@
 #   repl       REPLICATION SLAVE + BACKUP_ADMIN (replica I/O thread and CLONE donor access)
 #   click      the click-service (CLICK_DATABASE_URL, writer; step 4.3 U14): table grants only,
 #              SELECT on message_urls, url_scan_results, url_dynamic_inspections,
-#              scan_engine_settings, threat_indicators, domains and INSERT on url_click_events,
-#              message_outbox. No schema-level privilege. A table that does not exist yet (fresh
-#              volume, migrations not applied) is reported and skipped; the next run grants it.
+#              scan_engine_settings, threat_indicators, domains, threat_intel_generations (step
+#              ATP-1), COLUMN-level SELECT (id, trust, enabled, status) on threat_intel_sources
+#              (never the credential columns) and INSERT on url_click_events, message_outbox. No
+#              schema-level privilege. A table that does not exist yet (fresh volume, migrations
+#              not applied) is reported and skipped; the next run grants it.
+#   intel      the intel-worker (INTEL_DATABASE_URL, writer; step ATP-1 §3.5, ADR-0108): table
+#              grants only, SELECT, INSERT, UPDATE, DELETE on threat_indicators,
+#              malware_signatures, threat_intel_sync_runs, threat_intel_generations and SELECT,
+#              UPDATE, DELETE on threat_intel_sources. Nothing else (no messages, no outbox).
+#              Optional: skipped with a notice while MYSQL_INTEL_USER / MYSQL_INTEL_PASSWORD are
+#              unset or empty (an .env from before ATP-1). Missing tables as for click.
 #
 # Existing passwords are not changed (IF NOT EXISTS). After regenerating .env, see
 # docs/runbooks/local-stack.md.
@@ -32,6 +42,9 @@ set -euo pipefail
 : "${MYSQL_READER_USER:?}" "${MYSQL_READER_PASSWORD:?}"
 : "${MYSQL_REPLICATION_USER:?}" "${MYSQL_REPLICATION_PASSWORD:?}"
 : "${MYSQL_CLICK_USER:?}" "${MYSQL_CLICK_PASSWORD:?}"
+# Optional (step ATP-1): the intel-worker account.
+MYSQL_INTEL_USER="${MYSQL_INTEL_USER:-}"
+MYSQL_INTEL_PASSWORD="${MYSQL_INTEL_PASSWORD:-}"
 
 # Schema names in GRANT ... ON `db`.* treat `_` and `%` as wildcards; escape `_` so the
 # throwaway-schema grants match exactly one schema each.
@@ -72,10 +85,15 @@ SQL
 
 # Click account (step 4.3 U14, docs/plan/steps/11-url-protection.md §3 item 9). The grant list is
 # the whole of its database access: reads of the URL tables, the tenant settings, the platform
-# feed and the tenant domains, and inserts of its click events and their outbox rows.
+# feed and the tenant domains, and inserts of its click events and their outbox rows. Step ATP-1
+# (docs/plan/steps/39-atp-threat-intelligence.md §3.5) adds the cache generations and the
+# trust / enabled / status columns of the feed sources (column grant: the credential columns stay
+# unreadable).
 click_select_tables=(message_urls url_scan_results url_dynamic_inspections scan_engine_settings
-  threat_indicators domains)
+  threat_indicators domains threat_intel_generations)
 click_insert_tables=(url_click_events message_outbox)
+# table:column list (column-level SELECT).
+click_select_columns=("threat_intel_sources:id, trust, enabled, status")
 
 existing_tables="$(MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot -N -B <<SQL
 SELECT TABLE_NAME FROM information_schema.TABLES
@@ -99,6 +117,16 @@ for table in "${click_select_tables[@]}"; do
     echo "01-users.sh: notice: table ${MYSQL_DATABASE}.${table} does not exist yet; SELECT for ${MYSQL_CLICK_USER} skipped (re-run after the migrations)" >&2
   fi
 done
+for entry in "${click_select_columns[@]}"; do
+  table="${entry%%:*}"
+  cols="${entry#*:}"
+  if table_exists "${table}"; then
+    click_sql+="GRANT SELECT (${cols}) ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${MYSQL_CLICK_USER}'@'%';
+"
+  else
+    echo "01-users.sh: notice: table ${MYSQL_DATABASE}.${table} does not exist yet; column SELECT for ${MYSQL_CLICK_USER} skipped (re-run after the migrations)" >&2
+  fi
+done
 for table in "${click_insert_tables[@]}"; do
   if table_exists "${table}"; then
     click_sql+="GRANT INSERT ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${MYSQL_CLICK_USER}'@'%';
@@ -111,3 +139,40 @@ click_sql+="FLUSH PRIVILEGES;"
 
 # As above: the statements (which contain the password) go to the client on stdin.
 MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot <<<"${click_sql}"
+
+# Intel account (step ATP-1 §3.5, ADR-0108): the intel-worker's whole database access — the
+# indicator and hash catalogs it syncs, its run records and the cache generations it bumps (full
+# DML), and the sources (run state, purge of `deleting` sources; never INSERT: the api creates
+# sources). Optional so that mysql-grants never fails on an .env from before ATP-1.
+if [[ -z "${MYSQL_INTEL_USER}" || -z "${MYSQL_INTEL_PASSWORD}" ]]; then
+  echo "01-users.sh: notice: MYSQL_INTEL_USER / MYSQL_INTEL_PASSWORD not set; intel-worker account skipped (append the step ATP-1 keys from .env.example)" >&2
+else
+  intel_dml_tables=(threat_indicators malware_signatures threat_intel_sync_runs
+    threat_intel_generations)
+  intel_sud_tables=(threat_intel_sources)
+
+  intel_sql="CREATE USER IF NOT EXISTS '${MYSQL_INTEL_USER}'@'%' IDENTIFIED BY '${MYSQL_INTEL_PASSWORD}';
+-- Never a schema-level privilege (removes one granted by hand, if any).
+REVOKE IF EXISTS ALL PRIVILEGES ON \`${MYSQL_DATABASE}\`.* FROM '${MYSQL_INTEL_USER}'@'%';
+"
+  for table in "${intel_dml_tables[@]}"; do
+    if table_exists "${table}"; then
+      intel_sql+="GRANT SELECT, INSERT, UPDATE, DELETE ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${MYSQL_INTEL_USER}'@'%';
+"
+    else
+      echo "01-users.sh: notice: table ${MYSQL_DATABASE}.${table} does not exist yet; DML for ${MYSQL_INTEL_USER} skipped (re-run after the migrations)" >&2
+    fi
+  done
+  for table in "${intel_sud_tables[@]}"; do
+    if table_exists "${table}"; then
+      intel_sql+="GRANT SELECT, UPDATE, DELETE ON \`${MYSQL_DATABASE}\`.\`${table}\` TO '${MYSQL_INTEL_USER}'@'%';
+"
+    else
+      echo "01-users.sh: notice: table ${MYSQL_DATABASE}.${table} does not exist yet; SELECT, UPDATE, DELETE for ${MYSQL_INTEL_USER} skipped (re-run after the migrations)" >&2
+    fi
+  done
+  intel_sql+="FLUSH PRIVILEGES;"
+
+  # As above: the statements (which contain the password) go to the client on stdin.
+  MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot <<<"${intel_sql}"
+fi

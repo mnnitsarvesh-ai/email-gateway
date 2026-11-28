@@ -17,8 +17,11 @@ import type { SettingsViolation } from './settings';
  * content, never a filename, never an archive entry name (§2.0 invariant 2).
  */
 
-/** Mapping version of the attachment verdict mapper (A6). */
-export const ATTACHMENT_MAPPING_VERSION = 'attachment-map/1';
+/**
+ * Mapping version of the attachment verdict mapper (A6; step ATP-1 TI7, ADR-0109:
+ * `attachment-map/2` gates known-hash rows by source trust and confidence).
+ */
+export const ATTACHMENT_MAPPING_VERSION = 'attachment-map/2';
 
 /** Verdict of one attachment (A6): `malicious > suspicious > unknown > clean`. */
 export const ATTACHMENT_VERDICTS = ['clean', 'suspicious', 'malicious', 'unknown'] as const;
@@ -41,7 +44,7 @@ export const attachmentVerdictRank = (verdict: AttachmentVerdict): number =>
  * code matches `REASON_CODE_PATTERN`.
  */
 export const ATTACHMENT_REASON_CODES = [
-  // M1–M3: malicious.
+  // M1–M3: malicious (`malware.known_hash`: known hash with gate `malicious`, TI7).
   'malware.known_hash',
   'malware.clamav',
   'yara.high',
@@ -49,7 +52,7 @@ export const ATTACHMENT_REASON_CODES = [
   'clamav.heuristic',
   'clamav.pua',
   'limit.clamav',
-  // S2: known hash of low/medium severity, YARA medium.
+  // S2: known hash with gate `suspicious` (attachment-map/1: low/medium severity), YARA medium.
   'hash.known_suspicious',
   'yara.medium',
   // S3: limit breaches.
@@ -85,6 +88,8 @@ export const ATTACHMENT_REASON_CODES = [
   'filename.double_extension',
   'filename.executable_extension',
   'filename.bidi_control',
+  // R (attachment-map/2, TI7): known hash below the suspicious gate.
+  'hash.intel_low_confidence',
   // C1: clean.
   'clean.no_findings',
   // Engine level: A0 (no attachments), E1 (parse incomplete).

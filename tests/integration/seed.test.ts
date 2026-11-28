@@ -122,8 +122,10 @@ describe('db:seed', () => {
     // permission, role, feature or plan data; the seed stays a no-op for the two new tables).
     // Step API-3 (§3.3): 77 permissions (remediation:purge for organization_admin,
     // security_analyst and super_admin: three more role grants); no role, feature or plan change.
+    // Step ATP-1 (§3.4): 78 permissions (threat_intel:manage for the same three roles: three more
+    // role grants); no role, feature or plan change, no threat-intelligence source seeded (D2).
     expect(afterFirst).toMatchObject({
-      permissions: 77,
+      permissions: 78,
       systemRoles: 10,
       destinationPresets: 2,
       plans: expect.any(Number) as unknown,
@@ -199,6 +201,50 @@ describe('db:seed', () => {
       'Search API-mode mailbox copies and purge or claw back messages across mailboxes; ' +
         "approve another administrator's purge",
     );
+    // Step ATP-1 (§3.4): threat_intel:manage (category threat_intel) and the widened
+    // platform:threat_intel_manage description, exactly as the migration
+    // threat_intelligence_platform writes them.
+    const threatIntel = await prisma.permission.findMany({
+      where: { key: { in: ['threat_intel:manage', 'platform:threat_intel_manage'] } },
+      select: {
+        key: true,
+        category: true,
+        description: true,
+        roles: {
+          where: { role: { organizationId: null, isSystem: true } },
+          select: { role: { select: { key: true } } },
+        },
+      },
+      orderBy: { key: 'asc' },
+    });
+    expect(
+      threatIntel.map((p) => ({
+        key: p.key,
+        category: p.category,
+        description: p.description,
+        roles: p.roles.map((r) => r.role.key).sort(),
+      })),
+    ).toEqual([
+      {
+        key: 'platform:threat_intel_manage',
+        category: 'platform',
+        description:
+          "Manage the platform's threat intelligence: sources and feeds, indicators and " +
+          'known-threat file hashes',
+        roles: ['platform_admin', 'super_admin'],
+      },
+      {
+        key: 'threat_intel:manage',
+        category: 'threat_intel',
+        description: "Add, change and remove the organization's own threat indicators (step ATP-1)",
+        roles: ['organization_admin', 'security_analyst', 'super_admin'],
+      },
+    ]);
+    // D2 / TI-I5: the seed never creates a threat-intelligence source (nothing enabled by default).
+    const sourcesBefore = await prisma.threatIntelSource.count();
+    expect(seed().status).toBe(0);
+    expect(await prisma.threatIntelSource.count()).toBe(sourcesBefore);
+    expect(await prisma.threatIntelGeneration.count({ where: { scopeKey: 'platform' } })).toBe(1);
     // The feature follows the plans: platform = enterprise (on), demo = standard (off).
     const apiModeFeature = await prisma.organizationFeature.findMany({
       where: {
@@ -456,7 +502,7 @@ describe('db:seed', () => {
     );
   });
 
-  it('seeds exactly the catalog permissions (77 since step API-3) and the 10 system roles (D8 + mailbox_user, 5.3, compliance_officer, 8.6), with their permissions', async () => {
+  it('seeds exactly the catalog permissions (78 since step ATP-1) and the 10 system roles (D8 + mailbox_user, 5.3, compliance_officer, 8.6), with their permissions', async () => {
     expect(seed().status).toBe(0);
     const permissions = await prisma.permission.findMany({ select: { key: true } });
     expect(permissions.map((p) => p.key).sort()).toEqual(PERMISSIONS.map((p) => p.key).sort());
@@ -485,6 +531,12 @@ describe('db:seed', () => {
         .filter((r) => r.permissions.some((p) => p.permission.key === key))
         .map((r) => r.key)
         .sort();
+    // Step ATP-1 (§3.4): tenant threat indicators; platform_admin reads only.
+    expect(holders('threat_intel:manage')).toEqual([
+      'organization_admin',
+      'security_analyst',
+      'super_admin',
+    ]);
     expect(holders('connector:manage')).toEqual([
       'domain_admin',
       'organization_admin',

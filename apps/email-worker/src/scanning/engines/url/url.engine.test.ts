@@ -4,11 +4,14 @@ import { MetricsService } from '@email-gateway/common';
 import { createLogger } from '@email-gateway/logger';
 import {
   resolveUrlSettings,
+  URL_MAPPING_VERSION,
   URL_PLATFORM_DEFAULTS,
   type UrlEffectiveSettings,
 } from '@email-gateway/security-contracts';
 import {
   type FetchResult,
+  type IntelFeedQuery,
+  type IntelFeedRow,
   LocalFeedProvider,
   loadBrands,
   normalizeUrl,
@@ -26,6 +29,7 @@ import {
   type EngineFailure,
   type EngineScanContext,
 } from '../../engine';
+import { IntelMetrics } from '../../intel/intel-lookup';
 import type { PartRead, PartSource } from '../../parts/part-reader';
 import type { RewriteStore } from './rewrite-store';
 import { UrlMetrics } from './url-metrics';
@@ -87,11 +91,23 @@ class FakeStore implements UrlStore {
   attachments: UrlAttachmentRow[] = [];
   urls: StoredUrlRow[] = [];
   domains: string[] = [];
-  feedRows: Array<{ valueSha256: string; severity: string; category: string | null }> = [];
+  /** Indicator rows; tenant rows carry their organization (only that organization sees them). */
+  feedRows: Array<IntelFeedRow & { organizationId: bigint | null }> = [];
   feedError: Error | null = null;
-  readonly feedQuery = (_kind: string, hashes: readonly string[]) => {
+  readonly feedOrganizations: Array<bigint | null> = [];
+  readonly feedQuery: IntelFeedQuery = (kind, hashes, organizationId) => {
+    this.feedOrganizations.push(organizationId);
     if (this.feedError) return Promise.reject(this.feedError);
-    return Promise.resolve(this.feedRows.filter((r) => hashes.includes(r.valueSha256)));
+    return Promise.resolve(
+      this.feedRows
+        .filter(
+          (r) =>
+            r.indicatorType === kind &&
+            hashes.includes(r.valueSha256) &&
+            (r.organizationId === null || r.organizationId === organizationId),
+        )
+        .map(({ organizationId: _org, ...row }) => row),
+    );
   };
 
   constructor(html: string | null) {
@@ -292,6 +308,7 @@ function setup(options: Setup = {}) {
     engineVersion: 'url/1;url-fetch/1;abcdef12;12345678',
     probes: { redis: null, dns: () => Promise.resolve('ok'), mode: 'direct' },
     metrics,
+    intelMetrics: new IntelMetrics(registry, 'url'),
     logger,
     now: () => NOW,
   });
@@ -328,7 +345,7 @@ function ctx(
       open: () => Promise.resolve(Readable.from([eml])),
     },
     settings: resolved.settings satisfies UrlEffectiveSettings,
-    settingsVersion: 'url-map/1;p=000000000000;t=none',
+    settingsVersion: `${URL_MAPPING_VERSION};p=000000000000;t=none`,
     ...extra,
   };
 }
@@ -356,7 +373,7 @@ describe('url engine (step 4.3 U3)', () => {
       engine: 'url',
       outcome: 'malicious',
       engineVersion: 'url/1;url-fetch/1;abcdef12;12345678',
-      mappingVersion: 'url-map/1',
+      mappingVersion: URL_MAPPING_VERSION,
       score: null,
       requiredScore: null,
       action: null,
@@ -771,6 +788,89 @@ describe('url engine failures (U3 failure classes, U10)', () => {
       errorCode: 'timeout',
       retryable: true,
     });
+  });
+});
+
+const feedRow = (
+  value: string,
+  over: Partial<IntelFeedRow> & { organizationId?: bigint | null } = {},
+): IntelFeedRow & { organizationId: bigint | null } => ({
+  id: 1n,
+  scope: 'platform',
+  valueSha256: sha(value),
+  indicatorType: 'domain',
+  severity: 'high',
+  category: 'phishing',
+  confidence: 90,
+  trust: 'high',
+  sourceKind: 'feed',
+  organizationId: null,
+  ...over,
+});
+
+describe('url engine threat intelligence (step ATP-1 TI6, url-map/2)', () => {
+  const html = htmlOf('http://evil-site.test/a');
+  const run = async (rows: Array<IntelFeedRow & { organizationId: bigint | null }>) => {
+    const s = setup({ html });
+    s.store.feedRows = rows;
+    const result = definite(await s.engine.scan(ctx(html), signal()));
+    const row = result.childRows!.urls!.results[0]!;
+    return { s, result, row };
+  };
+
+  it('passes the round organization to the local feed (TI-I3)', async () => {
+    const { s } = await run([]);
+    expect(new Set(s.store.feedOrganizations)).toEqual(new Set([ORG]));
+  });
+
+  it('platform rows of each trust tier map through the gate', async () => {
+    const high = await run([feedRow('evil-site.test', { trust: 'high', confidence: 90 })]);
+    expect(high.row.verdict).toBe('malicious');
+    expect(high.row.reasonCodes).toContain('url.feed_malicious');
+    expect(high.result.result.mappingVersion).toBe('url-map/2');
+    expect(await high.s.registry.metrics()).toMatch(
+      /ti_gate_total\{[^}]*consumer="url"[^}]*gate="malicious"[^}]*scope="platform"[^}]*\} 1/,
+    );
+    // An analyst row (authoritative, 100) behaves exactly as url-map/1 did.
+    const analyst = await run([
+      feedRow('evil-site.test', { trust: 'authoritative', sourceKind: 'analyst', confidence: 100 }),
+    ]);
+    expect(analyst.row.reasonCodes).toContain('url.feed_malicious');
+    // Medium and low trust can never be malicious on their own (B11.24).
+    for (const trust of ['medium', 'low'] as const) {
+      const listed = await run([
+        feedRow('evil-site.test', { trust, confidence: 100, severity: 'critical' }),
+      ]);
+      expect(listed.row.reasonCodes).toContain('url.feed_suspicious');
+      expect(listed.row.reasonCodes).not.toContain('url.feed_malicious');
+      expect(listed.row.verdict).not.toBe('malicious');
+    }
+    // Below the suspicious threshold: informational only.
+    const weak = await run([feedRow('evil-site.test', { trust: 'low', confidence: 20 })]);
+    expect(weak.row.reasonCodes).toContain('url.intel_low_confidence');
+    expect(weak.row.reasonCodes).not.toContain('url.feed_suspicious');
+    expect(weak.row.reasonCodes).not.toContain('url.feed_malicious');
+  });
+
+  it('a tenant indicator affects only its own organization', async () => {
+    const rows = [
+      feedRow('evil-site.test', {
+        scope: 'tenant',
+        trust: null,
+        sourceKind: 'tenant',
+        confidence: 100,
+        organizationId: ORG,
+      }),
+    ];
+    const own = await run(rows);
+    expect(own.row.verdict).toBe('malicious');
+    expect(own.row.reasonCodes).toContain('url.tenant_indicator_malicious');
+    // The same row owned by another organization does not reach this round.
+    const other = await run([{ ...rows[0]!, organizationId: ORG + 1n }]);
+    expect(other.row.reasonCodes).not.toContain('url.tenant_indicator_malicious');
+    expect(other.row.reasonCodes).not.toContain('url.tenant_indicator_suspicious');
+    const low = await run([{ ...rows[0]!, severity: 'medium' }]);
+    expect(low.row.reasonCodes).toContain('url.tenant_indicator_suspicious');
   });
 });
 

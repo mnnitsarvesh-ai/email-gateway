@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@email-gateway/common';
 import { Prisma } from '@email-gateway/database';
-import type { FeedRow, ReputationKind } from '@email-gateway/url-security';
 
 /**
  * Data access of the click-service (U14) through its own MySQL account `gateway_click` on the
  * writer: SELECT on `message_urls`, `url_scan_results`, `url_dynamic_inspections`,
- * `scan_engine_settings`, `threat_indicators`, `domains`; INSERT on `url_click_events` and
- * `message_outbox` — nothing else (the account cannot read `email_messages` or write anywhere
+ * `scan_engine_settings`, `threat_indicators`, `domains`, `threat_intel_generations` and the
+ * columns `(id, trust, enabled, status)` of `threat_intel_sources` (step ATP-1 §3.5); INSERT on
+ * `url_click_events` and `message_outbox` — nothing else (the account cannot read `email_messages` or write anywhere
  * else). Every read whose result decides something selects its identifying columns and is
  * echo-checked (step 4.2 §6 wrong-read mitigation): a mismatch throws `InconsistentReadError`.
  * Writes use `createMany` (a plain INSERT: the account has no SELECT on the written tables).
@@ -94,7 +94,6 @@ export abstract class ClickRepository {
   /** `scan_engine_settings.settings` of engine `url`, or null without an override. */
   abstract tenantUrlSettings(organizationId: bigint): Promise<unknown>;
   abstract activeDomains(organizationId: bigint): Promise<string[]>;
-  abstract feedRows(kind: ReputationKind, hashes: readonly string[]): Promise<FeedRow[]>;
   abstract writeClick(
     event: ClickEventRecord,
     outbox: OutboxRecord,
@@ -242,36 +241,6 @@ export class PrismaClickRepository extends ClickRepository {
    * The platform feed (`org_scope = 0`, not expired), never cached (U6). Rows are checked against
    * the request (kind, platform scope, a requested hash): a shifted read throws (→ provider error).
    */
-  async feedRows(kind: ReputationKind, hashes: readonly string[]): Promise<FeedRow[]> {
-    if (hashes.length === 0) return [];
-    const now = new Date();
-    const rows = await this.prisma.threatIndicator.findMany({
-      where: {
-        orgScope: 0n,
-        indicatorType: kind,
-        valueSha256: { in: [...hashes] },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      },
-      select: {
-        orgScope: true,
-        indicatorType: true,
-        valueSha256: true,
-        severity: true,
-        category: true,
-      },
-    });
-    const requested = new Set(hashes);
-    for (const row of rows) {
-      if (row.orgScope !== 0n || row.indicatorType !== kind || !requested.has(row.valueSha256))
-        throw new InconsistentReadError('threat_indicators');
-    }
-    return rows.map((r) => ({
-      valueSha256: r.valueSha256,
-      severity: r.severity,
-      category: r.category,
-    }));
-  }
-
   /**
    * One interactive transaction: the click event row and its `mail.url.clicked.v1` outbox row
    * (U14 step 7; budget CLICK_DB_TX_TIMEOUT_MS, maxWait 10 s, no socket timeout).

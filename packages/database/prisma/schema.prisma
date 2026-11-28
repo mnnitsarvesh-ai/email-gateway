@@ -494,12 +494,14 @@ enum AttachmentRescanStatus {
   skipped
 }
 
+/// Step ATP-1 (TI2) appends `cidr` (bounded prefixes: IPv4 /16–/31, IPv6 /32–/120 step 8).
 enum IndicatorType {
   ip
   domain
   url
   email
   file_sha256
+  cidr
 }
 
 enum Severity {
@@ -1991,9 +1993,9 @@ model User {
   createdSmtpConnectors        SmtpConnector[]
   createdRecipients            DomainRecipientAddress[]
   updatedScanEngineSettings    ScanEngineSetting[]
-  addedMalwareSignatures       MalwareSignature[]
+  addedMalwareSignatures       MalwareSignature[]          @relation("MalwareSignatureAddedBy")
   requestedAttachmentRescans   AttachmentRescanJob[]
-  addedThreatIndicators        ThreatIndicator[]
+  addedThreatIndicators        ThreatIndicator[]           @relation("ThreatIndicatorAddedBy")
   createdBecExecutives         BecExecutiveProfile[]       @relation("BecExecutiveCreatedBy")
   updatedBecExecutives         BecExecutiveProfile[]       @relation("BecExecutiveUpdatedBy")
   createdBecVendors            BecVendorProfile[]          @relation("BecVendorCreatedBy")
@@ -2026,6 +2028,12 @@ model User {
   createdProviderConnections   ProviderConnection[]        @relation("ProviderConnectionCreatedBy")
   providerConsentStates        ProviderConsentState[]
   aiChatConversations          AiChatConversation[]        @relation("AiChatConversationUser")
+  suppressedThreatIndicators   ThreatIndicator[]           @relation("ThreatIndicatorSuppressedBy")
+  suppressedMalwareSignatures  MalwareSignature[]          @relation("MalwareSignatureSuppressedBy")
+  createdThreatIntelSources    ThreatIntelSource[]         @relation("ThreatIntelSourceCreatedBy")
+  updatedThreatIntelSources    ThreatIntelSource[]         @relation("ThreatIntelSourceUpdatedBy")
+  confirmedThreatIntelLicences ThreatIntelSource[]         @relation("ThreatIntelSourceLicenceConfirmedBy")
+  requestedThreatIntelSyncRuns ThreatIntelSyncRun[]
 
   @@unique([organizationId, email])
   @@index([organizationId, status])
@@ -4205,50 +4213,89 @@ model MessageRiskScore {
   @@map("message_risk_scores")
 }
 
-/// `organization_id` NULL = platform-wide intelligence. Step 4.3 (U6, U16) writes platform rows
-/// only (`organization_id` NULL, `source = 'analyst'`, through the api's threat-indicator routes)
-/// and the URL engine and the click-service read them on every scan and click (never cached).
+/// `organization_id` NULL = platform-wide intelligence; non-NULL = a tenant indicator (step ATP-1
+/// TI4, D9) that influences only its own organization's verdicts. Platform rows come from three
+/// sources: analyst rows (`source = 'analyst'`, `source_id` NULL, trust `authoritative`, written
+/// by the api's threat-indicator routes, step 4.3 U16), feed rows (`source = 'feed:<source_key>'`,
+/// `source_id` set, trust from their `threat_intel_sources` row, written by the intel-worker,
+/// ATP-1 TI3) and tenant rows (`source = 'tenant'`, `source_id` NULL, types url, domain, ip,
+/// cidr). Every lookup (URL engine, click-service, ATO IP enrichment, API lookup, API-mode
+/// clawback sweep) reads active, unexpired rows through `@email-gateway/threat-intel`'s
+/// repository behind a generation-invalidated Redis cache (ADR-0110; MySQL authoritative) and
+/// passes platform rows through the confidence and source-trust gate `evaluateIntelGate`
+/// (ADR-0109): only an analyst row or a `high`-trust source at or above the malicious threshold
+/// can produce a hard block; rows of a disabled or `deleting` source are ignored.
 /// `value` is normalized by `@email-gateway/url-security`: a `url` in its identity form (no
 /// userinfo, no fragment), a `domain` as the ASCII registrable domain or host (never a public
-/// suffix), an `ip` in canonical text form; `value_sha256` is the hex SHA-256 of that value.
+/// suffix), an `ip` in canonical text form, a `cidr` as the network address with host bits zeroed
+/// plus `/len` (bounded prefixes, TI2); `value_sha256` is the hex SHA-256 of that value.
 model ThreatIndicator {
-  id             BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
-  organizationId BigInt?         @map("organization_id") @db.UnsignedBigInt
-  indicatorType  IndicatorType   @map("indicator_type")
-  value          String          @db.VarChar(2048)
-  valueSha256    String          @map("value_sha256") @db.Char(64)
-  /// `feed:<name>`, `org:<id>` or `analyst`. Uniqueness is per tenant scope (`orgScope`), so the
-  /// same source string in two organizations never collides.
-  source         String          @db.VarChar(64)
-  severity       Severity
-  /// 0–100.
-  confidence     Int             @db.UnsignedTinyInt
-  firstSeenAt    DateTime        @map("first_seen_at") @db.DateTime(3)
-  lastSeenAt     DateTime        @map("last_seen_at") @db.DateTime(3)
-  expiresAt      DateTime?       @map("expires_at") @db.DateTime(3)
-  metadata       Json?
+  id                 BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  organizationId     BigInt?              @map("organization_id") @db.UnsignedBigInt
+  indicatorType      IndicatorType        @map("indicator_type")
+  value              String               @db.VarChar(2048)
+  valueSha256        String               @map("value_sha256") @db.Char(64)
+  /// `analyst`, `feed:<source_key>` (with `source_id`) or `tenant` (tenant rows). Uniqueness is
+  /// per tenant scope (`orgScope`), so the same source string in two organizations never collides.
+  source             String               @db.VarChar(64)
+  severity           Severity
+  /// 0–100 as listed (analyst rows 100). The gate uses min(confidence, trust ceiling) (TI5).
+  confidence         Int                  @db.UnsignedTinyInt
+  firstSeenAt        DateTime             @map("first_seen_at") @db.DateTime(3)
+  /// Feed rows: start of the last sync run that listed the row (the removal pass expires rows of
+  /// a complete snapshot not seen in the run). Analyst and tenant rows: creation/update time.
+  lastSeenAt         DateTime             @map("last_seen_at") @db.DateTime(3)
+  expiresAt          DateTime?            @map("expires_at") @db.DateTime(3)
+  metadata           Json?
   /// READ-ONLY, generated by MySQL: `GENERATED ALWAYS AS (IFNULL(organization_id, 0)) VIRTUAL`.
   /// 0 is the platform scope. It puts the tenant in the unique key below; a plain
   /// organization_id would not dedupe platform rows (MySQL treats NULLs as distinct). Never write it.
-  orgScope       BigInt?         @map("org_scope") @db.UnsignedBigInt
-  createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt      DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  orgScope           BigInt?              @map("org_scope") @db.UnsignedBigInt
+  createdAt          DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
   /// The analyst who added the indicator (NULL for feeds, or after the user is deleted).
-  addedByUserId  BigInt?         @map("added_by_user_id") @db.UnsignedBigInt
+  addedByUserId      BigInt?              @map("added_by_user_id") @db.UnsignedBigInt
   /// Why the indicator was added (analyst input; never message content).
-  reason         String?         @db.VarChar(512)
+  reason             String?              @db.VarChar(512)
   /// THREAT_CATEGORIES of @email-gateway/security-contracts; NULL for rows without a category.
-  category       ThreatCategory?
+  category           ThreatCategory?
+  /// Step ATP-1: the feed source of a feed row (FK RESTRICT: a source is deleted only after the
+  /// intel-worker purged its rows); NULL for analyst, sandbox and tenant rows.
+  sourceId           BigInt?              @map("source_id") @db.UnsignedBigInt
+  /// Platform false-positive override (TI13): `suppressed` rows never match. A sync never changes
+  /// it, so a suppressed feed row stays suppressed while the feed keeps listing it.
+  status             ThreatIntelRowStatus @default(active)
+  suppressedAt       DateTime?            @map("suppressed_at") @db.DateTime(3)
+  suppressedByUserId BigInt?              @map("suppressed_by_user_id") @db.UnsignedBigInt
+  /// Operator input (untrusted text; never message content).
+  suppressionReason  String?              @map("suppression_reason") @db.VarChar(512)
+  /// ≤ 20 strings `TI_TAG_PATTERN` (`tlp:green`, `family:<name>`; `campaign:` reserved for ATP-5).
+  tags               Json?
+  /// When the row (re)entered the active set: insert, re-listing after removal or expiry,
+  /// unsuppression, or a rise of its gate result (TI14). Keyset of the API-mode clawback sweep
+  /// `(listed_at, id)`; backfilled from `created_at` by the migration.
+  listedAt           DateTime             @default(now()) @map("listed_at") @db.DateTime(3)
+  /// Sightings (TI12): matches aggregated in Redis hour buckets, flushed by the intel-worker.
+  hitCount           Int                  @default(0) @map("hit_count") @db.UnsignedInt
+  lastHitAt          DateTime?            @map("last_hit_at") @db.DateTime(3)
+  /// The feed's own id of the entry (STIX object id, MISP attribute uuid) for revocations.
+  externalId         String?              @map("external_id") @db.VarChar(128)
 
-  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  addedBy      User?         @relation(fields: [addedByUserId], references: [id], onDelete: SetNull)
+  organization Organization?      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  addedBy      User?              @relation("ThreatIndicatorAddedBy", fields: [addedByUserId], references: [id], onDelete: SetNull)
+  intelSource  ThreatIntelSource? @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  suppressedBy User?              @relation("ThreatIndicatorSuppressedBy", fields: [suppressedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([orgScope, source, indicatorType, valueSha256])
   @@index([indicatorType, valueSha256])
   @@index([organizationId, indicatorType])
   @@index([source, createdAt])
-  /// Step API-3 (C2.2): keyset cursor of the mailbox-worker threat-intelligence sweep.
-  @@index([createdAt, id])
+  /// Step ATP-1: removal pass of a source (rows not seen in the run) and revocations.
+  @@index([sourceId, lastSeenAt])
+  @@index([sourceId, externalId])
+  /// Step ATP-1 (TI14): keyset cursor of the mailbox-worker threat-intelligence sweep (replaces
+  /// the step API-3 `(created_at, id)` index).
+  @@index([listedAt, id])
   @@map("threat_indicators")
 }
 
@@ -4310,33 +4357,68 @@ model UrlReputation {
 }
 
 /// Platform catalog of known-threat file hashes (step 4.2 A17), platform-wide by design (never
-/// tenant-scoped). Written by the api's threat-hash routes (`source = 'analyst'`); `feed:<name>`
-/// (future feeds) and `sandbox` (step 4.6) are the other sources. Read by the attachment engine
-/// on every scan (never cached). Delete is a hard delete (the audit log keeps the before-image).
+/// tenant-scoped, ATP1-4). Since step ATP-1 one row per (hash, source): `analyst` (the api's
+/// threat-hash routes, confidence 100, trust `authoritative`), `sandbox` (step 4.6 publishing,
+/// confidence 90, trust `high`) and `feed:<source_key>` (the intel-worker, `source_id` set, trust
+/// from the source). Read by the attachment engine through `@email-gateway/threat-intel`'s
+/// repository behind a generation-invalidated cache (ADR-0110); the aggregated best row per hash
+/// passes the confidence and source-trust gate (`attachment-map/2`, ADR-0109). Suppressed rows,
+/// expired rows and rows of a disabled or `deleting` source never match. Delete of an analyst row
+/// is a hard delete (the audit log keeps the before-image). D13 extension point: rule feeds plug
+/// in later as new source formats (rules in `yara_rules`), no column here.
 model MalwareSignature {
-  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  sha256        String    @unique @db.Char(64)
-  md5           String?   @db.Char(32)
-  family        String?   @db.VarChar(128)
-  severity      Severity
-  /// `analyst`, `feed:<name>` or `sandbox`.
-  source        String    @db.VarChar(64)
-  firstSeenAt   DateTime  @map("first_seen_at") @db.DateTime(3)
-  lastSeenAt    DateTime  @map("last_seen_at") @db.DateTime(3)
-  createdAt     DateTime  @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  id                 BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  sha256             String               @db.Char(64)
+  md5                String?              @db.Char(32)
+  family             String?              @db.VarChar(128)
+  severity           Severity
+  /// `analyst`, `feed:<source_key>` or `sandbox`.
+  source             String               @db.VarChar(64)
+  firstSeenAt        DateTime             @map("first_seen_at") @db.DateTime(3)
+  /// Feed rows: start of the last sync run that listed the row; other rows: creation/update time.
+  lastSeenAt         DateTime             @map("last_seen_at") @db.DateTime(3)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
   /// The analyst who added the hash (NULL for feeds and the sandbox, or after the user is deleted).
-  addedByUserId BigInt?   @map("added_by_user_id") @db.UnsignedBigInt
+  addedByUserId      BigInt?              @map("added_by_user_id") @db.UnsignedBigInt
   /// Why the hash was added (analyst input; no file content).
-  reason        String?   @db.VarChar(512)
+  reason             String?              @db.VarChar(512)
   /// The lookup ignores the row after this instant; NULL = no expiry.
-  expiresAt     DateTime? @map("expires_at") @db.DateTime(3)
+  expiresAt          DateTime?            @map("expires_at") @db.DateTime(3)
+  /// Step ATP-1: 0–100 (analyst 100, sandbox 90 — backfilled by the migration, ATP1-19).
+  confidence         Int                  @default(100) @db.UnsignedTinyInt
+  /// The feed source of a feed row (FK RESTRICT); NULL for analyst and sandbox rows.
+  sourceId           BigInt?              @map("source_id") @db.UnsignedBigInt
+  /// Platform false-positive override (TI13); a sync never changes it.
+  status             ThreatIntelRowStatus @default(active)
+  suppressedAt       DateTime?            @map("suppressed_at") @db.DateTime(3)
+  suppressedByUserId BigInt?              @map("suppressed_by_user_id") @db.UnsignedBigInt
+  /// Operator input (untrusted text; no file content).
+  suppressionReason  String?              @map("suppression_reason") @db.VarChar(512)
+  /// ≤ 20 strings `TI_TAG_PATTERN`.
+  tags               Json?
+  /// When the row (re)entered the active set (TI14); sweep keyset; backfilled from `created_at`.
+  listedAt           DateTime             @default(now()) @map("listed_at") @db.DateTime(3)
+  /// Sightings (TI12).
+  hitCount           Int                  @default(0) @map("hit_count") @db.UnsignedInt
+  lastHitAt          DateTime?            @map("last_hit_at") @db.DateTime(3)
+  /// The feed's own id of the entry (STIX object id, MISP attribute uuid) for revocations.
+  externalId         String?              @map("external_id") @db.VarChar(128)
 
-  addedBy User? @relation(fields: [addedByUserId], references: [id], onDelete: SetNull)
+  addedBy      User?              @relation("MalwareSignatureAddedBy", fields: [addedByUserId], references: [id], onDelete: SetNull)
+  intelSource  ThreatIntelSource? @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  suppressedBy User?              @relation("MalwareSignatureSuppressedBy", fields: [suppressedByUserId], references: [id], onDelete: SetNull)
 
+  /// Step ATP-1: one row per (hash, source) (replaces UNIQUE (sha256)); its prefix serves the
+  /// `sha256 IN (…)` lookup.
+  @@unique([sha256, source])
   @@index([source, createdAt])
-  /// Step API-3 (C2.2): keyset cursor of the mailbox-worker threat-intelligence sweep.
-  @@index([createdAt, id])
+  /// Step ATP-1: removal pass of a source and revocations.
+  @@index([sourceId, lastSeenAt])
+  @@index([sourceId, externalId])
+  /// Step ATP-1 (TI14): keyset cursor of the mailbox-worker threat-intelligence sweep (replaces
+  /// the step API-3 `(created_at, id)` index).
+  @@index([listedAt, id])
   @@map("malware_signatures")
 }
 
@@ -9966,4 +10048,232 @@ model ApiModeDomainSetting {
   @@index([organizationId])
   @@index([scopeRecomputeRequestedAt])
   @@map("api_mode_domain_settings")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step ATP-1: threat intelligence platform (docs/plan/steps/39-atp-threat-intelligence.md §3;
+// ADR-0108, ADR-0109, ADR-0110). Three tables, none partitioned, all platform-level (no
+// `organization_id` foreign key): feed sources registered by platform administrators (D2: every
+// source disabled by default, enabled only after a recorded licence confirmation; nothing seeded),
+// their sync runs, and the cache generations of the indicator lookup path. Feed entries land in
+// the existing `threat_indicators` / `malware_signatures` (with `source_id`). Writers: the api
+// (sources, credentials, licence confirmation, enable/disable, sync requests, generation bumps of
+// analyst, tenant and suppression changes) and the intel-worker (account `gateway_intel`: sync
+// runs, indicator upserts, source run state, maintenance). The click-service reads only
+// `threat_intel_generations` and the columns (id, trust, enabled, status) of the sources. No
+// message content; source credentials are AES-256-GCM ciphertext (TI11).
+// ---------------------------------------------------------------------------------------------
+
+/// Feed format of a threat-intelligence source (TI10; `TI_SOURCE_FORMATS`). Append-only; D13 rule
+/// feeds (`yara_bundle`, `clamav_db`) would be appended later.
+enum ThreatIntelSourceFormat {
+  plain_list
+  csv
+  json
+  stix_taxii
+  misp_feed
+}
+
+/// How the intel-worker authenticates to a source (`TI_AUTH_KINDS`). Append-only.
+enum ThreatIntelAuthKind {
+  none
+  header
+  basic
+  bearer
+}
+
+/// Trust tier (`TI_TRUST_TIERS`, TI5): ceilings 100 / 90 / 70 / 50. `authoritative` is reserved
+/// for the built-in analyst source (the api refuses it for feeds). Append-only.
+enum ThreatIntelTrust {
+  authoritative
+  high
+  medium
+  low
+}
+
+/// Removal of entries a source no longer lists (`TI_REMOVAL_MODES`, TI3). Append-only.
+enum ThreatIntelRemovalMode {
+  expire_missing
+  keep_until_expiry
+}
+
+/// Lifecycle of a source: `deleting` = the intel-worker purges its rows, then the source.
+enum ThreatIntelSourceStatus {
+  active
+  deleting
+}
+
+/// What started a sync run (`TI_SYNC_TRIGGERS`). Append-only.
+enum ThreatIntelSyncTrigger {
+  schedule
+  manual
+  retry
+}
+
+/// Outcome of a sync run (`TI_SYNC_STATUSES`, TI3). Append-only.
+enum ThreatIntelSyncStatus {
+  running
+  succeeded
+  partial
+  failed
+  cancelled
+}
+
+/// Status of an indicator or hash row (`TI_INDICATOR_STATUSES`, TI13). Append-only.
+enum ThreatIntelRowStatus {
+  active
+  suppressed
+}
+
+/// A platform threat-intelligence source (TI1, TI3, TI5; ADR-0108). `source_key` is immutable;
+/// its rows carry `source = 'feed:<source_key>'`. `config` is the strict `ti-source-config/1`
+/// document of the format. Licence gate (D2, TI-I5): `enabled = true` requires
+/// `licence_confirmed_at` with `licence_terms_sha256` = SHA-256 of
+/// `licence_name \n licence_url \n terms_note`; changing any of the three clears the confirmation
+/// and disables the source in the same update. `credential_ciphertext` (`v1.<kid>.<iv>.<tag>.<ct>`,
+/// AAD `threat-intel-credential:v1:<public_id>:<credential_version>`) is encrypted by the api and
+/// decrypted only by the intel-worker; never returned, never readable by the click account
+/// (column grants). `version` is the CAS counter of PATCH. Run state (`next_run_at`,
+/// `sync_requested_at`, `last_*`, `consecutive_failures`, `sync_cursor`,
+/// `active_indicator_count`) is written by the intel-worker. Platform data (no organization).
+model ThreatIntelSource {
+  id                       BigInt                  @id @default(autoincrement()) @db.UnsignedBigInt
+  publicId                 String                  @unique @default(uuid(7)) @map("public_id") @db.Char(36)
+  /// `^[a-z0-9][a-z0-9-]{1,39}$`, immutable.
+  sourceKey                String                  @unique @map("source_key") @db.VarChar(40)
+  displayName              String                  @map("display_name") @db.VarChar(128)
+  description              String?                 @db.VarChar(1000)
+  format                   ThreatIntelSourceFormat
+  /// `https` only (TEST-ONLY `http` seam TI_ALLOW_HTTP_SOURCES in local/ci).
+  url                      String                  @db.VarChar(2048)
+  /// `ti-source-config/1` of the format, validated by `@email-gateway/threat-intel`.
+  config                   Json
+  authKind                 ThreatIntelAuthKind     @default(none) @map("auth_kind")
+  /// Header name for `auth_kind = header` (`^[A-Za-z][A-Za-z0-9-]{0,63}$`, never Host,
+  /// Content-Length, Cookie, Proxy-*, hop-by-hop names).
+  authHeaderName           String?                 @map("auth_header_name") @db.VarChar(64)
+  /// AES-256-GCM ciphertext of the credential document (TI11); never selected outside the
+  /// intel-worker's decryption and the api's write.
+  credentialCiphertext     String?                 @map("credential_ciphertext") @db.Text
+  /// `k` + 7 hex of SHA-256(key) (ADR-0077 construction).
+  credentialKeyId          String?                 @map("credential_key_id") @db.VarChar(8)
+  /// AAD component; incremented by every credential replacement.
+  credentialVersion        Int                     @default(0) @map("credential_version") @db.UnsignedInt
+  credentialSetAt          DateTime?               @map("credential_set_at") @db.DateTime(3)
+  /// Feeds `high` at most (TI5; ATP1-1 default `low` = at most suspicious).
+  trust                    ThreatIntelTrust        @default(low)
+  /// Confidence of entries without their own (0–100).
+  defaultConfidence        Int                     @default(50) @map("default_confidence") @db.UnsignedTinyInt
+  defaultSeverity          Severity                @default(medium) @map("default_severity")
+  defaultCategory          ThreatCategory?         @map("default_category")
+  /// Expiry of entries without their own; NULL = until removed.
+  defaultTtlDays           Int?                    @map("default_ttl_days") @db.UnsignedSmallInt
+  /// `expire_missing` for snapshot formats, `keep_until_expiry` for TAXII and MISP (set by the api).
+  removalMode              ThreatIntelRemovalMode  @map("removal_mode")
+  /// 15–10 080.
+  scheduleMinutes          Int                     @default(360) @map("schedule_minutes") @db.UnsignedInt
+  /// D2: off by default; on only with a current licence confirmation.
+  enabled                  Boolean                 @default(false)
+  status                   ThreatIntelSourceStatus @default(active)
+  /// TI16: the source's gated domains may enter the optional Rspamd host map.
+  rspamdExport             Boolean                 @default(false) @map("rspamd_export")
+  licenceName              String?                 @map("licence_name") @db.VarChar(128)
+  licenceUrl               String?                 @map("licence_url") @db.VarChar(2048)
+  /// The operator's licence/terms notes (untrusted text).
+  termsNote                String?                 @map("terms_note") @db.VarChar(2000)
+  licenceConfirmedAt       DateTime?               @map("licence_confirmed_at") @db.DateTime(3)
+  licenceConfirmedByUserId BigInt?                 @map("licence_confirmed_by_user_id") @db.UnsignedBigInt
+  licenceTermsSha256       String?                 @map("licence_terms_sha256") @db.Char(64)
+  /// `{ addedAfter?, mispTimestamp?, etag?, lastModified? }` (bounded); advanced only on success.
+  syncCursor               Json?                   @map("sync_cursor")
+  nextRunAt                DateTime?               @map("next_run_at") @db.DateTime(3)
+  /// "Sync now" (api); cleared by the intel-worker when the run starts.
+  syncRequestedAt          DateTime?               @map("sync_requested_at") @db.DateTime(3)
+  /// threat_intel_sync_runs.id of the latest run (no FK).
+  lastRunId                BigInt?                 @map("last_run_id") @db.UnsignedBigInt
+  lastSuccessAt            DateTime?               @map("last_success_at") @db.DateTime(3)
+  lastFailureAt            DateTime?               @map("last_failure_at") @db.DateTime(3)
+  consecutiveFailures      Int                     @default(0) @map("consecutive_failures") @db.UnsignedSmallInt
+  /// `TI_SYNC_ERROR_CODES`.
+  lastErrorCode            String?                 @map("last_error_code") @db.VarChar(64)
+  /// Active rows of the source after its latest run.
+  activeIndicatorCount     Int                     @default(0) @map("active_indicator_count") @db.UnsignedInt
+  /// Compare-and-set counter of PATCH.
+  version                  Int                     @default(1) @db.UnsignedInt
+  createdByUserId          BigInt?                 @map("created_by_user_id") @db.UnsignedBigInt
+  updatedByUserId          BigInt?                 @map("updated_by_user_id") @db.UnsignedBigInt
+  createdAt                DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt                DateTime                @updatedAt @map("updated_at") @db.DateTime(3)
+
+  licenceConfirmedBy User? @relation("ThreatIntelSourceLicenceConfirmedBy", fields: [licenceConfirmedByUserId], references: [id], onDelete: SetNull)
+  createdBy          User? @relation("ThreatIntelSourceCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedBy          User? @relation("ThreatIntelSourceUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  syncRuns   ThreatIntelSyncRun[]
+  indicators ThreatIndicator[]
+  signatures MalwareSignature[]
+
+  /// The scheduler's due-source scan.
+  @@index([enabled, status, nextRunAt])
+  @@map("threat_intel_sources")
+}
+
+/// One sync run of a source (TI3), written by the intel-worker: `running` → `succeeded` |
+/// `partial` (limits or the mass-removal guard; rows written stay, no removals) | `failed` (no
+/// removals, no cursor advance) | `cancelled` (source disabled or deleted during the run); runs
+/// still `running` after TI_RUN_STALE_MINUTES become `failed` / `worker_lost`. Counters per
+/// outcome; `rejected_by_reason` = map of `TI_REJECT_REASONS` → count (≤ 20 keys); `warnings` =
+/// array of `TI_SYNC_WARNING_CODES` (≤ 10). Deleted with the source (CASCADE) and after
+/// TI_SYNC_RUN_RETENTION_DAYS (90) by the intel-worker maintenance. No feed content.
+model ThreatIntelSyncRun {
+  id                BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  sourceId          BigInt                 @map("source_id") @db.UnsignedBigInt
+  trigger           ThreatIntelSyncTrigger
+  /// The platform user of a manual run (NULL for scheduled runs or after the user is deleted).
+  requestedByUserId BigInt?                @map("requested_by_user_id") @db.UnsignedBigInt
+  status            ThreatIntelSyncStatus
+  startedAt         DateTime               @map("started_at") @db.DateTime(3)
+  finishedAt        DateTime?              @map("finished_at") @db.DateTime(3)
+  durationMs        Int?                   @map("duration_ms") @db.UnsignedInt
+  httpStatus        Int?                   @map("http_status") @db.UnsignedSmallInt
+  bytesDownloaded   BigInt                 @default(0) @map("bytes_downloaded") @db.UnsignedBigInt
+  pages             Int                    @default(0) @db.UnsignedInt
+  entriesTotal      Int                    @default(0) @map("entries_total") @db.UnsignedInt
+  entriesAccepted   Int                    @default(0) @map("entries_accepted") @db.UnsignedInt
+  entriesRejected   Int                    @default(0) @map("entries_rejected") @db.UnsignedInt
+  inserted          Int                    @default(0) @db.UnsignedInt
+  updated           Int                    @default(0) @db.UnsignedInt
+  unchanged         Int                    @default(0) @db.UnsignedInt
+  reactivated       Int                    @default(0) @db.UnsignedInt
+  removed           Int                    @default(0) @db.UnsignedInt
+  rejectedByReason  Json?                  @map("rejected_by_reason")
+  /// `TI_SYNC_ERROR_CODES`.
+  errorCode         String?                @map("error_code") @db.VarChar(64)
+  warnings          Json?
+  createdAt         DateTime               @default(now()) @map("created_at") @db.DateTime(3)
+
+  source      ThreatIntelSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  requestedBy User?             @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([sourceId, startedAt])
+  @@index([startedAt])
+  @@index([status, startedAt])
+  @@map("threat_intel_sync_runs")
+}
+
+/// Cache generations of the indicator lookup path (TI9, ADR-0110). `scope_key` = `platform` or
+/// `org:<id>` (tenant indicators). Every writer bumps the generation in the same transaction as
+/// its change (`INSERT … ON DUPLICATE KEY UPDATE generation = generation + 1`), so the next
+/// lookup after the in-process memo (≤ TI_GENERATION_MEMO_MS) reads a new Redis key space; an
+/// invalidation can never be lost after a commit. An organization without a row has no tenant
+/// indicators (its tenant query is skipped). `organization_id` is a plain column (no FK; deleted
+/// by the threat-intel organization purge). The migration inserts ('platform', NULL, 1).
+model ThreatIntelGeneration {
+  scopeKey       String   @id @map("scope_key") @db.VarChar(32)
+  organizationId BigInt?  @map("organization_id") @db.UnsignedBigInt
+  generation     BigInt   @db.UnsignedBigInt
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([organizationId])
+  @@map("threat_intel_generations")
 }

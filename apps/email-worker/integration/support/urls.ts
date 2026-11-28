@@ -22,6 +22,7 @@ import {
   chainCacheKey,
   dynamicCacheKey,
   FETCHER_VERSION,
+  normalizeCidr,
   normalizeIndicator,
   normalizeUrl,
 } from '@email-gateway/url-security';
@@ -41,6 +42,7 @@ import type { ScanTriggerPayload } from '../../src/scanning/round-service';
 import { ScanMetrics } from '../../src/scanning/scan-metrics';
 import { createRoundService, createScanInfrastructure } from '../../src/scanning/scanning.module';
 import { requireEnv, silentLogger, workerConfig } from './fixtures';
+import { type FixtureTrust, IntelFixtures } from './intel';
 import type { ScanFixtures, ScanMessage } from './scan';
 
 const REPO_ROOT = resolve(__dirname, '../../../..');
@@ -104,17 +106,18 @@ export interface UrlState {
 /**
  * URL fixtures on top of the scan fixtures (step 4.3 §9 package integration): messages parsed
  * by the real MIME stage (bodies and parts in MinIO, parse rows as step 3.1 writes them),
- * platform threat indicators of the run (source `it-url-<suffix>`), URL settings, and the
- * cleanup of every row, object and cache entry the url engine writes for the run.
+ * threat indicators of the run (step ATP-1: feed sources `it-ti-url-<suffix>-<trust>`, analyst
+ * and tenant rows through `IntelFixtures`, each write with its generation bump), URL settings,
+ * and the cleanup of every row, object and cache entry the url engine writes for the run.
  */
 export class UrlFixtures {
-  readonly source: string;
   readonly redis = new RedisService({ url: requireEnv('REDIS_URL') });
+  readonly intel: IntelFixtures;
   private readonly cacheKeys = new Set<string>();
   private readonly mimeConsumer: string;
 
   constructor(readonly fx: ScanFixtures) {
-    this.source = `it-url-${fx.suffix}`;
+    this.intel = new IntelFixtures(fx.prisma, `url-${fx.suffix}`);
     this.mimeConsumer = fx.consumer('mime');
   }
 
@@ -179,36 +182,46 @@ export class UrlFixtures {
     return message;
   }
 
-  /** A platform indicator (`organization_id` NULL), value normalized as the api does (U16). */
+  /**
+   * An indicator, value normalized as the api does (U16). Default: a platform row of the run's
+   * `high`-trust feed source at confidence 90 (gate `malicious` for high/critical, as the
+   * analyst rows of step 4.3 were); `trust` / `confidence` select another tier, `organizationId`
+   * makes it that organization's tenant indicator.
+   */
   async indicator(
-    type: 'url' | 'domain' | 'ip',
+    type: 'url' | 'domain' | 'ip' | 'cidr',
     raw: string,
     severity: 'low' | 'medium' | 'high' | 'critical' = 'high',
     category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' = 'phishing',
+    options: { trust?: FixtureTrust; confidence?: number; organizationId?: bigint } = {},
   ): Promise<bigint> {
-    const normalized = normalizeIndicator(type, raw);
-    if (!normalized.ok) throw new Error(`invalid indicator (${normalized.code})`);
-    const now = new Date();
-    const row = await this.prisma.threatIndicator.create({
-      data: {
-        indicatorType: type,
-        value: normalized.value,
-        valueSha256: normalized.valueSha256,
-        source: this.source,
-        severity,
-        category,
-        confidence: 90,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        reason: 'url engine integration test',
-      },
-      select: { id: true },
+    let value: string;
+    let valueSha256: string;
+    if (type === 'cidr') {
+      const cidr = normalizeCidr(raw);
+      if (!cidr.ok || cidr.type !== 'cidr') throw new Error('invalid cidr indicator');
+      value = cidr.value;
+      valueSha256 = cidr.valueSha256;
+    } else {
+      const normalized = normalizeIndicator(type, raw);
+      if (!normalized.ok) throw new Error(`invalid indicator (${normalized.code})`);
+      value = normalized.value;
+      valueSha256 = normalized.valueSha256;
+    }
+    return this.intel.indicator({
+      type,
+      value,
+      valueSha256,
+      severity,
+      category,
+      ...(options.confidence !== undefined ? { confidence: options.confidence } : {}),
+      ...(options.trust !== undefined ? { trust: options.trust } : {}),
+      ...(options.organizationId !== undefined ? { organizationId: options.organizationId } : {}),
     });
-    return row.id;
   }
 
   async removeIndicator(id: bigint): Promise<void> {
-    await this.prisma.threatIndicator.deleteMany({ where: { id, source: this.source } });
+    await this.intel.removeIndicator(id);
   }
 
   async settings(organizationId: bigint, value: Record<string, unknown>): Promise<void> {
@@ -364,7 +377,7 @@ export class UrlFixtures {
         await this.prisma.emailMessageParse.deleteMany({ where });
         await this.prisma.domain.deleteMany({ where });
       }
-      await this.prisma.threatIndicator.deleteMany({ where: { source: this.source } });
+      await this.intel.cleanup();
       if (this.cacheKeys.size > 0) await this.redis.client.unlink(...this.cacheKeys);
     } finally {
       await this.redis.onModuleDestroy();

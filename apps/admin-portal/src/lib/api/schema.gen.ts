@@ -5441,13 +5441,13 @@ export interface paths {
     };
     /**
      * List the known-threat file hashes
-     * @description The platform catalog the attachment engine consults on every scan (never cached), newest first, cursor-paginated, optionally one `source` (`analyst`, `sandbox`, `feed:<name>`) or one `sha256`. From the read replica: a hash added a moment ago may not be listed yet. 60 calls per caller per minute (shared by the catalog routes).
+     * @description The platform catalog the attachment engine consults, one row per (hash, source), newest first, cursor-paginated, optionally one `source` (`analyst`, `sandbox`, `feed:<key>`), one `sha256`, one feed source (`sourceId`) or one `status`. Every row shows its confidence, trust, effective confidence and gate (step ATP-1 TI5, TI7). From the read replica: a hash added a moment ago may not be listed yet. 60 calls per caller per minute (shared by the catalog routes).
      */
     get: operations['ThreatHashesController_list_v1'];
     put?: never;
     /**
      * Add a known-threat file hash
-     * @description Adds a SHA-256 (lower-case hex) with its severity, optional MD5 and family, the reason and an optional future `expiresAt`. `source` is `analyst`, the caller is recorded, first/last seen are now. Applies to the next scan of every organization: `high`/`critical` make an attachment `malicious` (`malware.known_hash`), `low`/`medium` `suspicious` (`hash.known_suspicious`). Audited as `threat_hash.added` (hash and metadata, never content). `409 hash_exists` when the hash is listed already.
+     * @description Adds the analyst row of a SHA-256 (lower-case hex) with its severity, optional confidence (default 100), MD5, family, tags, the reason and an optional future `expiresAt`. `source` is `analyst` (trust `authoritative`), the caller is recorded, first/last seen are now; the platform cache generation is bumped in the same transaction. The gate decides (TI5, `attachment-map/2`): `high`/`critical` at or above TI_MALICIOUS_MIN_CONFIDENCE make an attachment `malicious` (`malware.known_hash`), otherwise `suspicious` (`hash.known_suspicious`) or informational (`hash.intel_low_confidence`). Audited as `threat_hash.added` (hash and metadata, never content). `409 hash_exists` only when an analyst row of the hash exists (feed and sandbox rows are separate rows).
      */
     post: operations['ThreatHashesController_add_v1'];
     delete?: never;
@@ -5468,9 +5468,49 @@ export interface paths {
     post?: never;
     /**
      * Remove a known-threat file hash
-     * @description Deletes the hash from the catalog (the next scan no longer matches it). `reason` is required. Audited as `threat_hash.removed` with the entry as it was (before-image).
+     * @description Deletes the **analyst** row of the hash (platform cache generation bumped). Only feed or sandbox rows → `409 ti_hash_feed_managed` (suppress them); no row → `404`. `reason` is required. Audited as `threat_hash.removed` with the entry as it was (before-image).
      */
     delete: operations['ThreatHashesController_remove_v1'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-hashes/{sha256}/sources/{source}/suppress': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Suppress one source’s row of a known-threat hash (false positive)
+     * @description Step ATP-1 TI13: the (hash, source) row stops matching at once (platform cache generation bumped); a feed that keeps listing it never undoes the suppression. `source` is URL-encoded (`feed%3Aabc`). `reason` is required. A row already suppressed is returned unchanged. Audited as `threat_hash.suppressed`. Requires an Idempotency-Key.
+     */
+    post: operations['ThreatHashesController_suppress_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-hashes/{sha256}/sources/{source}/unsuppress': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Unsuppress one source’s row of a known-threat hash
+     * @description Step ATP-1 TI13: the (hash, source) row matches again (platform cache generation bumped; `listedAt` becomes now). `reason` is required. An active row is returned unchanged. Audited as `threat_hash.unsuppressed`. Requires an Idempotency-Key.
+     */
+    post: operations['ThreatHashesController_unsuppress_v1'];
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -5484,14 +5524,14 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List the platform threat indicators (URLs, domains, IPs)
-     * @description The platform catalog the URL engine and the click-service consult on every scan and click (never cached), newest first, cursor-paginated, optionally one `type`, one `source` (`analyst`, `feed:<name>`) or one `value` (normalized like a new indicator; requires `type`). From the read replica: an indicator added a moment ago may not be listed yet. 60 calls per caller per minute (shared by the catalog routes).
+     * List the platform threat indicators (URLs, domains, IPs, networks)
+     * @description The platform rows the URL engine, the click-service, the ATO enrichment and the API-mode sweep consult (analysts and feed sources; tenant indicators are never listed), newest first, cursor-paginated, optionally one `type`, one `source` (`analyst`, `feed:<key>`), one `value` (normalized like a new indicator; requires `type`), one feed source (`sourceId`), one `status` or a `minConfidence`. Every row shows its trust, effective confidence and gate (step ATP-1 TI5). From the read replica: an indicator added a moment ago may not be listed yet. 60 calls per caller per minute (shared by the catalog routes).
      */
     get: operations['ThreatIndicatorsController_list_v1'];
     put?: never;
     /**
      * Add a platform threat indicator
-     * @description Adds a URL, domain or IP address with its severity, category, the reason and an optional future `expiresAt`. The value is normalized by `@email-gateway/url-security`: a URL in its identity form (no userinfo, no fragment; matched exactly), a domain as lower-case ASCII (IDN as A-labels; matches the host and every subdomain; a public suffix is refused), an IP address canonical. `source` is `analyst`, the caller is recorded. Applies to the next scan and the next click of every organization: `high`/`critical` → `malicious` (`url.feed_malicious`), `low`/`medium` → `suspicious` (`url.feed_suspicious`). Audited as `threat_indicator.added`. `409 indicator_exists` when the normalized value is listed already.
+     * @description Adds a URL, domain, IP address or network with its severity, category, the reason, optional tags and an optional future `expiresAt`. The value is normalized by `@email-gateway/url-security`: a URL in its identity form (no userinfo, no fragment; matched exactly), a domain as lower-case ASCII (IDN as A-labels; matches the host and every subdomain; a public suffix is refused), an IP address canonical, a `cidr` as its network address (IPv4 /16–/31, IPv6 /32–/120 in steps of 8; a /32 or /128 is stored as `ip`). `source` is `analyst` (trust `authoritative`, confidence 100), the caller is recorded. The platform cache generation is bumped in the same transaction, so the change applies within about a second to the next scan and click of every organization: `high`/`critical` → gate `malicious` (`url.feed_malicious`), `low`/`medium` → `suspicious` (`url.feed_suspicious`). Audited as `threat_indicator.added`. `409 indicator_exists` when the normalized value is an analyst row already.
      */
     post: operations['ThreatIndicatorsController_add_v1'];
     delete?: never;
@@ -5516,9 +5556,265 @@ export interface paths {
     post?: never;
     /**
      * Remove a platform threat indicator
-     * @description Deletes the indicator (the next scan and click no longer match it). `reason` is required. Audited as `threat_indicator.removed` with the indicator as it was (before-image).
+     * @description Deletes an **analyst** indicator (the next scan and click no longer match it; platform cache generation bumped). Feed rows come back with the next sync: `409 ti_indicator_feed_managed`, suppress them instead. `reason` is required. Audited as `threat_indicator.removed` with the indicator as it was (before-image).
      */
     delete: operations['ThreatIndicatorsController_remove_v1'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-indicators/{id}/suppress': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Suppress a platform threat indicator (false positive)
+     * @description Step ATP-1 TI13: the row (analyst or feed) stops matching at once (platform cache generation bumped in the same transaction); a feed that keeps listing it never undoes the suppression (its `lastSeenAt` still advances). `reason` is required. A row already suppressed is returned unchanged. Audited as `threat_indicator.suppressed`. Requires an Idempotency-Key.
+     */
+    post: operations['ThreatIndicatorsController_suppress_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-indicators/{id}/unsuppress': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Unsuppress a platform threat indicator
+     * @description Step ATP-1 TI13: the row matches again (platform cache generation bumped; `listedAt` becomes now, so the API-mode clawback sweep evaluates it again). `reason` is required. An active row is returned unchanged. Audited as `threat_indicator.unsuppressed`. Requires an Idempotency-Key.
+     */
+    post: operations['ThreatIndicatorsController_unsuppress_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search a value across every platform threat-intelligence source
+     * @description Normalizes `value` like the engines (a domain also finds rows of its parent domains, an IP the networks covering it) and returns every platform row listing it — indicators and hashes, every source, every status, expired included — with source name and kind, trust, severity, category, stored and effective confidence, gate, status, whether the engines use it (`matching`), dates, sightings and tags; plus the deciding gate over the matching rows, the display-only reputation score and the number of sources. Tenant indicators are never read. Audited `threat_intel.searched` (the value’s SHA-256 only). From the read replica.
+     */
+    get: operations['ThreatIntelSearchController_search_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the threat-intelligence sources
+     * @description Every feed source, newest first (signed v1 cursor; filters `enabled`, `format`), with its health (`lastSuccessAt`, `consecutiveFailures`, `stale`, `activeIndicatorCount`, `lastRun`) and licence state. Credentials are never returned (`hasCredential` only). From the read replica.
+     */
+    get: operations['ThreatIntelSourcesController_list_v1'];
+    put?: never;
+    /**
+     * Create a threat-intelligence source (always disabled)
+     * @description Registers a feed (plain list, CSV, JSON, STIX 2.1 / TAXII 2.1, MISP feed): `https://` URL without userinfo, a `ti-source-config/1` document valid for the format, trust (`low` by default, `high` at most), defaults, schedule (15–10 080 minutes), removal mode and licence fields. The source is created `enabled: false` (D2): record the licence confirmation, then enable it. An optional write-only `credential` is encrypted with AES-256-GCM bound to the new source (version 1); the request fingerprint of the Idempotency-Key is an HMAC of it and the stored response never contains it (ADR-0057 redacted replay). `409 ti_source_exists` for a taken `sourceKey`. Audited `threat_intel_source.created` (no credential, no licence text, the URL host only). Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    post: operations['ThreatIntelSourcesController_create_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get a threat-intelligence source
+     * @description The source with health, licence state (`licence.termsSha256` is what a confirmation must send) and the last run. Never the credential. From the read replica.
+     */
+    get: operations['ThreatIntelSourcesController_get_v1'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete a threat-intelligence source
+     * @description Only a disabled source (`409 ti_source_enabled`): `status` becomes `deleting` and the intel-worker deletes its indicators and hashes in batches, then the source and its runs. A source already deleting is returned unchanged. Audited `threat_intel_source.deletion_requested`. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    delete: operations['ThreatIntelSourcesController_remove_v1'];
+    options?: never;
+    head?: never;
+    /**
+     * Change a threat-intelligence source
+     * @description Changes the URL, config (validated for the format), trust (`high` at most: a high-trust source can block mail), defaults, schedule, removal mode, `rspamdExport`, authentication and licence fields. `version` is the version read (`409 ti_source_conflict` with `currentVersion`). Changing `licenceName`, `licenceUrl`, `termsNote` or `url` (the licence check covers the feed endpoint) clears the licence confirmation and disables the source in the same update; a different `authKind` clears the stored credential. Disabling and a trust change of an enabled source take effect at once (platform cache generation); a raise of an enabled source to `high` re-lists its rows that can now be `malicious` (`listedAt` = now) so the API-mode clawback sweep checks them again. `sourceKey` and `format` are immutable. Audited `threat_intel_source.updated` with the changed field names (trust changes, re-listed counts and licence revocations flagged). Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    patch: operations['ThreatIntelSourcesController_update_v1'];
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}/credential': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set or replace the credential of a source (write-only)
+     * @description `{ kind: header | bearer | basic, … }`: validated, encrypted with AES-256-GCM under THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY bound to the source and the incremented credential version (TI11), never returned, logged or audited; the kind becomes the source’s `authKind` (a `header` credential needs `authHeaderName`). Only the intel-worker decrypts it. The request fingerprint of the Idempotency-Key is an HMAC of the credential and the stored response never contains it (ADR-0057 redacted replay). Audited `threat_intel_source.credential_set` (kind and version only). Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    put: operations['ThreatIntelSourcesController_setCredential_v1'];
+    post?: never;
+    /**
+     * Clear the credential of a source
+     * @description Removes the stored credential (`authKind` stays: runs of an authenticating source fail with `credential_unavailable` until a new one is set). Idempotent. Audited `threat_intel_source.credential_cleared`. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    delete: operations['ThreatIntelSourcesController_clearCredential_v1'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}/disable': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Disable a threat-intelligence source
+     * @description Stops syncs and makes the source’s rows stop matching at once (platform cache generation bumped in the same transaction; the rows stay for re-enabling). A disabled source is returned unchanged. Audited `threat_intel_source.disabled`. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    post: operations['ThreatIntelSourcesController_disable_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}/enable': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Enable a threat-intelligence source
+     * @description Needs a recorded licence confirmation of the current licence fields and feed URL (`409 ti_source_licence_unconfirmed`), a config valid for the format (`422 ti_source_config_invalid`) and, when the source authenticates, a credential (`422 ti_source_credential_missing`). The first sync is due at once; rows synced earlier match again (platform cache generation bumped); for a `high`-trust source its rows that can be `malicious` are re-listed (`listedAt` = now) so the API-mode clawback sweep checks them again. An enabled source is returned unchanged. Audited `threat_intel_source.enabled`. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    post: operations['ThreatIntelSourcesController_enable_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}/licence-confirmation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Record the licence confirmation of a source
+     * @description D2: the caller confirms the licence check of the current licence fields and feed URL. `termsSha256` must be the source’s current `licence.termsSha256` (`409 ti_source_licence_changed` when the fields changed since they were read); a source without a licence name or terms note cannot be confirmed (`422 ti_source_licence_missing`). Records the user, the time and the hash. Audited `threat_intel_source.licence_confirmed` (the hash, never the licence text). Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    post: operations['ThreatIntelSourcesController_confirmLicence_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}/sync': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Request a sync of a source now
+     * @description Sets `syncRequestedAt`: the intel-worker starts a `manual` run within its scheduler tick (follow it in the sync runs). `409 ti_source_disabled` for a disabled source. At most 10 requests per source per hour (`429 rate_limited`, `scope: route`). Audited `threat_intel_source.sync_requested`. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat with the same key returns the stored response with `Idempotency-Replayed: true`). Audited.
+     */
+    post: operations['ThreatIntelSourcesController_requestSync_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sources/{publicId}/sync-runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the sync runs of a source
+     * @description Newest first (signed v1 cursor; filter `status`): trigger, status, timings, HTTP status, bytes, pages, entry counters, rejections by reason, error code and warnings. Runs are kept 90 days. From the read replica.
+     */
+    get: operations['ThreatIntelSourcesController_listRuns_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/threat-intel/sync-runs/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get a sync run
+     * @description One run of any source with every counter. From the read replica.
+     */
+    get: operations['ThreatIntelSourcesController_getRun_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -7342,6 +7638,78 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/threat-intelligence/indicators': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List your organization’s threat indicators
+     * @description Your own URLs, domains, IPs and networks (never platform rows), newest first (signed v1 cursor; filters `type`, `status`, `expired`, `value` with one `type`, normalized like a new indicator). From the read replica.
+     */
+    get: operations['ThreatIntelIndicatorsController_list_v1'];
+    put?: never;
+    /**
+     * Add a threat indicator for your organization
+     * @description A URL, domain, IP or network (`cidr`) that affects only your organization’s mail and clicks: `high`/`critical` → `malicious` (`url.tenant_indicator_malicious`, a hard block like your blocked domains), `low`/`medium` → `suspicious`. Normalized like platform indicators; public suffixes (`422 ti_value_invalid`), the platform’s protected domains (`422 ti_value_protected`) and types other than url/domain/ip/cidr (`422 ti_type_not_allowed`) are refused; `409 indicator_exists` (`id`), `409 ti_tenant_limit` (TI_TENANT_MAX_INDICATORS, default 10 000). Optional expiry ≤ 730 days, confidence (default 100), category, reason and tags. Audited `threat_indicator.tenant_added`. `threat_intel:manage`, MFA, users only (API keys `403`), 30 writes per caller per minute. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat returns the stored response with `Idempotency-Replayed: true`). Your cache generation is bumped in the same transaction, so the change applies to your next scan and click within about a second.
+     */
+    post: operations['ThreatIntelIndicatorsController_add_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/threat-intelligence/indicators/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get one of your organization’s threat indicators
+     * @description Your own indicator with its sightings in your mail. Another organization’s id or a platform indicator id is a `404`. From the read replica.
+     */
+    get: operations['ThreatIntelIndicatorsController_get_v1'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete one of your organization’s threat indicators
+     * @description Your next scan and click no longer match it. Audited `threat_indicator.tenant_removed` with the indicator as it was. `threat_intel:manage`, MFA, users only (API keys `403`), 30 writes per caller per minute. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat returns the stored response with `Idempotency-Replayed: true`). Your cache generation is bumped in the same transaction, so the change applies to your next scan and click within about a second.
+     */
+    delete: operations['ThreatIntelIndicatorsController_remove_v1'];
+    options?: never;
+    head?: never;
+    /**
+     * Change one of your organization’s threat indicators
+     * @description Severity, confidence, category, expiry (null = none; ≤ 730 days), reason and tags. `version` is the version read (`409 ti_indicator_conflict` with `currentVersion`). The value and type cannot change (delete and add). A rise of severity or confidence, or a current expiry for an expired indicator, re-lists it so the API-mode clawback sweep checks it again. Audited `threat_indicator.tenant_updated` with the changed fields. `threat_intel:manage`, MFA, users only (API keys `403`), 30 writes per caller per minute. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat returns the stored response with `Idempotency-Replayed: true`). Your cache generation is bumped in the same transaction, so the change applies to your next scan and click within about a second.
+     */
+    patch: operations['ThreatIntelIndicatorsController_update_v1'];
+    trace?: never;
+  };
+  '/api/v1/threat-intelligence/indicators/bulk': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add many threat indicators for your organization
+     * @description At most TI_TENANT_BULK_MAX (default 500) entries (`422 ti_bulk_too_large`), each validated like a single add; the answer has one result per entry: `created`, `exists` (with its `id`) or `invalid:<reason>` (`invalid_value`, `unsupported_type`, `public_suffix`, `protected_value`, `too_long`, `duplicate`, `expired`, `limit_reached`). One audit row `threat_indicator.tenant_bulk_added` with the counts and the SHA-256 of the request. 5 bulk requests per caller per minute. `threat_intel:manage`, MFA, users only (API keys `403`), 30 writes per caller per minute. Requires the Idempotency-Key header (transactional: the change, its audit row and the stored response commit together; a repeat returns the stored response with `Idempotency-Replayed: true`). Your cache generation is bumped in the same transaction, so the change applies to your next scan and click within about a second.
+     */
+    post: operations['ThreatIntelIndicatorsController_bulkAdd_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/threat-intelligence/lookup': {
     parameters: {
       query?: never;
@@ -7350,10 +7718,30 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Look up a value in the platform threat intelligence
-     * @description Normalizes `value` exactly as the scan engines do (URL identity form, IDNA ASCII domain, canonical IP, lower-case SHA-256) and matches it by `value_sha256` against the platform indicators the URL engine and the click-service use (`org_scope = 0`, not expired; a domain also matches indicators of its parent domains down to the registrable domain) and, for `sha256`, the known-threat hash catalogue the attachment engine uses. Returns severities, categories and dates only (never analyst reasons or user ids). Every lookup is audited (`threat_intel.looked_up`, the value’s SHA-256 only); class `expensive`.
+     * Look up a value in the threat intelligence your mail is checked against
+     * @description Normalizes `value` exactly as the scan engines do (URL identity form, IDNA ASCII domain, canonical IP, lower-case SHA-256) and matches it by `value_sha256` against the platform indicators and your organization’s own indicators the URL engine and the click-service use (active, not expired, of enabled sources; a domain also matches indicators of its parent domains down to the registrable domain, an IP the networks covering it) and, for `sha256`, the known-threat hash catalogue the attachment engine uses. Each match shows its scope, source kind (never a source name), trust, effective confidence and gate (step ATP-1: only authoritative or high-trust platform rows at or above the malicious threshold are `malicious`); the answer shows the strongest gate, the number of platform sources and a display-only reputation score. Never analyst reasons, user ids, source names or another organization’s indicators. Every lookup is audited (`threat_intel.looked_up`, the value’s SHA-256 only); class `expensive`.
      */
     get: operations['ThreatIntelligenceController_lookup_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/threat-intelligence/summary': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Threat intelligence summary of your organization
+     * @description Your indicator counts by type and status, expired rows and your limit; the freshness of the platform intelligence (number of enabled feed sources, latest successful sync) without source names.
+     */
+    get: operations['ThreatIntelIndicatorsController_summary_v1'];
     put?: never;
     post?: never;
     delete?: never;
@@ -74562,6 +74950,7 @@ export interface operations {
                       | 'filename.double_extension'
                       | 'filename.executable_extension'
                       | 'filename.bidi_control'
+                      | 'hash.intel_low_confidence'
                       | 'clean.no_findings'
                       | 'attachment.none'
                       | 'attachment.parse_incomplete'
@@ -74769,6 +75158,7 @@ export interface operations {
                   | 'filename.double_extension'
                   | 'filename.executable_extension'
                   | 'filename.bidi_control'
+                  | 'hash.intel_low_confidence'
                   | 'clean.no_findings'
                   | 'attachment.none'
                   | 'attachment.parse_incomplete'
@@ -77646,6 +78036,7 @@ export interface operations {
                         | 'filename.double_extension'
                         | 'filename.executable_extension'
                         | 'filename.bidi_control'
+                        | 'hash.intel_low_confidence'
                         | 'clean.no_findings'
                         | 'attachment.none'
                         | 'attachment.parse_incomplete'
@@ -77858,6 +78249,7 @@ export interface operations {
                     | 'filename.double_extension'
                     | 'filename.executable_extension'
                     | 'filename.bidi_control'
+                    | 'hash.intel_low_confidence'
                     | 'clean.no_findings'
                     | 'attachment.none'
                     | 'attachment.parse_incomplete'
@@ -79012,6 +79404,7 @@ export interface operations {
                       | 'url.phishing_high_confidence'
                       | 'url.tenant_blocked'
                       | 'url.dynamic_phishing'
+                      | 'url.tenant_indicator_malicious'
                       | 'url.lookalike_homoglyph'
                       | 'url.lookalike_edit_distance'
                       | 'url.lookalike_combosquat'
@@ -79036,6 +79429,7 @@ export interface operations {
                       | 'url.credential_form_cross_origin'
                       | 'url.dynamic_download'
                       | 'url.dynamic_cross_origin_form'
+                      | 'url.tenant_indicator_suspicious'
                       | 'url.fetch_timeout'
                       | 'url.fetch_dns_error'
                       | 'url.fetch_tls_error'
@@ -79057,6 +79451,7 @@ export interface operations {
                       | 'url.allowlisted'
                       | 'url.charset_guess'
                       | 'url.fetch_skipped_limit'
+                      | 'url.intel_low_confidence'
                       | 'clean.no_findings'
                       | 'url.none'
                       | 'url.content_incomplete'
@@ -79112,6 +79507,7 @@ export interface operations {
                     | 'url.phishing_high_confidence'
                     | 'url.tenant_blocked'
                     | 'url.dynamic_phishing'
+                    | 'url.tenant_indicator_malicious'
                     | 'url.lookalike_homoglyph'
                     | 'url.lookalike_edit_distance'
                     | 'url.lookalike_combosquat'
@@ -79136,6 +79532,7 @@ export interface operations {
                     | 'url.credential_form_cross_origin'
                     | 'url.dynamic_download'
                     | 'url.dynamic_cross_origin_form'
+                    | 'url.tenant_indicator_suspicious'
                     | 'url.fetch_timeout'
                     | 'url.fetch_dns_error'
                     | 'url.fetch_tls_error'
@@ -79157,6 +79554,7 @@ export interface operations {
                     | 'url.allowlisted'
                     | 'url.charset_guess'
                     | 'url.fetch_skipped_limit'
+                    | 'url.intel_low_confidence'
                     | 'clean.no_findings'
                     | 'url.none'
                     | 'url.content_incomplete'
@@ -79192,6 +79590,7 @@ export interface operations {
                     | 'url.phishing_high_confidence'
                     | 'url.tenant_blocked'
                     | 'url.dynamic_phishing'
+                    | 'url.tenant_indicator_malicious'
                     | 'url.lookalike_homoglyph'
                     | 'url.lookalike_edit_distance'
                     | 'url.lookalike_combosquat'
@@ -79216,6 +79615,7 @@ export interface operations {
                     | 'url.credential_form_cross_origin'
                     | 'url.dynamic_download'
                     | 'url.dynamic_cross_origin_form'
+                    | 'url.tenant_indicator_suspicious'
                     | 'url.fetch_timeout'
                     | 'url.fetch_dns_error'
                     | 'url.fetch_tls_error'
@@ -79237,6 +79637,7 @@ export interface operations {
                     | 'url.allowlisted'
                     | 'url.charset_guess'
                     | 'url.fetch_skipped_limit'
+                    | 'url.intel_low_confidence'
                     | 'clean.no_findings'
                     | 'url.none'
                     | 'url.content_incomplete'
@@ -82731,6 +83132,7 @@ export interface operations {
                 | 'url.phishing_high_confidence'
                 | 'url.tenant_blocked'
                 | 'url.dynamic_phishing'
+                | 'url.tenant_indicator_malicious'
                 | 'url.lookalike_homoglyph'
                 | 'url.lookalike_edit_distance'
                 | 'url.lookalike_combosquat'
@@ -82755,6 +83157,7 @@ export interface operations {
                 | 'url.credential_form_cross_origin'
                 | 'url.dynamic_download'
                 | 'url.dynamic_cross_origin_form'
+                | 'url.tenant_indicator_suspicious'
                 | 'url.fetch_timeout'
                 | 'url.fetch_dns_error'
                 | 'url.fetch_tls_error'
@@ -82776,6 +83179,7 @@ export interface operations {
                 | 'url.allowlisted'
                 | 'url.charset_guess'
                 | 'url.fetch_skipped_limit'
+                | 'url.intel_low_confidence'
                 | 'clean.no_findings'
                 | 'url.none'
                 | 'url.content_incomplete'
@@ -90172,6 +90576,8 @@ export interface operations {
         limit?: number;
         sha256?: string;
         source?: string;
+        sourceId?: string;
+        status?: 'active' | 'suppressed';
       };
       header?: never;
       path?: never;
@@ -90190,22 +90596,35 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @description Newest first */
+            /** @description Newest first; one row per (hash, source) */
             data: {
               /**
                * Format: uuid
                * @description Public id of the analyst; null for feeds
                */
               addedByUserId: string | null;
+              /** @description Stored confidence (0–100) */
+              confidence?: number;
               /** Format: date-time */
               createdAt: string;
+              effectiveConfidence?: number;
               /** Format: date-time */
               expiresAt: string | null;
               family: string | null;
               /** Format: date-time */
               firstSeenAt: string;
+              /**
+               * @description The gate result (TI5, TI7): what this row alone makes of a matching attachment
+               * @enum {string}
+               */
+              gate?: 'malicious' | 'suspicious' | 'informational';
+              hitCount?: number;
+              /** Format: date-time */
+              lastHitAt?: string | null;
               /** Format: date-time */
               lastSeenAt: string;
+              /** Format: date-time */
+              listedAt?: string;
               md5: string | null;
               reason: string | null;
               /** @enum {string} */
@@ -90213,6 +90632,30 @@ export interface operations {
               sha256: string;
               /** @description `analyst`, `sandbox` or `feed:<name>` */
               source: string;
+              /**
+               * @description `analyst`, `sandbox` or `feed`
+               * @enum {string}
+               */
+              sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+              /**
+               * Format: uuid
+               * @description Public id of the feed source; null otherwise
+               */
+              sourcePublicId?: string | null;
+              /**
+               * @description `suppressed` rows never match (TI13)
+               * @enum {string}
+               */
+              status?: 'active' | 'suppressed';
+              /** Format: date-time */
+              suppressedAt?: string | null;
+              suppressionReason?: string | null;
+              tags?: string[];
+              /**
+               * @description analyst `authoritative`, sandbox `high`, feeds their source’s trust
+               * @enum {string}
+               */
+              trust?: 'authoritative' | 'high' | 'medium' | 'low';
               /** Format: date-time */
               updatedAt: string;
             }[];
@@ -90340,6 +90783,8 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /** @description Confidence 0–100 (default 100) */
+          confidence?: number;
           /**
            * Format: date-time
            * @description The lookup ignores the hash after this instant (must be in the future)
@@ -90352,12 +90797,14 @@ export interface operations {
           /** @description Why the hash is added (audited) */
           reason: string;
           /**
-           * @description `high`/`critical` → the attachment is `malicious` (rule M1); `low`/`medium` → `suspicious` (S2)
+           * @description With the analyst trust (`authoritative`) and a confidence at or above TI_MALICIOUS_MIN_CONFIDENCE, `high`/`critical` → the attachment is `malicious` (`malware.known_hash`); otherwise the gate decides `suspicious` (`hash.known_suspicious`) or `informational` (`hash.intel_low_confidence`)
            * @enum {string}
            */
           severity: 'low' | 'medium' | 'high' | 'critical';
           /** @description SHA-256 of the file (lower-case hex) */
           sha256: string;
+          /** @description Tags (e.g. `tlp:green`), at most 20 */
+          tags?: string[];
         };
       };
     };
@@ -90379,15 +90826,28 @@ export interface operations {
              * @description Public id of the analyst; null for feeds
              */
             addedByUserId: string | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
             /** Format: date-time */
             createdAt: string;
+            effectiveConfidence?: number;
             /** Format: date-time */
             expiresAt: string | null;
             family: string | null;
             /** Format: date-time */
             firstSeenAt: string;
+            /**
+             * @description The gate result (TI5, TI7): what this row alone makes of a matching attachment
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            hitCount?: number;
+            /** Format: date-time */
+            lastHitAt?: string | null;
             /** Format: date-time */
             lastSeenAt: string;
+            /** Format: date-time */
+            listedAt?: string;
             md5: string | null;
             reason: string | null;
             /** @enum {string} */
@@ -90395,6 +90855,30 @@ export interface operations {
             sha256: string;
             /** @description `analyst`, `sandbox` or `feed:<name>` */
             source: string;
+            /**
+             * @description `analyst`, `sandbox` or `feed`
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null otherwise
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description analyst `authoritative`, sandbox `high`, feeds their source’s trust
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
             /** Format: date-time */
             updatedAt: string;
           };
@@ -90457,7 +90941,7 @@ export interface operations {
           };
         };
       };
-      /** @description The SHA-256 is already in the catalog */
+      /** @description The SHA-256 already has an analyst row in the catalog */
       409: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -90638,6 +91122,490 @@ export interface operations {
           };
         };
       };
+      /** @description Only feed or sandbox rows list the hash (no analyst row): suppress them instead */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_hash_feed_managed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description Rate limited (`Retry-After` header when known) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatHashesController_suppress_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Lower-case hex SHA-256 */
+        sha256: string;
+        /** @description `analyst`, `sandbox` or `feed:<key>` (URL-encoded) */
+        source: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Why the row is suppressed or unsuppressed (audited) */
+          reason: string;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /**
+             * Format: uuid
+             * @description Public id of the analyst; null for feeds
+             */
+            addedByUserId: string | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
+            /** Format: date-time */
+            createdAt: string;
+            effectiveConfidence?: number;
+            /** Format: date-time */
+            expiresAt: string | null;
+            family: string | null;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /**
+             * @description The gate result (TI5, TI7): what this row alone makes of a matching attachment
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            hitCount?: number;
+            /** Format: date-time */
+            lastHitAt?: string | null;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            listedAt?: string;
+            md5: string | null;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            sha256: string;
+            /** @description `analyst`, `sandbox` or `feed:<name>` */
+            source: string;
+            /**
+             * @description `analyst`, `sandbox` or `feed`
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null otherwise
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description analyst `authoritative`, sandbox `high`, feeds their source’s trust
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+          };
+        };
+      };
+      /** @description Validation failed (`message` lists `"<path>: <issue>"`) or the token is invalid/expired */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Authenticated but not allowed (permission, MFA, enrollment restriction) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description The SHA-256 is not in the catalog */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_hash_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Rate limited (`Retry-After` header when known) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatHashesController_unsuppress_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Lower-case hex SHA-256 */
+        sha256: string;
+        /** @description `analyst`, `sandbox` or `feed:<key>` (URL-encoded) */
+        source: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Why the row is suppressed or unsuppressed (audited) */
+          reason: string;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /**
+             * Format: uuid
+             * @description Public id of the analyst; null for feeds
+             */
+            addedByUserId: string | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
+            /** Format: date-time */
+            createdAt: string;
+            effectiveConfidence?: number;
+            /** Format: date-time */
+            expiresAt: string | null;
+            family: string | null;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /**
+             * @description The gate result (TI5, TI7): what this row alone makes of a matching attachment
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            hitCount?: number;
+            /** Format: date-time */
+            lastHitAt?: string | null;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            listedAt?: string;
+            md5: string | null;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            sha256: string;
+            /** @description `analyst`, `sandbox` or `feed:<name>` */
+            source: string;
+            /**
+             * @description `analyst`, `sandbox` or `feed`
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null otherwise
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description analyst `authoritative`, sandbox `high`, feeds their source’s trust
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+          };
+        };
+      };
+      /** @description Validation failed (`message` lists `"<path>: <issue>"`) or the token is invalid/expired */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Authenticated but not allowed (permission, MFA, enrollment restriction) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description The SHA-256 is not in the catalog */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_hash_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
       /** @description Rate limited (`Retry-After` header when known) */
       429: {
         headers: {
@@ -90693,8 +91661,11 @@ export interface operations {
       query?: {
         cursor?: string;
         limit?: number;
+        minConfidence?: number;
         source?: string;
-        type?: 'url' | 'domain' | 'ip';
+        sourceId?: string;
+        status?: 'active' | 'suppressed';
+        type?: 'url' | 'domain' | 'ip' | 'cidr';
         value?: string;
       };
       header?: never;
@@ -90723,23 +91694,68 @@ export interface operations {
               addedByUserId: string | null;
               /** @enum {string|null} */
               category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+              /** @description Stored confidence (0–100) */
+              confidence?: number;
               /** Format: date-time */
               createdAt: string;
+              /** @description min(confidence, trust ceiling 100/90/70/50) */
+              effectiveConfidence?: number;
               /** Format: date-time */
               expiresAt: string | null;
               /** Format: date-time */
               firstSeenAt: string;
+              /**
+               * @description The gate result (TI5): `malicious` only for high/critical rows of authoritative or high trust at or above TI_MALICIOUS_MIN_CONFIDENCE; `suspicious` at or above TI_SUSPICIOUS_MIN_CONFIDENCE; else `informational`
+               * @enum {string}
+               */
+              gate?: 'malicious' | 'suspicious' | 'informational';
+              /** @description Sightings (hourly aggregated; approximate) */
+              hitCount?: number;
               /** @description Indicator id (decimal) */
               id: string;
               /** Format: date-time */
+              lastHitAt?: string | null;
+              /**
+               * Format: date-time
+               * @description Analyst rows: creation time; feed rows: start of the last sync run that listed the row
+               */
               lastSeenAt: string;
+              /**
+               * Format: date-time
+               * @description When the row became active (insert, re-listing, unsuppress)
+               */
+              listedAt?: string;
               reason: string | null;
               /** @enum {string} */
               severity: 'low' | 'medium' | 'high' | 'critical';
-              /** @description `analyst` or `feed:<name>` */
+              /** @description `analyst` or `feed:<source key>` */
               source: string;
+              /**
+               * @description `analyst` or `feed` (platform rows)
+               * @enum {string}
+               */
+              sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+              /**
+               * Format: uuid
+               * @description Public id of the feed source; null for analysts
+               */
+              sourcePublicId?: string | null;
+              /**
+               * @description `suppressed` rows never match (TI13)
+               * @enum {string}
+               */
+              status?: 'active' | 'suppressed';
+              /** Format: date-time */
+              suppressedAt?: string | null;
+              suppressionReason?: string | null;
+              tags?: string[];
+              /**
+               * @description Trust of the row: analyst `authoritative`, feeds their source’s
+               * @enum {string}
+               */
+              trust?: 'authoritative' | 'high' | 'medium' | 'low';
               /** @enum {string} */
-              type: 'url' | 'domain' | 'ip';
+              type: 'url' | 'domain' | 'ip' | 'cidr';
               /** Format: date-time */
               updatedAt: string;
               /** @description Normalized value */
@@ -90884,16 +91900,18 @@ export interface operations {
           /** @description Why the indicator is added (audited) */
           reason: string;
           /**
-           * @description `high`/`critical` → the URL is `malicious` (rule M1); `low`/`medium` → `suspicious` (S6)
+           * @description Analyst rows are `authoritative` (confidence 100): `high`/`critical` → the URL is `malicious` (rule M1′, gate `malicious`); `low`/`medium` → `suspicious` (S6′)
            * @enum {string}
            */
           severity: 'low' | 'medium' | 'high' | 'critical';
+          /** @description Tags (e.g. `tlp:green`), at most 20 */
+          tags?: string[];
           /**
-           * @description `url` (matched by its identity form), `domain` (matches the host and every subdomain), `ip` (a literal IP host)
+           * @description `url` (matched by its identity form), `domain` (matches the host and every subdomain), `ip` (a literal IP host), `cidr` (an IPv4 /16–/31 or IPv6 /32–/120 network in steps of 8; matches every address in it; a /32 or /128 is stored as `ip`)
            * @enum {string}
            */
-          type: 'url' | 'domain' | 'ip';
-          /** @description The URL, domain or IP address; normalized before storage (the response shows the stored value). A public suffix (`co.uk`, `github.io`) is refused */
+          type: 'url' | 'domain' | 'ip' | 'cidr';
+          /** @description The URL, domain, IP address or network; normalized before storage (the response shows the stored value). A public suffix (`co.uk`, `github.io`) is refused */
           value: string;
         };
       };
@@ -90918,23 +91936,68 @@ export interface operations {
             addedByUserId: string | null;
             /** @enum {string|null} */
             category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
             /** Format: date-time */
             createdAt: string;
+            /** @description min(confidence, trust ceiling 100/90/70/50) */
+            effectiveConfidence?: number;
             /** Format: date-time */
             expiresAt: string | null;
             /** Format: date-time */
             firstSeenAt: string;
+            /**
+             * @description The gate result (TI5): `malicious` only for high/critical rows of authoritative or high trust at or above TI_MALICIOUS_MIN_CONFIDENCE; `suspicious` at or above TI_SUSPICIOUS_MIN_CONFIDENCE; else `informational`
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            /** @description Sightings (hourly aggregated; approximate) */
+            hitCount?: number;
             /** @description Indicator id (decimal) */
             id: string;
             /** Format: date-time */
+            lastHitAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Analyst rows: creation time; feed rows: start of the last sync run that listed the row
+             */
             lastSeenAt: string;
+            /**
+             * Format: date-time
+             * @description When the row became active (insert, re-listing, unsuppress)
+             */
+            listedAt?: string;
             reason: string | null;
             /** @enum {string} */
             severity: 'low' | 'medium' | 'high' | 'critical';
-            /** @description `analyst` or `feed:<name>` */
+            /** @description `analyst` or `feed:<source key>` */
             source: string;
+            /**
+             * @description `analyst` or `feed` (platform rows)
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null for analysts
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description Trust of the row: analyst `authoritative`, feeds their source’s
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
             /** @enum {string} */
-            type: 'url' | 'domain' | 'ip';
+            type: 'url' | 'domain' | 'ip' | 'cidr';
             /** Format: date-time */
             updatedAt: string;
             /** @description Normalized value */
@@ -91106,23 +92169,68 @@ export interface operations {
             addedByUserId: string | null;
             /** @enum {string|null} */
             category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
             /** Format: date-time */
             createdAt: string;
+            /** @description min(confidence, trust ceiling 100/90/70/50) */
+            effectiveConfidence?: number;
             /** Format: date-time */
             expiresAt: string | null;
             /** Format: date-time */
             firstSeenAt: string;
+            /**
+             * @description The gate result (TI5): `malicious` only for high/critical rows of authoritative or high trust at or above TI_MALICIOUS_MIN_CONFIDENCE; `suspicious` at or above TI_SUSPICIOUS_MIN_CONFIDENCE; else `informational`
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            /** @description Sightings (hourly aggregated; approximate) */
+            hitCount?: number;
             /** @description Indicator id (decimal) */
             id: string;
             /** Format: date-time */
+            lastHitAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Analyst rows: creation time; feed rows: start of the last sync run that listed the row
+             */
             lastSeenAt: string;
+            /**
+             * Format: date-time
+             * @description When the row became active (insert, re-listing, unsuppress)
+             */
+            listedAt?: string;
             reason: string | null;
             /** @enum {string} */
             severity: 'low' | 'medium' | 'high' | 'critical';
-            /** @description `analyst` or `feed:<name>` */
+            /** @description `analyst` or `feed:<source key>` */
             source: string;
+            /**
+             * @description `analyst` or `feed` (platform rows)
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null for analysts
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description Trust of the row: analyst `authoritative`, feeds their source’s
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
             /** @enum {string} */
-            type: 'url' | 'domain' | 'ip';
+            type: 'url' | 'domain' | 'ip' | 'cidr';
             /** Format: date-time */
             updatedAt: string;
             /** @description Normalized value */
@@ -91375,6 +92483,31 @@ export interface operations {
           };
         };
       };
+      /** @description The indicator belongs to a feed source (`source` names it): suppress it instead */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_indicator_feed_managed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            source?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
       /** @description Rate limited (`Retry-After` header when known) */
       429: {
         headers: {
@@ -91393,6 +92526,4320 @@ export interface operations {
             message: string | string[];
             statusCode: number;
           };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIndicatorsController_suppress_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Indicator id (decimal, from the list) */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Why the row is suppressed or unsuppressed (audited) */
+          reason: string;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /**
+             * Format: uuid
+             * @description Public id of the analyst; null for feeds
+             */
+            addedByUserId: string | null;
+            /** @enum {string|null} */
+            category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description min(confidence, trust ceiling 100/90/70/50) */
+            effectiveConfidence?: number;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /**
+             * @description The gate result (TI5): `malicious` only for high/critical rows of authoritative or high trust at or above TI_MALICIOUS_MIN_CONFIDENCE; `suspicious` at or above TI_SUSPICIOUS_MIN_CONFIDENCE; else `informational`
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            /** @description Sightings (hourly aggregated; approximate) */
+            hitCount?: number;
+            /** @description Indicator id (decimal) */
+            id: string;
+            /** Format: date-time */
+            lastHitAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Analyst rows: creation time; feed rows: start of the last sync run that listed the row
+             */
+            lastSeenAt: string;
+            /**
+             * Format: date-time
+             * @description When the row became active (insert, re-listing, unsuppress)
+             */
+            listedAt?: string;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            /** @description `analyst` or `feed:<source key>` */
+            source: string;
+            /**
+             * @description `analyst` or `feed` (platform rows)
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null for analysts
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description Trust of the row: analyst `authoritative`, feeds their source’s
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
+            /** @enum {string} */
+            type: 'url' | 'domain' | 'ip' | 'cidr';
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Normalized value */
+            value: string;
+            /** @description SHA-256 (hex) of the normalized value */
+            valueSha256: string;
+          };
+        };
+      };
+      /** @description Validation failed (`message` lists `"<path>: <issue>"`) or the token is invalid/expired */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Authenticated but not allowed (permission, MFA, enrollment restriction) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description No platform threat indicator with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_indicator_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Rate limited (`Retry-After` header when known) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIndicatorsController_unsuppress_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Indicator id (decimal, from the list) */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Why the row is suppressed or unsuppressed (audited) */
+          reason: string;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /**
+             * Format: uuid
+             * @description Public id of the analyst; null for feeds
+             */
+            addedByUserId: string | null;
+            /** @enum {string|null} */
+            category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            /** @description Stored confidence (0–100) */
+            confidence?: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description min(confidence, trust ceiling 100/90/70/50) */
+            effectiveConfidence?: number;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /**
+             * @description The gate result (TI5): `malicious` only for high/critical rows of authoritative or high trust at or above TI_MALICIOUS_MIN_CONFIDENCE; `suspicious` at or above TI_SUSPICIOUS_MIN_CONFIDENCE; else `informational`
+             * @enum {string}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational';
+            /** @description Sightings (hourly aggregated; approximate) */
+            hitCount?: number;
+            /** @description Indicator id (decimal) */
+            id: string;
+            /** Format: date-time */
+            lastHitAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Analyst rows: creation time; feed rows: start of the last sync run that listed the row
+             */
+            lastSeenAt: string;
+            /**
+             * Format: date-time
+             * @description When the row became active (insert, re-listing, unsuppress)
+             */
+            listedAt?: string;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            /** @description `analyst` or `feed:<source key>` */
+            source: string;
+            /**
+             * @description `analyst` or `feed` (platform rows)
+             * @enum {string}
+             */
+            sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+            /**
+             * Format: uuid
+             * @description Public id of the feed source; null for analysts
+             */
+            sourcePublicId?: string | null;
+            /**
+             * @description `suppressed` rows never match (TI13)
+             * @enum {string}
+             */
+            status?: 'active' | 'suppressed';
+            /** Format: date-time */
+            suppressedAt?: string | null;
+            suppressionReason?: string | null;
+            tags?: string[];
+            /**
+             * @description Trust of the row: analyst `authoritative`, feeds their source’s
+             * @enum {string}
+             */
+            trust?: 'authoritative' | 'high' | 'medium' | 'low';
+            /** @enum {string} */
+            type: 'url' | 'domain' | 'ip' | 'cidr';
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Normalized value */
+            value: string;
+            /** @description SHA-256 (hex) of the normalized value */
+            valueSha256: string;
+          };
+        };
+      };
+      /** @description Validation failed (`message` lists `"<path>: <issue>"`) or the token is invalid/expired */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Authenticated but not allowed (permission, MFA, enrollment restriction) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description No platform threat indicator with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_indicator_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Rate limited (`Retry-After` header when known) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSearchController_search_v1: {
+    parameters: {
+      query?: {
+        type?: 'url' | 'domain' | 'ip' | 'cidr' | 'email' | 'sha256';
+        value?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "type": "domain",
+           *       "valueSha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+           *       "gate": "suspicious",
+           *       "reputationScore": 50,
+           *       "sources": 1,
+           *       "rows": [
+           *         {
+           *           "table": "indicator",
+           *           "id": "5120",
+           *           "type": "domain",
+           *           "value": "login-portal.example",
+           *           "sourceKind": "feed",
+           *           "source": "feed:example-phish-list",
+           *           "sourceId": "0190f0f0-0000-7000-8000-0000000000c1",
+           *           "sourceName": "Example phishing list",
+           *           "sourceEnabled": true,
+           *           "trust": "low",
+           *           "severity": "high",
+           *           "category": "phishing",
+           *           "confidence": 60,
+           *           "effectiveConfidence": 50,
+           *           "gate": "suspicious",
+           *           "status": "active",
+           *           "matching": true,
+           *           "expiresAt": "2026-12-28T09:10:00.000Z",
+           *           "firstSeenAt": "2026-11-20T09:10:00.000Z",
+           *           "lastSeenAt": "2026-11-28T09:10:00.000Z",
+           *           "listedAt": "2026-11-20T09:10:00.000Z",
+           *           "hitCount": 4,
+           *           "lastHitAt": "2026-11-28T08:00:00.000Z",
+           *           "tags": [
+           *             "tlp:green"
+           *           ]
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': {
+            /**
+             * @description The deciding gate over the matching rows
+             * @enum {string|null}
+             */
+            gate: 'malicious' | 'suspicious' | 'informational' | null;
+            /** @description Display only (TI5) */
+            reputationScore: number;
+            /** @description Every platform row (matching first), at most 200 */
+            rows: {
+              /** @enum {string|null} */
+              category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+              confidence: number;
+              effectiveConfidence: number;
+              /** Format: date-time */
+              expiresAt: string | null;
+              /** Format: date-time */
+              firstSeenAt: string;
+              /** @enum {string} */
+              gate: 'malicious' | 'suspicious' | 'informational';
+              hitCount: number;
+              /** @description Indicator id (decimal); null for hash rows */
+              id: string | null;
+              /** Format: date-time */
+              lastHitAt: string | null;
+              /** Format: date-time */
+              lastSeenAt: string;
+              /** Format: date-time */
+              listedAt: string;
+              /** @description Active, unexpired and (feed rows) of an enabled source: the engines use it */
+              matching: boolean;
+              /** @enum {string} */
+              severity: 'low' | 'medium' | 'high' | 'critical';
+              /** @description `analyst`, `sandbox` or `feed:<key>` */
+              source: string;
+              sourceEnabled: boolean | null;
+              /** Format: uuid */
+              sourceId: string | null;
+              /** @enum {string} */
+              sourceKind: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+              /** @description Display name of the feed source (platform only) */
+              sourceName: string | null;
+              /** @enum {string} */
+              status: 'active' | 'suppressed';
+              /** @enum {string} */
+              table: 'indicator' | 'hash';
+              tags: string[];
+              /** @enum {string} */
+              trust: 'authoritative' | 'high' | 'medium' | 'low';
+              /** @description Indicator type, or `sha256` for hash rows */
+              type: string;
+              /** @description Normalized value of the row */
+              value: string;
+            }[];
+            /** @description Distinct sources with a matching row */
+            sources: number;
+            /** @enum {string} */
+            type: 'url' | 'domain' | 'ip' | 'cidr' | 'email' | 'sha256';
+            /** @description SHA-256 of the normalized value */
+            valueSha256: string;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_list_v1: {
+    parameters: {
+      query?: {
+        /** @description Signed cursor of the previous page (`nextCursor`) */
+        cursor?: string;
+        /** @description Only enabled (`true`) or disabled (`false`) sources */
+        enabled?: string;
+        /** @description Only these formats (comma separated) */
+        format?: string;
+        /** @description Page size (1–100, default 25) */
+        limit?: string;
+        /** @description `-id` (newest first) */
+        sort?: '-id';
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "data": [
+           *         {
+           *           "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *           "sourceKey": "example-phish-list",
+           *           "displayName": "Example phishing list",
+           *           "description": "Plain list of phishing hosts published by an example partner",
+           *           "format": "plain_list",
+           *           "url": "https://feeds.example.test/lists/phish.txt",
+           *           "config": {
+           *             "indicatorType": "domain"
+           *           },
+           *           "authKind": "header",
+           *           "authHeaderName": "X-Api-Key",
+           *           "hasCredential": true,
+           *           "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *           "trust": "low",
+           *           "defaultConfidence": 60,
+           *           "defaultSeverity": "high",
+           *           "defaultCategory": "phishing",
+           *           "defaultTtlDays": 30,
+           *           "removalMode": "expire_missing",
+           *           "scheduleMinutes": 360,
+           *           "enabled": true,
+           *           "status": "active",
+           *           "rspamdExport": false,
+           *           "licenceName": "Example Partner Data Licence 1.0",
+           *           "licenceUrl": "https://feeds.example.test/licence",
+           *           "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *           "licence": {
+           *             "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *             "confirmed": true,
+           *             "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *             "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *           },
+           *           "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *           "syncRequestedAt": null,
+           *           "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *           "lastFailureAt": null,
+           *           "consecutiveFailures": 0,
+           *           "lastErrorCode": null,
+           *           "activeIndicatorCount": 1842,
+           *           "stale": false,
+           *           "lastRun": {
+           *             "id": "981",
+           *             "trigger": "manual",
+           *             "status": "succeeded",
+           *             "startedAt": "2026-11-28T09:10:00.000Z",
+           *             "finishedAt": "2026-11-28T09:10:12.000Z",
+           *             "errorCode": null
+           *           },
+           *           "version": 4,
+           *           "createdAt": "2026-11-28T09:00:00.000Z",
+           *           "updatedAt": "2026-11-28T09:06:00.000Z"
+           *         }
+           *       ],
+           *       "nextCursor": null
+           *     }
+           */
+          'application/json': {
+            /** @description Newest first */
+            data: {
+              activeIndicatorCount: number;
+              authHeaderName: string | null;
+              /** @enum {string} */
+              authKind: 'none' | 'header' | 'basic' | 'bearer';
+              config: {
+                [key: string]: unknown;
+              };
+              consecutiveFailures: number;
+              /** Format: date-time */
+              createdAt: string;
+              /** Format: date-time */
+              credentialSetAt: string | null;
+              /** @enum {string|null} */
+              defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+              defaultConfidence: number;
+              /** @enum {string} */
+              defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+              defaultTtlDays: number | null;
+              description: string | null;
+              displayName: string;
+              enabled: boolean;
+              /** @enum {string} */
+              format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+              /** @description A credential is stored (it is never returned) */
+              hasCredential: boolean;
+              /**
+               * Format: uuid
+               * @description Source public id
+               */
+              id: string;
+              lastErrorCode: string | null;
+              /** Format: date-time */
+              lastFailureAt: string | null;
+              lastRun: {
+                errorCode: string | null;
+                /** Format: date-time */
+                finishedAt: string | null;
+                /** @description Sync run id (decimal) */
+                id: string;
+                /** Format: date-time */
+                startedAt: string;
+                /** @enum {string} */
+                status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+                /** @enum {string} */
+                trigger: 'schedule' | 'manual' | 'retry';
+              } | null;
+              /** Format: date-time */
+              lastSuccessAt: string | null;
+              licence: {
+                /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+                confirmed: boolean;
+                /** Format: date-time */
+                confirmedAt: string | null;
+                /** Format: uuid */
+                confirmedByUserId: string | null;
+                /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+                termsSha256: string;
+              };
+              licenceName: string | null;
+              licenceUrl: string | null;
+              /** Format: date-time */
+              nextRunAt: string | null;
+              /** @enum {string} */
+              removalMode: 'expire_missing' | 'keep_until_expiry';
+              rspamdExport: boolean;
+              scheduleMinutes: number;
+              sourceKey: string;
+              /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+              stale: boolean;
+              /** @enum {string} */
+              status: 'active' | 'deleting';
+              /** Format: date-time */
+              syncRequestedAt: string | null;
+              termsNote: string | null;
+              /** @enum {string} */
+              trust: 'authoritative' | 'high' | 'medium' | 'low';
+              /** Format: date-time */
+              updatedAt: string;
+              url: string;
+              /** @description Compare-and-set counter of PATCH */
+              version: number;
+            }[];
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `"<path>: <issue>"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed' | 'cursor_invalid';
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_create_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Header carrying a `header` credential (e.g. `X-Api-Key`); `Host`, `Content-Length`, `Cookie`, `Proxy-*` and hop-by-hop names are refused */
+          authHeaderName?: string;
+          /**
+           * @description Default `none` (or the credential’s kind)
+           * @enum {string}
+           */
+          authKind?: 'none' | 'header' | 'basic' | 'bearer';
+          /** @description `ti-source-config/1` for the format (strict; validated by the server, `422 ti_source_config_invalid` names the paths): `plain_list { indicatorType, commentPrefixes? }`; `csv { delimiter, quote, header, columns { value, type?, severity?, confidence?, category?, firstSeen?, expires?, externalId?, tags? }, severityMap?, categoryMap?, typeMap?, fixedType? }`; `json { itemsPointer, ndjson, fields { … }, typeMap?, severityMap?, categoryMap?, nextPointer?, fixedType? }`; `stix_taxii { mode: 'taxii' | 'bundle', pageLimit? }`; `misp_feed { includeNonIds, maxEvents? }` */
+          config: {
+            [key: string]: unknown;
+          };
+          /** @description Write-only credential (never returned, logged or audited; encrypted with AES-256-GCM under THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY bound to this source and credential version): `{ kind: 'header', value }` (sent in `authHeaderName`), `{ kind: 'bearer', value }` or `{ kind: 'basic', username, password }` */
+          credential?:
+            | {
+                /** @enum {string} */
+                kind: 'header';
+                value: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'bearer';
+                value: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'basic';
+                password: string;
+                username: string;
+              };
+          /** @enum {string} */
+          defaultCategory?: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other';
+          /** @description Default 50 */
+          defaultConfidence?: number;
+          /**
+           * @description Default `medium`
+           * @enum {string}
+           */
+          defaultSeverity?: 'low' | 'medium' | 'high' | 'critical';
+          /** @description Expiry of entries without their own (days); absent = until removed */
+          defaultTtlDays?: number;
+          description?: string;
+          displayName: string;
+          /** @enum {string} */
+          format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+          licenceName?: string;
+          licenceUrl?: string;
+          /**
+           * @description Default `expire_missing` for snapshot formats, `keep_until_expiry` for TAXII and MISP
+           * @enum {string}
+           */
+          removalMode?: 'expire_missing' | 'keep_until_expiry';
+          /** @description Export gated domains to the optional Rspamd host map (default false) */
+          rspamdExport?: boolean;
+          /** @description Default 360 */
+          scheduleMinutes?: number;
+          /** @description Immutable key; indicator rows of the source carry `source = feed:<sourceKey>` */
+          sourceKey: string;
+          /** @description The operator’s licence/terms notes */
+          termsNote?: string;
+          /**
+           * @description Trust of the source (TI5): `low` (default; at most `suspicious`), `medium` (at most `suspicious`), `high` (can make mail `malicious` at or above TI_MALICIOUS_MIN_CONFIDENCE: it can block mail). `authoritative` is reserved for the built-in analyst source
+           * @enum {string}
+           */
+          trust?: 'high' | 'medium' | 'low';
+          /** @description Feed URL (`https://`; `http://` only with the TEST-ONLY TI_ALLOW_HTTP_SOURCES in APP_ENV local/ci). No userinfo: credentials go in `credential` */
+          url: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Created (disabled) */
+      201: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description `ti_source_exists`: the source key is taken */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_exists';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description `ti_source_url_invalid`, `ti_source_config_invalid` (`issues` name paths), `ti_source_auth_invalid` (`field`) */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_url_invalid' | 'ti_source_config_invalid' | 'ti_source_auth_invalid';
+            correlationId?: string;
+            error: string;
+            field?: string;
+            issues?: {
+              issue?: string;
+            }[];
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_get_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "sourceKey": "example-phish-list",
+           *       "displayName": "Example phishing list",
+           *       "description": "Plain list of phishing hosts published by an example partner",
+           *       "format": "plain_list",
+           *       "url": "https://feeds.example.test/lists/phish.txt",
+           *       "config": {
+           *         "indicatorType": "domain"
+           *       },
+           *       "authKind": "header",
+           *       "authHeaderName": "X-Api-Key",
+           *       "hasCredential": true,
+           *       "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *       "trust": "low",
+           *       "defaultConfidence": 60,
+           *       "defaultSeverity": "high",
+           *       "defaultCategory": "phishing",
+           *       "defaultTtlDays": 30,
+           *       "removalMode": "expire_missing",
+           *       "scheduleMinutes": 360,
+           *       "enabled": true,
+           *       "status": "active",
+           *       "rspamdExport": false,
+           *       "licenceName": "Example Partner Data Licence 1.0",
+           *       "licenceUrl": "https://feeds.example.test/licence",
+           *       "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *       "licence": {
+           *         "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *         "confirmed": true,
+           *         "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *         "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *       },
+           *       "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *       "syncRequestedAt": null,
+           *       "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *       "lastFailureAt": null,
+           *       "consecutiveFailures": 0,
+           *       "lastErrorCode": null,
+           *       "activeIndicatorCount": 1842,
+           *       "stale": false,
+           *       "lastRun": {
+           *         "id": "981",
+           *         "trigger": "manual",
+           *         "status": "succeeded",
+           *         "startedAt": "2026-11-28T09:10:00.000Z",
+           *         "finishedAt": "2026-11-28T09:10:12.000Z",
+           *         "errorCode": null
+           *       },
+           *       "version": 4,
+           *       "createdAt": "2026-11-28T09:00:00.000Z",
+           *       "updatedAt": "2026-11-28T09:06:00.000Z"
+           *     }
+           */
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_remove_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deletion requested */
+      202: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_source_enabled`: disable it first */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_enabled';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_update_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Header carrying a `header` credential (e.g. `X-Api-Key`); `Host`, `Content-Length`, `Cookie`, `Proxy-*` and hop-by-hop names are refused */
+          authHeaderName?: string | null;
+          /**
+           * @description Changing the kind clears a stored credential of another kind
+           * @enum {string}
+           */
+          authKind?: 'none' | 'header' | 'basic' | 'bearer';
+          /** @description `ti-source-config/1` for the format (strict; validated by the server, `422 ti_source_config_invalid` names the paths): `plain_list { indicatorType, commentPrefixes? }`; `csv { delimiter, quote, header, columns { value, type?, severity?, confidence?, category?, firstSeen?, expires?, externalId?, tags? }, severityMap?, categoryMap?, typeMap?, fixedType? }`; `json { itemsPointer, ndjson, fields { … }, typeMap?, severityMap?, categoryMap?, nextPointer?, fixedType? }`; `stix_taxii { mode: 'taxii' | 'bundle', pageLimit? }`; `misp_feed { includeNonIds, maxEvents? }` */
+          config?: {
+            [key: string]: unknown;
+          };
+          /** @enum {string|null} */
+          defaultCategory?: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+          defaultConfidence?: number;
+          /** @enum {string} */
+          defaultSeverity?: 'low' | 'medium' | 'high' | 'critical';
+          defaultTtlDays?: number | null;
+          description?: string | null;
+          displayName?: string;
+          licenceName?: string | null;
+          licenceUrl?: string | null;
+          /** @enum {string} */
+          removalMode?: 'expire_missing' | 'keep_until_expiry';
+          rspamdExport?: boolean;
+          scheduleMinutes?: number;
+          termsNote?: string | null;
+          /**
+           * @description Trust of the source (TI5): `low` (default; at most `suspicious`), `medium` (at most `suspicious`), `high` (can make mail `malicious` at or above TI_MALICIOUS_MIN_CONFIDENCE: it can block mail). `authoritative` is reserved for the built-in analyst source
+           * @enum {string}
+           */
+          trust?: 'high' | 'medium' | 'low';
+          url?: string;
+          /** @description The `version` read (compare-and-set) */
+          version: number;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "sourceKey": "example-phish-list",
+           *       "displayName": "Example phishing list",
+           *       "description": "Plain list of phishing hosts published by an example partner",
+           *       "format": "plain_list",
+           *       "url": "https://feeds.example.test/lists/phish.txt",
+           *       "config": {
+           *         "indicatorType": "domain"
+           *       },
+           *       "authKind": "header",
+           *       "authHeaderName": "X-Api-Key",
+           *       "hasCredential": true,
+           *       "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *       "trust": "low",
+           *       "defaultConfidence": 60,
+           *       "defaultSeverity": "high",
+           *       "defaultCategory": "phishing",
+           *       "defaultTtlDays": 30,
+           *       "removalMode": "expire_missing",
+           *       "scheduleMinutes": 360,
+           *       "enabled": true,
+           *       "status": "active",
+           *       "rspamdExport": false,
+           *       "licenceName": "Example Partner Data Licence 1.0",
+           *       "licenceUrl": "https://feeds.example.test/licence",
+           *       "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *       "licence": {
+           *         "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *         "confirmed": true,
+           *         "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *         "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *       },
+           *       "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *       "syncRequestedAt": null,
+           *       "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *       "lastFailureAt": null,
+           *       "consecutiveFailures": 0,
+           *       "lastErrorCode": null,
+           *       "activeIndicatorCount": 1842,
+           *       "stale": false,
+           *       "lastRun": {
+           *         "id": "981",
+           *         "trigger": "manual",
+           *         "status": "succeeded",
+           *         "startedAt": "2026-11-28T09:10:00.000Z",
+           *         "finishedAt": "2026-11-28T09:10:12.000Z",
+           *         "errorCode": null
+           *       },
+           *       "version": 4,
+           *       "createdAt": "2026-11-28T09:00:00.000Z",
+           *       "updatedAt": "2026-11-28T09:06:00.000Z"
+           *     }
+           */
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_source_conflict` (`currentVersion`), `ti_source_deleting` */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_conflict' | 'ti_source_deleting';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description `ti_source_url_invalid`, `ti_source_config_invalid` (`issues`), `ti_source_auth_invalid` */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_url_invalid' | 'ti_source_config_invalid' | 'ti_source_auth_invalid';
+            correlationId?: string;
+            error: string;
+            field?: string;
+            issues?: {
+              issue?: string;
+            }[];
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_setCredential_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Required for a `header` credential unless the source has one already */
+          authHeaderName?: string;
+          /** @description Write-only credential (never returned, logged or audited; encrypted with AES-256-GCM under THREAT_INTEL_CREDENTIAL_ENCRYPTION_KEY bound to this source and credential version): `{ kind: 'header', value }` (sent in `authHeaderName`), `{ kind: 'bearer', value }` or `{ kind: 'basic', username, password }` */
+          credential:
+            | {
+                /** @enum {string} */
+                kind: 'header';
+                value: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'bearer';
+                value: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'basic';
+                password: string;
+                username: string;
+              };
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "sourceKey": "example-phish-list",
+           *       "displayName": "Example phishing list",
+           *       "description": "Plain list of phishing hosts published by an example partner",
+           *       "format": "plain_list",
+           *       "url": "https://feeds.example.test/lists/phish.txt",
+           *       "config": {
+           *         "indicatorType": "domain"
+           *       },
+           *       "authKind": "header",
+           *       "authHeaderName": "X-Api-Key",
+           *       "hasCredential": true,
+           *       "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *       "trust": "low",
+           *       "defaultConfidence": 60,
+           *       "defaultSeverity": "high",
+           *       "defaultCategory": "phishing",
+           *       "defaultTtlDays": 30,
+           *       "removalMode": "expire_missing",
+           *       "scheduleMinutes": 360,
+           *       "enabled": true,
+           *       "status": "active",
+           *       "rspamdExport": false,
+           *       "licenceName": "Example Partner Data Licence 1.0",
+           *       "licenceUrl": "https://feeds.example.test/licence",
+           *       "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *       "licence": {
+           *         "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *         "confirmed": true,
+           *         "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *         "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *       },
+           *       "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *       "syncRequestedAt": null,
+           *       "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *       "lastFailureAt": null,
+           *       "consecutiveFailures": 0,
+           *       "lastErrorCode": null,
+           *       "activeIndicatorCount": 1842,
+           *       "stale": false,
+           *       "lastRun": {
+           *         "id": "981",
+           *         "trigger": "manual",
+           *         "status": "succeeded",
+           *         "startedAt": "2026-11-28T09:10:00.000Z",
+           *         "finishedAt": "2026-11-28T09:10:12.000Z",
+           *         "errorCode": null
+           *       },
+           *       "version": 4,
+           *       "createdAt": "2026-11-28T09:00:00.000Z",
+           *       "updatedAt": "2026-11-28T09:06:00.000Z"
+           *     }
+           */
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_source_deleting` */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_deleting';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description `ti_source_auth_invalid` (`field`, never a value) */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_auth_invalid';
+            correlationId?: string;
+            error: string;
+            field?: string;
+            issues?: {
+              issue?: string;
+            }[];
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_clearCredential_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Cleared (or there was none) */
+      204: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_disable_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "sourceKey": "example-phish-list",
+           *       "displayName": "Example phishing list",
+           *       "description": "Plain list of phishing hosts published by an example partner",
+           *       "format": "plain_list",
+           *       "url": "https://feeds.example.test/lists/phish.txt",
+           *       "config": {
+           *         "indicatorType": "domain"
+           *       },
+           *       "authKind": "header",
+           *       "authHeaderName": "X-Api-Key",
+           *       "hasCredential": true,
+           *       "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *       "trust": "low",
+           *       "defaultConfidence": 60,
+           *       "defaultSeverity": "high",
+           *       "defaultCategory": "phishing",
+           *       "defaultTtlDays": 30,
+           *       "removalMode": "expire_missing",
+           *       "scheduleMinutes": 360,
+           *       "enabled": false,
+           *       "status": "active",
+           *       "rspamdExport": false,
+           *       "licenceName": "Example Partner Data Licence 1.0",
+           *       "licenceUrl": "https://feeds.example.test/licence",
+           *       "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *       "licence": {
+           *         "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *         "confirmed": true,
+           *         "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *         "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *       },
+           *       "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *       "syncRequestedAt": null,
+           *       "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *       "lastFailureAt": null,
+           *       "consecutiveFailures": 0,
+           *       "lastErrorCode": null,
+           *       "activeIndicatorCount": 1842,
+           *       "stale": false,
+           *       "lastRun": {
+           *         "id": "981",
+           *         "trigger": "manual",
+           *         "status": "succeeded",
+           *         "startedAt": "2026-11-28T09:10:00.000Z",
+           *         "finishedAt": "2026-11-28T09:10:12.000Z",
+           *         "errorCode": null
+           *       },
+           *       "version": 4,
+           *       "createdAt": "2026-11-28T09:00:00.000Z",
+           *       "updatedAt": "2026-11-28T09:06:00.000Z"
+           *     }
+           */
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_enable_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "sourceKey": "example-phish-list",
+           *       "displayName": "Example phishing list",
+           *       "description": "Plain list of phishing hosts published by an example partner",
+           *       "format": "plain_list",
+           *       "url": "https://feeds.example.test/lists/phish.txt",
+           *       "config": {
+           *         "indicatorType": "domain"
+           *       },
+           *       "authKind": "header",
+           *       "authHeaderName": "X-Api-Key",
+           *       "hasCredential": true,
+           *       "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *       "trust": "low",
+           *       "defaultConfidence": 60,
+           *       "defaultSeverity": "high",
+           *       "defaultCategory": "phishing",
+           *       "defaultTtlDays": 30,
+           *       "removalMode": "expire_missing",
+           *       "scheduleMinutes": 360,
+           *       "enabled": true,
+           *       "status": "active",
+           *       "rspamdExport": false,
+           *       "licenceName": "Example Partner Data Licence 1.0",
+           *       "licenceUrl": "https://feeds.example.test/licence",
+           *       "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *       "licence": {
+           *         "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *         "confirmed": true,
+           *         "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *         "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *       },
+           *       "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *       "syncRequestedAt": null,
+           *       "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *       "lastFailureAt": null,
+           *       "consecutiveFailures": 0,
+           *       "lastErrorCode": null,
+           *       "activeIndicatorCount": 1842,
+           *       "stale": false,
+           *       "lastRun": {
+           *         "id": "981",
+           *         "trigger": "manual",
+           *         "status": "succeeded",
+           *         "startedAt": "2026-11-28T09:10:00.000Z",
+           *         "finishedAt": "2026-11-28T09:10:12.000Z",
+           *         "errorCode": null
+           *       },
+           *       "version": 4,
+           *       "createdAt": "2026-11-28T09:00:00.000Z",
+           *       "updatedAt": "2026-11-28T09:06:00.000Z"
+           *     }
+           */
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_source_licence_unconfirmed`, `ti_source_deleting` */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_licence_unconfirmed' | 'ti_source_deleting';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description `ti_source_config_invalid` (`issues`), `ti_source_credential_missing` */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_config_invalid' | 'ti_source_credential_missing';
+            correlationId?: string;
+            error: string;
+            field?: string;
+            issues?: {
+              issue?: string;
+            }[];
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_confirmLicence_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /**
+           * @description The caller confirms the licence check
+           * @enum {boolean}
+           */
+          confirm: true;
+          /** @description `licence.termsSha256` of the source as read (must still be current) */
+          termsSha256: string;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "sourceKey": "example-phish-list",
+           *       "displayName": "Example phishing list",
+           *       "description": "Plain list of phishing hosts published by an example partner",
+           *       "format": "plain_list",
+           *       "url": "https://feeds.example.test/lists/phish.txt",
+           *       "config": {
+           *         "indicatorType": "domain"
+           *       },
+           *       "authKind": "header",
+           *       "authHeaderName": "X-Api-Key",
+           *       "hasCredential": true,
+           *       "credentialSetAt": "2026-11-28T09:00:00.000Z",
+           *       "trust": "low",
+           *       "defaultConfidence": 60,
+           *       "defaultSeverity": "high",
+           *       "defaultCategory": "phishing",
+           *       "defaultTtlDays": 30,
+           *       "removalMode": "expire_missing",
+           *       "scheduleMinutes": 360,
+           *       "enabled": true,
+           *       "status": "active",
+           *       "rspamdExport": false,
+           *       "licenceName": "Example Partner Data Licence 1.0",
+           *       "licenceUrl": "https://feeds.example.test/licence",
+           *       "termsNote": "Internal use for mail filtering only; no redistribution.",
+           *       "licence": {
+           *         "termsSha256": "9b2f0c4d7a1e3b5c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+           *         "confirmed": true,
+           *         "confirmedAt": "2026-11-28T09:05:00.000Z",
+           *         "confirmedByUserId": "0190f0f0-0000-7000-8000-0000000000a1"
+           *       },
+           *       "nextRunAt": "2026-11-28T15:10:00.000Z",
+           *       "syncRequestedAt": null,
+           *       "lastSuccessAt": "2026-11-28T09:10:12.000Z",
+           *       "lastFailureAt": null,
+           *       "consecutiveFailures": 0,
+           *       "lastErrorCode": null,
+           *       "activeIndicatorCount": 1842,
+           *       "stale": false,
+           *       "lastRun": {
+           *         "id": "981",
+           *         "trigger": "manual",
+           *         "status": "succeeded",
+           *         "startedAt": "2026-11-28T09:10:00.000Z",
+           *         "finishedAt": "2026-11-28T09:10:12.000Z",
+           *         "errorCode": null
+           *       },
+           *       "version": 4,
+           *       "createdAt": "2026-11-28T09:00:00.000Z",
+           *       "updatedAt": "2026-11-28T09:06:00.000Z"
+           *     }
+           */
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_source_licence_changed`, `ti_source_deleting` */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_licence_changed' | 'ti_source_deleting';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description `ti_source_licence_missing` */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_licence_missing';
+            correlationId?: string;
+            error: string;
+            field?: string;
+            issues?: {
+              issue?: string;
+            }[];
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_requestSync_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Requested */
+      202: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            activeIndicatorCount: number;
+            authHeaderName: string | null;
+            /** @enum {string} */
+            authKind: 'none' | 'header' | 'basic' | 'bearer';
+            config: {
+              [key: string]: unknown;
+            };
+            consecutiveFailures: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            credentialSetAt: string | null;
+            /** @enum {string|null} */
+            defaultCategory: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            defaultConfidence: number;
+            /** @enum {string} */
+            defaultSeverity: 'low' | 'medium' | 'high' | 'critical';
+            defaultTtlDays: number | null;
+            description: string | null;
+            displayName: string;
+            enabled: boolean;
+            /** @enum {string} */
+            format: 'plain_list' | 'csv' | 'json' | 'stix_taxii' | 'misp_feed';
+            /** @description A credential is stored (it is never returned) */
+            hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            id: string;
+            lastErrorCode: string | null;
+            /** Format: date-time */
+            lastFailureAt: string | null;
+            lastRun: {
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+            } | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            licence: {
+              /** @description A confirmation of exactly the current licence fields and feed URL is recorded */
+              confirmed: boolean;
+              /** Format: date-time */
+              confirmedAt: string | null;
+              /** Format: uuid */
+              confirmedByUserId: string | null;
+              /** @description SHA-256 of `licenceName \n licenceUrl \n termsNote \n url` (send it to confirm) */
+              termsSha256: string;
+            };
+            licenceName: string | null;
+            licenceUrl: string | null;
+            /** Format: date-time */
+            nextRunAt: string | null;
+            /** @enum {string} */
+            removalMode: 'expire_missing' | 'keep_until_expiry';
+            rspamdExport: boolean;
+            scheduleMinutes: number;
+            sourceKey: string;
+            /** @description Enabled and no successful sync within 3 × the schedule (TI17 `ti_source_stale`) */
+            stale: boolean;
+            /** @enum {string} */
+            status: 'active' | 'deleting';
+            /** Format: date-time */
+            syncRequestedAt: string | null;
+            termsNote: string | null;
+            /** @enum {string} */
+            trust: 'authoritative' | 'high' | 'medium' | 'low';
+            /** Format: date-time */
+            updatedAt: string;
+            url: string;
+            /** @description Compare-and-set counter of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_source_disabled`, `ti_source_deleting` */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_disabled' | 'ti_source_deleting';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_listRuns_v1: {
+    parameters: {
+      query?: {
+        /** @description Signed cursor of the previous page (`nextCursor`) */
+        cursor?: string;
+        /** @description Page size (1–100, default 25) */
+        limit?: string;
+        /** @description `-id` (newest first) */
+        sort?: '-id';
+        /** @description Only runs with these statuses (comma separated) */
+        status?: string;
+      };
+      header?: never;
+      path: {
+        /** @description Source public id (UUID) */
+        publicId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "data": [
+           *         {
+           *           "id": "981",
+           *           "sourceId": "0190f0f0-0000-7000-8000-0000000000c1",
+           *           "trigger": "manual",
+           *           "requestedByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+           *           "status": "succeeded",
+           *           "startedAt": "2026-11-28T09:10:00.000Z",
+           *           "finishedAt": "2026-11-28T09:10:12.000Z",
+           *           "durationMs": 12034,
+           *           "httpStatus": 200,
+           *           "bytesDownloaded": 48213,
+           *           "pages": 1,
+           *           "entriesTotal": 1850,
+           *           "entriesAccepted": 1842,
+           *           "entriesRejected": 8,
+           *           "inserted": 31,
+           *           "updated": 4,
+           *           "unchanged": 1807,
+           *           "reactivated": 0,
+           *           "removed": 2,
+           *           "rejectedByReason": {
+           *             "public_suffix": 3,
+           *             "invalid_value": 5
+           *           },
+           *           "errorCode": null,
+           *           "warnings": [],
+           *           "createdAt": "2026-11-28T09:10:00.000Z"
+           *         }
+           *       ],
+           *       "nextCursor": null
+           *     }
+           */
+          'application/json': {
+            /** @description Newest first */
+            data: {
+              bytesDownloaded: number;
+              /** Format: date-time */
+              createdAt: string;
+              durationMs: number | null;
+              entriesAccepted: number;
+              entriesRejected: number;
+              entriesTotal: number;
+              /** @description `TI_SYNC_ERROR_CODES` */
+              errorCode: string | null;
+              /** Format: date-time */
+              finishedAt: string | null;
+              httpStatus: number | null;
+              /** @description Sync run id (decimal) */
+              id: string;
+              inserted: number;
+              pages: number;
+              reactivated: number;
+              /** @description `TI_REJECT_REASONS` → count */
+              rejectedByReason: {
+                [key: string]: number;
+              };
+              removed: number;
+              /** Format: uuid */
+              requestedByUserId: string | null;
+              /**
+               * Format: uuid
+               * @description Source public id
+               */
+              sourceId: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** @enum {string} */
+              status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+              /** @enum {string} */
+              trigger: 'schedule' | 'manual' | 'retry';
+              unchanged: number;
+              updated: number;
+              /** @description `TI_SYNC_WARNING_CODES` */
+              warnings: string[];
+            }[];
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `"<path>: <issue>"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed' | 'cursor_invalid';
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No threat-intelligence source with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_source_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelSourcesController_getRun_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Sync run id (decimal) */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "981",
+           *       "sourceId": "0190f0f0-0000-7000-8000-0000000000c1",
+           *       "trigger": "manual",
+           *       "requestedByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+           *       "status": "succeeded",
+           *       "startedAt": "2026-11-28T09:10:00.000Z",
+           *       "finishedAt": "2026-11-28T09:10:12.000Z",
+           *       "durationMs": 12034,
+           *       "httpStatus": 200,
+           *       "bytesDownloaded": 48213,
+           *       "pages": 1,
+           *       "entriesTotal": 1850,
+           *       "entriesAccepted": 1842,
+           *       "entriesRejected": 8,
+           *       "inserted": 31,
+           *       "updated": 4,
+           *       "unchanged": 1807,
+           *       "reactivated": 0,
+           *       "removed": 2,
+           *       "rejectedByReason": {
+           *         "public_suffix": 3,
+           *         "invalid_value": 5
+           *       },
+           *       "errorCode": null,
+           *       "warnings": [],
+           *       "createdAt": "2026-11-28T09:10:00.000Z"
+           *     }
+           */
+          'application/json': {
+            bytesDownloaded: number;
+            /** Format: date-time */
+            createdAt: string;
+            durationMs: number | null;
+            entriesAccepted: number;
+            entriesRejected: number;
+            entriesTotal: number;
+            /** @description `TI_SYNC_ERROR_CODES` */
+            errorCode: string | null;
+            /** Format: date-time */
+            finishedAt: string | null;
+            httpStatus: number | null;
+            /** @description Sync run id (decimal) */
+            id: string;
+            inserted: number;
+            pages: number;
+            reactivated: number;
+            /** @description `TI_REJECT_REASONS` → count */
+            rejectedByReason: {
+              [key: string]: number;
+            };
+            removed: number;
+            /** Format: uuid */
+            requestedByUserId: string | null;
+            /**
+             * Format: uuid
+             * @description Source public id
+             */
+            sourceId: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+            /** @enum {string} */
+            trigger: 'schedule' | 'manual' | 'retry';
+            unchanged: number;
+            updated: number;
+            /** @description `TI_SYNC_WARNING_CODES` */
+            warnings: string[];
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No sync run with that id */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_sync_run_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
         };
       };
       /** @description Unexpected error (internal_error; no details are disclosed) */
@@ -123637,6 +129084,1208 @@ export interface operations {
       };
     };
   };
+  ThreatIntelIndicatorsController_list_v1: {
+    parameters: {
+      query?: {
+        /** @description Signed cursor of the previous page (`nextCursor`) */
+        cursor?: string;
+        /** @description Only expired (`true`) or unexpired (`false`) rows */
+        expired?: string;
+        /** @description Page size (1–100, default 25) */
+        limit?: string;
+        /** @description `-id` (newest first) */
+        sort?: '-id';
+        /** @description Only `active` or `suppressed` rows */
+        status?: string;
+        /** @description Only these types (comma separated: url, domain, ip, cidr) */
+        type?: string;
+        /** @description Only this value (normalized like a new indicator; needs exactly one `type`) */
+        value?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "data": [
+           *         {
+           *           "id": "61234",
+           *           "type": "domain",
+           *           "value": "invoice-portal.example",
+           *           "valueSha256": "5f8a3d2b1c0e9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a",
+           *           "severity": "high",
+           *           "confidence": 100,
+           *           "category": "phishing",
+           *           "reason": "Lookalike of our billing portal seen in a campaign",
+           *           "tags": [
+           *             "tlp:amber"
+           *           ],
+           *           "status": "active",
+           *           "expiresAt": "2027-05-28T00:00:00.000Z",
+           *           "expired": false,
+           *           "hitCount": 2,
+           *           "lastHitAt": "2026-11-28T08:00:00.000Z",
+           *           "addedByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+           *           "createdAt": "2026-11-28T09:30:00.000Z",
+           *           "updatedAt": "2026-11-28T09:30:00.000Z",
+           *           "version": 1795858200000
+           *         }
+           *       ],
+           *       "nextCursor": null
+           *     }
+           */
+          'application/json': {
+            /** @description Newest first */
+            data: {
+              /** Format: uuid */
+              addedByUserId: string | null;
+              /** @enum {string|null} */
+              category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+              confidence: number;
+              /** Format: date-time */
+              createdAt: string;
+              expired: boolean;
+              /** Format: date-time */
+              expiresAt: string | null;
+              /** @description Sightings in your own mail (hourly aggregated) */
+              hitCount: number;
+              /** @description Indicator id (decimal) */
+              id: string;
+              /** Format: date-time */
+              lastHitAt: string | null;
+              reason: string | null;
+              /** @enum {string} */
+              severity: 'low' | 'medium' | 'high' | 'critical';
+              /** @enum {string} */
+              status: 'active' | 'suppressed';
+              tags: string[];
+              /** @enum {string} */
+              type: 'url' | 'domain' | 'ip' | 'cidr';
+              /** Format: date-time */
+              updatedAt: string;
+              /** @description Normalized value */
+              value: string;
+              valueSha256: string;
+              /** @description Compare-and-set token of PATCH */
+              version: number;
+            }[];
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `"<path>: <issue>"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed' | 'cursor_invalid';
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelIndicatorsController_add_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @enum {string} */
+          category?: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other';
+          /** @description 0–100 (default 100) */
+          confidence?: number;
+          /**
+           * Format: date-time
+           * @description Ignored after this instant (in the future, at most 730 days ahead)
+           */
+          expiresAt?: string;
+          /** @description Why the indicator is added (audited) */
+          reason?: string;
+          /**
+           * @description `high`/`critical` → your mail is `malicious` (`url.tenant_indicator_malicious`); `low`/`medium` → `suspicious` (`url.tenant_indicator_suspicious`)
+           * @enum {string}
+           */
+          severity: 'low' | 'medium' | 'high' | 'critical';
+          tags?: string[];
+          /**
+           * @description `url`, `domain` (matches the host and every subdomain), `ip` or `cidr` (IPv4 /16–/31, IPv6 /32–/120 in steps of 8). Other types: `422 ti_type_not_allowed`
+           * @enum {string}
+           */
+          type: 'ip' | 'domain' | 'url' | 'email' | 'file_sha256' | 'cidr';
+          /** @description Normalized like platform indicators (URL identity form, IDNA ASCII domain, canonical IP, network address); public suffixes and the platform’s protected domains are refused */
+          value: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Created */
+      201: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            addedByUserId: string | null;
+            /** @enum {string|null} */
+            category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            confidence: number;
+            /** Format: date-time */
+            createdAt: string;
+            expired: boolean;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** @description Sightings in your own mail (hourly aggregated) */
+            hitCount: number;
+            /** @description Indicator id (decimal) */
+            id: string;
+            /** Format: date-time */
+            lastHitAt: string | null;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            /** @enum {string} */
+            status: 'active' | 'suppressed';
+            tags: string[];
+            /** @enum {string} */
+            type: 'url' | 'domain' | 'ip' | 'cidr';
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Normalized value */
+            value: string;
+            valueSha256: string;
+            /** @description Compare-and-set token of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description `indicator_exists` (`id`), `ti_tenant_limit` (`limit`) */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'indicator_exists' | 'ti_tenant_limit';
+            correlationId?: string;
+            error: string;
+            id?: string;
+            limit?: number;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description `ti_value_invalid` (`reason`), `ti_value_protected`, `ti_type_not_allowed` */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_value_invalid' | 'ti_value_protected' | 'ti_type_not_allowed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            reason?: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelIndicatorsController_get_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Indicator id (decimal, from the list) */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "61234",
+           *       "type": "domain",
+           *       "value": "invoice-portal.example",
+           *       "valueSha256": "5f8a3d2b1c0e9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a",
+           *       "severity": "high",
+           *       "confidence": 100,
+           *       "category": "phishing",
+           *       "reason": "Lookalike of our billing portal seen in a campaign",
+           *       "tags": [
+           *         "tlp:amber"
+           *       ],
+           *       "status": "active",
+           *       "expiresAt": "2027-05-28T00:00:00.000Z",
+           *       "expired": false,
+           *       "hitCount": 2,
+           *       "lastHitAt": "2026-11-28T08:00:00.000Z",
+           *       "addedByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+           *       "createdAt": "2026-11-28T09:30:00.000Z",
+           *       "updatedAt": "2026-11-28T09:30:00.000Z",
+           *       "version": 1795858200000
+           *     }
+           */
+          'application/json': {
+            /** Format: uuid */
+            addedByUserId: string | null;
+            /** @enum {string|null} */
+            category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            confidence: number;
+            /** Format: date-time */
+            createdAt: string;
+            expired: boolean;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** @description Sightings in your own mail (hourly aggregated) */
+            hitCount: number;
+            /** @description Indicator id (decimal) */
+            id: string;
+            /** Format: date-time */
+            lastHitAt: string | null;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            /** @enum {string} */
+            status: 'active' | 'suppressed';
+            tags: string[];
+            /** @enum {string} */
+            type: 'url' | 'domain' | 'ip' | 'cidr';
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Normalized value */
+            value: string;
+            valueSha256: string;
+            /** @description Compare-and-set token of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No indicator of your organization with that id (another organization’s and platform ids answer the same) */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_indicator_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelIndicatorsController_remove_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Indicator id (decimal, from the list) */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted */
+      204: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No indicator of your organization with that id (another organization’s and platform ids answer the same) */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_indicator_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelIndicatorsController_update_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path: {
+        /** @description Indicator id (decimal, from the list) */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @enum {string|null} */
+          category?: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+          confidence?: number;
+          /**
+           * Format: date-time
+           * @description null = no expiry; else in the future, at most 730 days ahead
+           */
+          expiresAt?: string | null;
+          reason?: string | null;
+          /** @enum {string} */
+          severity?: 'low' | 'medium' | 'high' | 'critical';
+          tags?: string[];
+          /** @description The `version` read (compare-and-set) */
+          version: number;
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "61234",
+           *       "type": "domain",
+           *       "value": "invoice-portal.example",
+           *       "valueSha256": "5f8a3d2b1c0e9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a",
+           *       "severity": "high",
+           *       "confidence": 100,
+           *       "category": "phishing",
+           *       "reason": "Lookalike of our billing portal seen in a campaign",
+           *       "tags": [
+           *         "tlp:amber"
+           *       ],
+           *       "status": "active",
+           *       "expiresAt": "2027-05-28T00:00:00.000Z",
+           *       "expired": false,
+           *       "hitCount": 2,
+           *       "lastHitAt": "2026-11-28T08:00:00.000Z",
+           *       "addedByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+           *       "createdAt": "2026-11-28T09:30:00.000Z",
+           *       "updatedAt": "2026-11-28T09:30:00.000Z",
+           *       "version": 1795858200000
+           *     }
+           */
+          'application/json': {
+            /** Format: uuid */
+            addedByUserId: string | null;
+            /** @enum {string|null} */
+            category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+            confidence: number;
+            /** Format: date-time */
+            createdAt: string;
+            expired: boolean;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** @description Sightings in your own mail (hourly aggregated) */
+            hitCount: number;
+            /** @description Indicator id (decimal) */
+            id: string;
+            /** Format: date-time */
+            lastHitAt: string | null;
+            reason: string | null;
+            /** @enum {string} */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            /** @enum {string} */
+            status: 'active' | 'suppressed';
+            tags: string[];
+            /** @enum {string} */
+            type: 'url' | 'domain' | 'ip' | 'cidr';
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Normalized value */
+            value: string;
+            valueSha256: string;
+            /** @description Compare-and-set token of PATCH */
+            version: number;
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No indicator of your organization with that id (another organization’s and platform ids answer the same) */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'threat_indicator_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description `ti_indicator_conflict` (`currentVersion`) */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_indicator_conflict';
+            correlationId?: string;
+            currentVersion?: number;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ThreatIntelIndicatorsController_bulkAdd_v1: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Client-chosen key, 1-128 characters of `[A-Za-z0-9._:-]`, unique per organization (case-sensitive). The first successful (2xx) response is stored for 24 hours: repeating the same request with the same key returns it again with the response header `Idempotency-Replayed: true` and changes nothing. The same key with a different request (body, path, operation or caller) is `422 idempotency_key_reused`. Errors (4xx) are not stored: fix the request and retry with the same key. */
+        'Idempotency-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description At most TI_TENANT_BULK_MAX (default 500) entries; each gets its own result */
+          entries: {
+            /** @enum {string} */
+            category?: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other';
+            /** @description 0–100 (default 100) */
+            confidence?: number;
+            /**
+             * Format: date-time
+             * @description Ignored after this instant (in the future, at most 730 days ahead)
+             */
+            expiresAt?: string;
+            /** @description Why the indicator is added (audited) */
+            reason?: string;
+            /**
+             * @description `high`/`critical` → your mail is `malicious` (`url.tenant_indicator_malicious`); `low`/`medium` → `suspicious` (`url.tenant_indicator_suspicious`)
+             * @enum {string}
+             */
+            severity: 'low' | 'medium' | 'high' | 'critical';
+            tags?: string[];
+            /**
+             * @description `url`, `domain` (matches the host and every subdomain), `ip` or `cidr` (IPv4 /16–/31, IPv6 /32–/120 in steps of 8). Other types: `422 ti_type_not_allowed`
+             * @enum {string}
+             */
+            type: 'ip' | 'domain' | 'url' | 'email' | 'file_sha256' | 'cidr';
+            /** @description Normalized like platform indicators (URL identity form, IDNA ASCII domain, canonical IP, network address); public suffixes and the platform’s protected domains are refused */
+            value: string;
+          }[];
+        };
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          'Idempotency-Replayed': components['headers']['Idempotency-Replayed'];
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "created": 2,
+           *       "exists": 1,
+           *       "invalid": 0,
+           *       "results": [
+           *         {
+           *           "index": 0,
+           *           "result": "exists",
+           *           "id": "61234"
+           *         },
+           *         {
+           *           "index": 1,
+           *           "result": "created",
+           *           "id": "61240"
+           *         },
+           *         {
+           *           "index": 2,
+           *           "result": "created",
+           *           "id": "61241"
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': {
+            created: number;
+            exists: number;
+            invalid: number;
+            results: {
+              /** @description The indicator id (created or existing) */
+              id: string | null;
+              /** @description Position in `entries` */
+              index: number;
+              /** @description `created`, `exists` or `invalid:<reason>` (`invalid_value`, `unsupported_type`, `public_suffix`, `protected_value`, `too_long`, `duplicate`, `expired`, `limit_reached`) */
+              result: string;
+            }[];
+          };
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description `ti_bulk_too_large` (`max`) */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ti_bulk_too_large';
+            correlationId?: string;
+            error: string;
+            max?: number;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   ThreatIntelligenceController_lookup_v1: {
     parameters: {
       query?: {
@@ -123664,9 +130313,30 @@ export interface operations {
            *       "type": "domain",
            *       "valueSha256": "a3c9d0f1e2b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
            *       "known": true,
+           *       "gate": "malicious",
+           *       "sources": 2,
+           *       "reputationScore": 75,
            *       "matches": [
            *         {
+           *           "source": "tenant_indicator",
+           *           "scope": "tenant",
+           *           "sourceKind": "tenant",
+           *           "trust": null,
+           *           "effectiveConfidence": 100,
+           *           "gate": "malicious",
+           *           "severity": "high",
+           *           "category": "phishing",
+           *           "firstSeenAt": "2026-11-20T10:00:00.000Z",
+           *           "lastSeenAt": "2026-11-20T10:00:00.000Z",
+           *           "expiresAt": null
+           *         },
+           *         {
            *           "source": "platform_indicator",
+           *           "scope": "platform",
+           *           "sourceKind": "feed",
+           *           "trust": "medium",
+           *           "effectiveConfidence": 70,
+           *           "gate": "suspicious",
            *           "severity": "high",
            *           "category": "phishing",
            *           "firstSeenAt": "2026-11-02T08:15:00.000Z",
@@ -123677,22 +130347,53 @@ export interface operations {
            *     }
            */
           'application/json': {
-            /** @description True when at least one platform source lists the value */
+            /**
+             * @description Step ATP-1: the strongest gate over every match (what the engines would make of it; null when unknown)
+             * @enum {string|null}
+             */
+            gate?: 'malicious' | 'suspicious' | 'informational' | null;
+            /** @description True when at least one platform source or one of your own indicators lists it */
             known: boolean;
             matches: {
               /** @enum {string|null} */
               category: 'phishing' | 'malware' | 'spam' | 'scam' | 'c2' | 'other' | null;
+              /** @description min(confidence, trust ceiling) for platform rows; your confidence otherwise */
+              effectiveConfidence?: number;
               /** Format: date-time */
               expiresAt: string | null;
               /** Format: date-time */
               firstSeenAt: string;
+              /**
+               * @description Platform: `malicious` only for high/critical rows of authoritative or high trust at or above the malicious threshold; tenant rows are not gated (high/critical → `malicious`, else `suspicious`)
+               * @enum {string}
+               */
+              gate?: 'malicious' | 'suspicious' | 'informational';
               /** Format: date-time */
               lastSeenAt: string;
+              /**
+               * @description `platform` or `tenant` (your organization only)
+               * @enum {string}
+               */
+              scope?: 'platform' | 'tenant';
               /** @enum {string} */
               severity: 'low' | 'medium' | 'high' | 'critical';
               /** @enum {string} */
-              source: 'platform_indicator' | 'hash_catalog';
+              source: 'platform_indicator' | 'hash_catalog' | 'tenant_indicator';
+              /**
+               * @description `analyst`, `sandbox`, `feed` (platform) or `tenant`; never a source name
+               * @enum {string}
+               */
+              sourceKind?: 'analyst' | 'sandbox' | 'feed' | 'tenant';
+              /**
+               * @description Platform rows only
+               * @enum {string|null}
+               */
+              trust?: 'authoritative' | 'high' | 'medium' | 'low' | null;
             }[];
+            /** @description Display-only platform reputation (best effective confidence + 5 per extra source) */
+            reputationScore?: number;
+            /** @description Distinct platform sources listing the value (never their names) */
+            sources?: number;
             /** @enum {string} */
             type: 'sha256' | 'url' | 'domain' | 'ip';
             /** @description SHA-256 of the normalized value (the indicator key; never the value itself) */
@@ -123803,6 +130504,147 @@ export interface operations {
             /** @enum {integer} */
             statusCode: 503;
           };
+        };
+      };
+    };
+  };
+  ThreatIntelIndicatorsController_summary_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "total": 42,
+           *       "limit": 10000,
+           *       "byType": {
+           *         "url": 10,
+           *         "domain": 25,
+           *         "ip": 4,
+           *         "cidr": 3
+           *       },
+           *       "byStatus": {
+           *         "active": 42,
+           *         "suppressed": 0
+           *       },
+           *       "expired": 5,
+           *       "platform": {
+           *         "enabledSources": 3,
+           *         "latestSuccessAt": "2026-11-28T09:10:12.000Z"
+           *       }
+           *     }
+           */
+          'application/json': {
+            byStatus: {
+              active: number;
+              suppressed: number;
+            };
+            byType: {
+              cidr: number;
+              domain: number;
+              ip: number;
+              url: number;
+            };
+            expired: number;
+            /** @description TI_TENANT_MAX_INDICATORS */
+            limit: number;
+            /** @description Freshness of the platform intelligence (never source names) */
+            platform: {
+              /** @description Enabled platform feed sources (no names) */
+              enabledSources: number;
+              /**
+               * Format: date-time
+               * @description Latest successful platform feed sync
+               */
+              latestSuccessAt: string | null;
+            };
+            total: number;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
     };

@@ -36,7 +36,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
     expect([...URL_VERDICTS]).toEqual(['clean', 'suspicious', 'malicious', 'unknown']);
     const sorted = [...URL_VERDICTS].sort((a, b) => urlVerdictRank(a) - urlVerdictRank(b));
     expect(sorted).toEqual(['clean', 'unknown', 'suspicious', 'malicious']);
-    expect(URL_MAPPING_VERSION).toBe('url-map/1');
+    expect(URL_MAPPING_VERSION).toBe('url-map/2');
   });
 
   it('lists every U10 code in the order of the design table, then the engine-level codes', () => {
@@ -48,6 +48,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.phishing_high_confidence',
       'url.tenant_blocked',
       'url.dynamic_phishing',
+      'url.tenant_indicator_malicious',
       'url.lookalike_homoglyph',
       'url.lookalike_edit_distance',
       'url.lookalike_combosquat',
@@ -72,6 +73,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.credential_form_cross_origin',
       'url.dynamic_download',
       'url.dynamic_cross_origin_form',
+      'url.tenant_indicator_suspicious',
       'url.fetch_timeout',
       'url.fetch_dns_error',
       'url.fetch_tls_error',
@@ -93,6 +95,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.allowlisted',
       'url.charset_guess',
       'url.fetch_skipped_limit',
+      'url.intel_low_confidence',
       'clean.no_findings',
       'url.none',
       'url.content_incomplete',
@@ -519,9 +522,9 @@ describe('resolveUrlSettings (U13)', () => {
     expect(result.violations.map((v) => v.path)).toEqual(['scanTimeFetch', 'rewrite.expiryDays']);
   });
 
-  it('versions the settings with url-map/1', () => {
+  it('versions the settings with url-map/2', () => {
     expect(settingsVersion(URL_MAPPING_VERSION, platform(), null)).toMatch(
-      /^url-map\/1;p=[0-9a-f]{12};t=none$/,
+      /^url-map\/2;p=[0-9a-f]{12};t=none$/,
     );
     expect(settingsVersion(URL_MAPPING_VERSION, platform(), 3)).not.toBe(
       settingsVersion(URL_MAPPING_VERSION, platform({ scanTimeFetch: 'all' }), 3),

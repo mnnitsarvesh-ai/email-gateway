@@ -97,7 +97,7 @@ export class UrlMetrics {
     );
     this.findings = registry.counter(
       'scan_url_findings_total',
-      'URL reason codes recorded per URL, by code (the bounded url-map/1 enum)',
+      'URL reason codes recorded per URL, by code (the bounded url-map/2 enum)',
       ['code'],
     );
     this.reputationLookups = registry.counter(
