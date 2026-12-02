@@ -1,9 +1,16 @@
 import {
+  ASSISTANT_FOREIGN_ORGANIZATION_CODE,
+  ASSISTANT_FOREIGN_ORGANIZATION_MESSAGE,
   confirmationSpecOf,
   guardMessageOf,
   type ExecutionDecision,
 } from '@email-gateway/assistant';
-import { REPORT_ERROR_CODES, REPORT_GUARD_MESSAGES } from '../assistant.errors';
+import {
+  ASSISTANT_OWN_ORGANIZATION_ONLY,
+  ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+  REPORT_ERROR_CODES,
+  REPORT_GUARD_MESSAGES,
+} from '../assistant.errors';
 
 /**
  * The one guard of each native tool (step AI-R D2 step 1, D5 step 2): the stored execution keeps
@@ -14,6 +21,15 @@ const REPORT_LIMIT_MESSAGES: Readonly<Record<string, string>> = {
     'The daily limit of security reports is reached (UTC day); try again tomorrow.',
   [REPORT_ERROR_CODES.emailLimit]:
     'The daily limit of report emails is reached (UTC day); try again tomorrow.',
+};
+
+/**
+ * Step AI-7a D1/D5: refusals of the own-organization scope, whatever their decision
+ * (`denied_permission`, `denied_not_applicable`), by their stored `error_code`.
+ */
+const OWN_ORGANIZATION_MESSAGES: Readonly<Record<string, string>> = {
+  [ASSISTANT_FOREIGN_ORGANIZATION_CODE]: ASSISTANT_FOREIGN_ORGANIZATION_MESSAGE,
+  [ASSISTANT_OWN_ORGANIZATION_ONLY]: ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
 };
 
 const NATIVE_GUARD_MESSAGES: Readonly<Record<string, string>> = {
@@ -51,6 +67,9 @@ export function refusalMessageOf(
   errorCode: string | null = null,
 ): string | null {
   if (decision === 'allowed') return null;
+  if (errorCode !== null && OWN_ORGANIZATION_MESSAGES[errorCode]) {
+    return OWN_ORGANIZATION_MESSAGES[errorCode];
+  }
   // Step AI-R: the daily limits of the native report tools (`denied_budget` with its own code).
   if (decision === 'denied_budget' && errorCode !== null && REPORT_LIMIT_MESSAGES[errorCode]) {
     return REPORT_LIMIT_MESSAGES[errorCode];

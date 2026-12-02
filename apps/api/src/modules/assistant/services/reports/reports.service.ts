@@ -24,6 +24,7 @@ import {
   type ReportWithRefs,
 } from '../../repositories/reports.repository';
 import { isReportKeyOf, ReportObjectError, ReportObjectStore } from './report-object-store';
+import { assertNotOverride } from '../../assistant-own-organization.guard';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -126,8 +127,8 @@ export function reportView(
 
 /**
  * The reports of the assistant as their owner sees them (step AI-R §4.1, D6, D7): `GET
- * /assistant/reports/{reportId}` (owner only — organization of the scope, the user, the platform
- * override id — else `404 assistant_report_not_found`; the HTML from object storage only while
+ * /assistant/reports/{reportId}` (owner only — organization of the scope and the user, never
+ * under a platform override (step AI-7a D1) — else `404 assistant_report_not_found`; the HTML from object storage only while
  * the report is `available`, inside JSON, never as `text/html`) and the deletion of report
  * objects after a content purge (retention job and the conversation delete route). Logs carry
  * ids and codes only, never keys or HTML.
@@ -152,8 +153,10 @@ export class ReportsService {
     scope: TenantScope,
     reportId: string,
   ): Promise<ReportResultView> {
+    // Step AI-7a D1 (defence in depth; the route guard refuses first).
+    assertNotOverride(principal);
     const owner = { scope, userId: principal.userId };
-    const row = await this.reports.findOwned(owner, principal.override?.id ?? null, reportId);
+    const row = await this.reports.findOwned(owner, null, reportId);
     if (!row) throw assistantReportNotFound();
     const deliveries = await this.deliveries.listForReport(
       scope.organizationId,

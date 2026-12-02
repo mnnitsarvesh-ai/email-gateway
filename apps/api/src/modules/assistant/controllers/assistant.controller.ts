@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   CurrentPrincipal,
@@ -17,6 +17,7 @@ import { ZodValidationPipe } from '../../../validation/zod-validation.pipe';
 import { Client } from '../../auth/client-context.decorator';
 import type { ClientContext } from '../../auth/services/session.service';
 import {
+  ApiAssistantChatForbidden,
   ApiAssistantForbidden,
   ApiAssistantResponse,
   ApiAssistantUnavailable,
@@ -43,6 +44,7 @@ import { AssistantAvailabilityService } from '../services/assistant-availability
 import { AssistantSettingsService } from '../services/assistant-settings.service';
 import { AssistantUsageService } from '../services/assistant-usage.service';
 import { ConversationService } from '../services/conversation.service';
+import { AssistantOwnOrganizationGuard } from '../assistant-own-organization.guard';
 
 /** The principal of a `@UserOnly()` route (the guard already refused API keys). */
 export function userOf(principal: Principal): UserPrincipal {
@@ -67,7 +69,10 @@ export class AssistantStatusController {
   @ApiOperation({
     summary: 'Get the AI assistant status',
     description:
-      'Whether the AI assistant can answer for you now and, if not, why: `platform_disabled` ' +
+      'Whether the AI assistant can answer for you now and, if not, why: `platform_override` ' +
+      '(step AI-7a: you act under a platform override; the assistant works only with your own ' +
+      'organization’s data and is not available during a platform override, every other chat ' +
+      'route answers `403 assistant_own_organization_only`; checked first), `platform_disabled` ' +
       '(ASSISTANT_ENABLED off), `feature_disabled` (organization feature `ai_assistant` off), ' +
       '`tenant_disabled` (your organization has not enabled it with the external-processing ' +
       'acknowledgement), `provider_unavailable` (the provider breaker is open) or ' +
@@ -219,6 +224,7 @@ export class AssistantUsageController {
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant', version: '1' })
 export class AssistantToolsController {
   constructor(private readonly conversations: ConversationService) {}
@@ -229,13 +235,15 @@ export class AssistantToolsController {
     summary: 'List your AI assistant tools',
     description:
       'The tools the assistant may use for you: every enabled tool of the registry (one ' +
-      'existing `/api/v1` operation each) whose permission requirement you hold, the ' +
-      '`platform:*` tools for platform operators only. `name`, `module`, `title`, `access` and ' +
-      '`risk`, with the `registryVersion`. In AI-1 every tool is a read.' +
+      'existing `/api/v1` operation each) whose permission requirement you hold without the ' +
+      'cross-organization permissions (step AI-7a: the assistant works only with your own ' +
+      'organization), the reviewed platform-global tools for platform operators only. `name`, ' +
+      '`module`, `title`, `access` and `risk`, with the `registryVersion`. Not available during ' +
+      'a platform override (`403 assistant_own_organization_only`).' +
       USER_ONLY_RULE,
   })
   @ApiAssistantResponse(200, ToolsViewSchema, X.tools, 'Your enabled tools')
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   list(@CurrentPrincipal() principal: Principal): ToolsView {
     return this.conversations.tools(userOf(principal));
   }

@@ -201,7 +201,7 @@ test('usage, feedback, content search and the metadata-only audit of a conversat
   await expect(feedbackRow).toHaveCount(1, { timeout: 20_000 });
   await expect(feedbackRow).toContainText('Not helpful');
   await expect(feedbackRow).toContainText('Incomplete');
-  await expect(feedbackRow).toContainText('assistant-system/7');
+  await expect(feedbackRow).toContainText('assistant-system/8');
   await expectNoSeriousA11yViolations(page, 'AI administration: feedback');
 
   // (e) The conversation's audit (I24): metadata only, never the question, answer or title.
@@ -215,7 +215,7 @@ test('usage, feedback, content search and the metadata-only audit of a conversat
   expect(auditResponse.status()).toBe(200);
   expect(await auditResponse.text()).not.toContain(tag);
   const drawer = page.getByRole('dialog', { name: 'Conversation audit' });
-  await expect(drawer.getByRole('region', { name: 'Turns' })).toContainText('assistant-system/7');
+  await expect(drawer.getByRole('region', { name: 'Turns' })).toContainText('assistant-system/8');
   await expect(drawer.getByRole('region', { name: 'Ratings' })).toContainText('Incomplete');
   await expect(drawer).toContainText('Delta Admin');
   await expect(drawer).not.toContainText(tag);

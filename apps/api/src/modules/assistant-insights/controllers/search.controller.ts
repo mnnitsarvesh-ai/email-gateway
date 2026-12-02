@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CurrentPrincipal,
@@ -15,7 +15,7 @@ import { RateClass } from '../../../rate-limit/rate-class.decorator';
 import { ZodValidationPipe } from '../../../validation/zod-validation.pipe';
 import { ApiListErrors, ApiListQuery } from '../../messages/api-docs';
 import {
-  ApiInsightsForbidden,
+  ApiInsightsChatForbidden,
   ApiInsightsResponse,
   ApiInsightsUnavailable,
   USER_ONLY_RULE,
@@ -31,6 +31,7 @@ import {
 import { INSIGHTS_PERMISSIONS as P } from '../insights.constants';
 import { INSIGHTS_ERROR_CODES as C } from '../insights.errors';
 import { AssistantSearchService } from '../services/search.service';
+import { AssistantOwnOrganizationGuard } from '../../assistant/assistant-own-organization.guard';
 
 /** The principal of a `@UserOnly()` route (the guard already refused API keys). */
 export function userOf(principal: Principal): UserPrincipal {
@@ -44,6 +45,7 @@ export function userOf(principal: Principal): UserPrincipal {
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant', version: '1' })
 export class AssistantSearchController {
   constructor(private readonly service: AssistantSearchService) {}
@@ -69,7 +71,7 @@ export class AssistantSearchController {
   @ApiListQuery(SearchQuerySchema, SEARCH_PARAMETERS, ['q'])
   @ApiInsightsResponse(200, SearchPageSchema, X.searchPage, 'One page of matches')
   @ApiListErrors()
-  @ApiInsightsForbidden()
+  @ApiInsightsChatForbidden()
   @ApiInsightsUnavailable(
     [C.searchTimeout],
     'the search took longer than ASSISTANT_SEARCH_TIMEOUT_MS (`assistant_search_timeout`)',

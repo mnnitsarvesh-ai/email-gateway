@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import {
@@ -17,7 +28,7 @@ import { ZodValidationPipe } from '../../../validation/zod-validation.pipe';
 import { Client } from '../../auth/client-context.decorator';
 import type { ClientContext } from '../../auth/services/session.service';
 import {
-  ApiAssistantForbidden,
+  ApiAssistantChatForbidden,
   ApiAssistantGates,
   ApiAssistantResponse,
   ApiAssistantUnavailable,
@@ -45,6 +56,7 @@ import { ExecutionsService } from '../services/executions.service';
 import { NULL_SINK, SseWriter, wantsEventStream } from '../services/sse-writer';
 import { type TurnRequest, TurnEngineService } from '../services/turn-engine.service';
 import { userOf } from './assistant.controller';
+import { AssistantOwnOrganizationGuard } from '../assistant-own-organization.guard';
 
 const publicId = new ZodValidationPipe(PublicIdSchema);
 
@@ -83,6 +95,7 @@ const STREAM_DESCRIPTION =
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant', version: '1' })
 export class AssistantTurnsController {
   constructor(private readonly turns: TurnEngineService) {}
@@ -239,7 +252,7 @@ export class AssistantTurnsController {
   })
   @ApiAssistantResponse(202, CancelResultSchema, X.cancel, 'Cancellation requested')
   @ApiCodedError(404, 'Unknown turn, or one of another user or organization', [C.turnNotFound])
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   cancel(
     @CurrentPrincipal() principal: Principal,
@@ -254,6 +267,7 @@ export class AssistantTurnsController {
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant/executions', version: '1' })
 export class AssistantExecutionsController {
   constructor(private readonly executions: ExecutionsService) {}
@@ -271,7 +285,7 @@ export class AssistantExecutionsController {
   })
   @ApiAssistantResponse(200, ExecutionSchema, X.execution, 'The execution')
   @ApiExecutionNotFound()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   get(
     @CurrentPrincipal() principal: Principal,

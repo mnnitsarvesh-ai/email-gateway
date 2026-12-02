@@ -132,7 +132,6 @@ describe('queued work and ATO response requests (design 32 D10)', () => {
         'ato_providers_health_check',
         'ato_providers_backfill',
         'ato_account_mailbox_refresh',
-        'attachment_rescans_request',
         'message_lifecycle_rescan',
         'users_resend_invitation',
         'webhooks_test',
@@ -166,15 +165,15 @@ describe('queued work and ATO response requests (design 32 D10)', () => {
     const block = buildActionUpdates([
       { tool: 'ato_providers_health_check', callSeq: 2, status: 'executed', httpStatus: 202 },
       {
-        tool: 'attachment_rescans_request',
+        tool: 'message_lifecycle_rescan',
         callSeq: 3,
         status: 'executed',
         httpStatus: 202,
         resultSeq: 4,
         resultRowRef: true,
       },
-      // A dry run answers 200: the plain success line.
-      { tool: 'attachment_rescans_request', callSeq: 5, status: 'executed', httpStatus: 200 },
+      // A 200 answer of a queued-work tool: the plain success line.
+      { tool: 'message_lifecycle_rescan', callSeq: 5, status: 'executed', httpStatus: 200 },
       { tool: 'ato_account_mailbox_refresh', callSeq: 6, status: 'executed', httpStatus: 202 },
       { tool: 'ato_providers_backfill', callSeq: 7, status: 'executed', httpStatus: 202 },
       { tool: 'webhooks_test', callSeq: 8, status: 'executed', httpStatus: 202 },
@@ -189,8 +188,8 @@ describe('queued work and ATO response requests (design 32 D10)', () => {
     ]).split('\n');
     expect(block.slice(1)).toEqual([
       '- ato_providers_health_check (call r2): the user confirmed it; it was queued (HTTP 202).',
-      '- attachment_rescans_request (call r3): the user confirmed it; it was queued (HTTP 202). Result: ref r4, row ref r4.1.',
-      '- attachment_rescans_request (call r5): the user confirmed it; it succeeded (HTTP 200).',
+      '- message_lifecycle_rescan (call r3): the user confirmed it; it was queued (HTTP 202). Result: ref r4, row ref r4.1.',
+      '- message_lifecycle_rescan (call r5): the user confirmed it; it succeeded (HTTP 200).',
       '- ato_account_mailbox_refresh (call r6): the user confirmed it; it was queued (HTTP 202).',
       '- ato_providers_backfill (call r7): the user confirmed it; it was queued (HTTP 202).',
       '- webhooks_test (call r8): the user confirmed it; it was queued (HTTP 202).',

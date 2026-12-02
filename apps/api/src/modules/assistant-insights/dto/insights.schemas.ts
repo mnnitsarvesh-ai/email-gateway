@@ -585,7 +585,7 @@ export const INSIGHTS_EXAMPLES = {
         turn: {
           provider: 'anthropic',
           model: 'claude-opus-5-5',
-          promptVersion: 'assistant-system/7',
+          promptVersion: 'assistant-system/8',
           dataSharing: 'metadata',
         },
         tools: ['policy_management_list'],
@@ -606,7 +606,7 @@ export const INSIGHTS_EXAMPLES = {
         keySource: 'platform',
         dataSharing: 'metadata',
         fallbackFrom: null,
-        promptVersion: 'assistant-system/7',
+        promptVersion: 'assistant-system/8',
         registryVersion: '28a56d359a373381',
         rounds: 2,
         toolCalls: 1,

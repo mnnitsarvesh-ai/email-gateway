@@ -86,6 +86,7 @@ describe('LoopbackClient (D2): the exact request against an in-process HTTP stub
         'user-agent',
         'x-correlation-id',
         'x-eg-assistant-execution',
+        'x-eg-assistant-loopback',
       ].sort(),
     );
     expect(req.headers).toMatchObject({
@@ -144,6 +145,7 @@ describe('LoopbackClient (D2): the exact request against an in-process HTTP stub
         'user-agent',
         'x-correlation-id',
         'x-eg-assistant-execution',
+        'x-eg-assistant-loopback',
       ].sort(),
     );
     expect(s.seen[1]!.headers['idempotency-key']).toBeUndefined();
@@ -299,6 +301,7 @@ describe('buildLoopbackRequest / buildLoopbackHeaders (D2)', () => {
       'x-correlation-id': 'c-123456',
       accept: 'application/json',
       'user-agent': 'eg-assistant/1',
+      'x-eg-assistant-loopback': '1',
     });
   });
   it('adds idempotency-key only from the server value, validated (step AI-2 D2 step 13)', () => {
@@ -319,6 +322,7 @@ describe('buildLoopbackRequest / buildLoopbackHeaders (D2)', () => {
       'x-correlation-id': 'c-123456',
       accept: 'application/json',
       'user-agent': 'eg-assistant/1',
+      'x-eg-assistant-loopback': '1',
       'x-eg-assistant-execution': '0193d000-0000-7000-8000-0000000000e1',
       'idempotency-key': key,
       'content-type': 'application/json',
@@ -355,6 +359,7 @@ describe('buildLoopbackRequest / buildLoopbackHeaders (D2)', () => {
       'x-correlation-id': 'c-123456',
       accept: 'application/json',
       'user-agent': 'eg-assistant/1',
+      'x-eg-assistant-loopback': '1',
       [READ_PRIMARY_HEADER]: token,
     });
     expect(

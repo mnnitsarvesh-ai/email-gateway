@@ -1,6 +1,12 @@
 import { HttpStatus } from '@nestjs/common';
 import { CodedHttpException } from '../../http/coded-exception';
 
+/** Step AI-7a D1: re-exported from `auth-contracts/assistant-origin` (also used by the AuthGuard). */
+export {
+  ASSISTANT_OWN_ORGANIZATION_ONLY,
+  ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+} from '../../auth-contracts/assistant-origin';
+
 /**
  * Stable error codes of the assistant routes (contracts §35, design §4.1) and the turn failure
  * codes (stream `turn.failed` and stored `ai_chat_turns.error_code`). Another user's or another
@@ -119,8 +125,9 @@ export type ReportGuard = (typeof REPORT_GUARDS)[keyof typeof REPORT_GUARDS];
 export const REPORT_GUARD_MESSAGES: Readonly<Record<ReportGuard, string>> = {
   report_recipient_not_allowed:
     'Reports can be emailed only to your own address, to active users of your organization or to addresses in its verified domains.',
-  report_needs_organization:
-    'Reports are built for one organization; start a platform override first.',
+  // Step AI-7a D6: no longer produced (platform users get their own organization's report); the
+  // text of stored rows is own-organization wording.
+  report_needs_organization: 'Reports cover your own organization only.',
 };
 
 /**

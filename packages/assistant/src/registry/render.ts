@@ -14,6 +14,7 @@ import {
   type MatrixStatus,
   type NotApplicableOperation,
   type OperationTool,
+  type OrgScope,
   type PermissionRequirement,
 } from './types';
 
@@ -48,6 +49,12 @@ function permissionText(requirement: PermissionRequirement): string {
 }
 
 const cell = (value: string): string => value.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+/** The org-scope cell (step AI-7a D3, ADR-0111): `own` or `platform-global`. */
+export const ORG_SCOPE_CELL: Readonly<Record<OrgScope, string>> = {
+  own_organization: 'own',
+  platform_global: 'platform-global',
+};
 
 interface MatrixRow {
   module: string;
@@ -90,6 +97,7 @@ function toolRow(tool: OperationTool): MatrixRow {
     `\`${tool.pathTemplate.slice(API_PREFIX.length)}\``,
     `\`${tool.operationId}\``,
     permissionText(tool.requirement),
+    ORG_SCOPE_CELL[tool.orgScope],
     tool.access === 'read' ? 'R' : 'W',
     tool.risk,
     confirmCell(tool),
@@ -109,6 +117,7 @@ function notApplicableRow(op: NotApplicableOperation, idempotency: string): Matr
     `\`${op.pathTemplate.slice(API_PREFIX.length)}\``,
     `\`${op.operationId}\``,
     permissionText(op.requirement),
+    '-',
     op.access === 'read' ? 'R' : 'W',
     op.risk ?? '-',
     '-',
@@ -128,8 +137,8 @@ function countBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
 }
 
 const HEADER =
-  '| Portal page | Method | Path | Operation id | Permission | R/W | Risk | Confirm | Idem | Status | Phase | Chat tool | Test coverage |';
-const RULE = `|${' --- |'.repeat(13)}`;
+  '| Portal page | Method | Path | Operation id | Permission | Org scope | R/W | Risk | Confirm | Idem | Status | Phase | Chat tool | Test coverage |';
+const RULE = `|${' --- |'.repeat(14)}`;
 
 /**
  * The capability matrix. `idempotencyOf` gives the `x-eg-idempotency` of not-applicable
@@ -152,6 +161,7 @@ export function renderMatrix(
   const nativeEnabled = natives.filter((tool) => tool.enabled);
   const missing = build.tools.filter((tool) => tool.status === 'MISSING');
   const missingReads = missing.filter((tool) => tool.access === 'read').length;
+  const platformGlobal = enabled.filter((tool) => tool.orgScope === 'platform_global');
 
   const lines: string[] = [
     '# UI-to-chat capability matrix',
@@ -164,7 +174,7 @@ export function renderMatrix(
         : 'writes need the confirmation manager of AI-2'
     }).`,
     '',
-    'Every portal action is an API operation (ADR-0063), so this operation-level table is the complete UI-to-chat matrix. Confirm `↑ <risk> when <argument>` marks a conditional risk escalation (the stored confirmation risk is raised when the final arguments touch that field; `<argument> < <field>`, `<argument> → <value>` and `<argument> ≠ <field>` compare the argument with the current value read before the proposal, failing closed when that value is unknown); `(guard: …)` after a chat tool marks a proposal guard (for example `not self`: the tool refuses the signed-in user’s own account; `not requester`: the person who requested an ATO response cannot decide it); `(redacted: …)` marks inputs the platform stores as `[redacted]` in execution and audit rows; `(omitted: …)` marks optional inputs of the operation that are never offered to the model (unmasking and consent inputs stay in the portal); `impactToken` of a confirmed mail-flow change or disconnect is filled by the server from a fresh preview. Statuses: `IMPLEMENTED` (an enabled chat tool with test coverage), `PARTIALLY_IMPLEMENTED` (enabled with limitations), `MISSING` (classified, planned for the phase shown), `NOT_APPLICABLE` (never a chat tool; the reason is given and the chat links to the portal page). Columns: R/W access; risk `read`, `read_audited`, `low`, `medium`, `high`, `critical`; confirm `none`, `confirm`, `confirm+impact`, `confirm+impact+reauth`; Idem = `x-eg-idempotency`; Permission = `x-eg-permissions` (`a \\| b` any of, `a + b` all of).',
+    'Every portal action is an API operation (ADR-0063), so this operation-level table is the complete UI-to-chat matrix. Confirm `↑ <risk> when <argument>` marks a conditional risk escalation (the stored confirmation risk is raised when the final arguments touch that field; `<argument> < <field>`, `<argument> → <value>` and `<argument> ≠ <field>` compare the argument with the current value read before the proposal, failing closed when that value is unknown); `(guard: …)` after a chat tool marks a proposal guard (for example `not self`: the tool refuses the signed-in user’s own account; `not requester`: the person who requested an ATO response cannot decide it); `(redacted: …)` marks inputs the platform stores as `[redacted]` in execution and audit rows; `(omitted: …)` marks optional inputs of the operation that are never offered to the model (unmasking and consent inputs stay in the portal); `impactToken` of a confirmed mail-flow change or disconnect is filled by the server from a fresh preview. Org scope (step AI-7a, ADR-0111): `own` tools act only on the signed-in user’s own organization, for every role including platform staff; `platform-global` marks the reviewed platform-only tools whose input and output hold no organization’s data (platform staff only); operations on another organization are `NOT_APPLICABLE`. Statuses: `IMPLEMENTED` (an enabled chat tool with test coverage), `PARTIALLY_IMPLEMENTED` (enabled with limitations), `MISSING` (classified, planned for the phase shown), `NOT_APPLICABLE` (never a chat tool; the reason is given and the chat links to the portal page). Columns: R/W access; risk `read`, `read_audited`, `low`, `medium`, `high`, `critical`; confirm `none`, `confirm`, `confirm+impact`, `confirm+impact+reauth`; Idem = `x-eg-idempotency`; Permission = `x-eg-permissions` (`a \\| b` any of, `a + b` all of).',
     '',
     '## Totals',
     '',
@@ -176,6 +186,7 @@ export function renderMatrix(
       .map((phase) => `${phase} ${phases.get(phase)}`)
       .join(', ')}.`,
     `- Native assistant tools (not OpenAPI operations, step AI-R): ${natives.length} (enabled ${nativeEnabled.length}: read ${nativeEnabled.filter((t) => t.access === 'read').length}, write ${nativeEnabled.filter((t) => t.access === 'write').length}); enabled chat tools in all: ${enabled.length + nativeEnabled.length} (read ${[...enabled, ...nativeEnabled].filter((t) => t.access === 'read').length}, write ${[...enabled, ...nativeEnabled].filter((t) => t.access === 'write').length}).`,
+    `- By org scope (enabled OpenAPI tools): own ${enabled.length - platformGlobal.length}, platform-global ${platformGlobal.length} (${platformGlobal.map((tool) => `\`${tool.name}\``).join(', ')}); native tools are own.`,
     `- By risk (tools): ${TOOL_RISKS.filter((risk) => risks.has(risk))
       .map((risk) => `${risk} ${risks.get(risk)}`)
       .join(', ')}.`,
@@ -207,7 +218,7 @@ export function renderMatrix(
     'Registry records that are not OpenAPI operations (step AI-R, design `docs/plan/steps/31-ai-chat-reports.md` D1, ADR-0095): the api runs them with its own services (`report_generate`: a fixed composition of loopback reads of the report routes, rendered server-side to static HTML; `report_send_email`: a confirmed email of a generated report through the notification mailer). Their `native:` paths never reach the loopback.',
     '',
     NATIVE_HEADER,
-    `|${' --- |'.repeat(11)}`,
+    `|${' --- |'.repeat(12)}`,
     ...natives.map(nativeRow),
     '',
   );
@@ -215,7 +226,7 @@ export function renderMatrix(
 }
 
 const NATIVE_HEADER =
-  '| Chat tool | Operation id | Path | Permission | R/W | Risk | Confirm | Status | Phase | Portal page | Test coverage |';
+  '| Chat tool | Operation id | Path | Permission | Org scope | R/W | Risk | Confirm | Status | Phase | Portal page | Test coverage |';
 
 function nativeRow(tool: OperationTool): string {
   const cells = [
@@ -223,6 +234,7 @@ function nativeRow(tool: OperationTool): string {
     `\`${tool.operationId}\``,
     `\`${tool.pathTemplate}\``,
     permissionText(tool.requirement),
+    ORG_SCOPE_CELL[tool.orgScope],
     tool.access === 'read' ? 'R' : 'W',
     tool.risk,
     confirmCell(tool),

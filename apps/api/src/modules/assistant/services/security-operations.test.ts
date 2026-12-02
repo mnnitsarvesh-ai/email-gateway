@@ -524,19 +524,37 @@ describe('platform hiding (D11, I19)', () => {
       'threat_indicators_add',
       'threat_indicators_remove',
       'threat_indicators_get',
+    ]) {
+      expect(names, name).toContain(name);
+    }
+    // Step AI-7a D3: the cross-organization platform operations are not applicable.
+    for (const name of [
       'attachment_rescans_request',
       'attachment_rescans_cancel',
       'dead_letters_replay',
       'scan_training_train',
     ]) {
-      expect(names, name).toContain(name);
+      expect(names, name).not.toContain(name);
     }
   });
 
-  it.each([
-    ['a customer user with every tenant permission', customer],
-    ['a platform user under an override (platform:* stripped)', overridden],
-  ])(
+  it('a platform user under an override: nothing in the catalogue or GET /tools; forced calls refused assistant_own_organization_only without a request (step AI-7a D1)', async () => {
+    expect(availableTools(overridden)).toEqual([]);
+    const t = setup(overridden);
+    expect(t.h.conversations.tools(overridden).tools).toEqual([]);
+    for (const name of [...PLATFORM_TOOLS.map((tool) => tool.name), 'dlp_patterns_test']) {
+      const out = await t.call(name, {});
+      expect(out.decision, name).toBe('denied_permission');
+      expect(out.errorCode, name).toBe('assistant_own_organization_only');
+    }
+    expect(t.h.loopback.calls).toHaveLength(0);
+    expect(t.h.world.confirmations).toHaveLength(0);
+    expect(new Set(t.h.audit.entries.map((e) => e.action))).toEqual(
+      new Set(['assistant.tool_denied']),
+    );
+  });
+
+  it.each([['a customer user with every tenant permission', customer]])(
     '%s: no platformOnly tool in the catalogue or GET /tools; forced calls denied_permission without a request',
     async (_label, principal) => {
       expect(availableTools(principal).filter((tool) => tool.platformOnly)).toEqual([]);

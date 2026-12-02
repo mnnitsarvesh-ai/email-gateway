@@ -13,9 +13,14 @@ import {
   CONFIRMATION_SUPPORT_PHASE,
   CREDENTIAL_FIELD_EXCEPTIONS,
   CREDENTIAL_KEY_EXCEPTIONS,
+  CROSS_ORGANIZATION_OPERATIONS,
+  NOT_APPLICABLE_TAGS,
   OPERATION_OVERRIDES,
+  OWN_ACCOUNT_READS,
+  PLATFORM_GLOBAL_TOOLS,
 } from './manifest';
 import { NATIVE_OPERATION_ID, NATIVE_PATH_PREFIX } from './native';
+import { isAssistantExcludedPermission } from './scope';
 import type { OperationTool, ProgramPhase } from './types';
 
 /**
@@ -79,6 +84,25 @@ import type { OperationTool, ProgramPhase } from './types';
  *   pattern, except the named `CREDENTIAL_FIELD_EXCEPTIONS` (the preview's `impactToken` never is);
  * - an `omitInputs` input (`OPERATION_OVERRIDES`) is absent from the tool's input schema and its
  *   query parameters (the generator removes it and refuses required or missing inputs).
+ *
+ * Step AI-7a (design 40 D3 rules 1–6, I31; ADR-0111) adds the own-organization proof
+ * (`organizationScopeIssues`):
+ *
+ * 1. no enabled tool is in `CROSS_ORGANIZATION_OPERATIONS`;
+ * 2. every enabled `platformOnly` tool is in `PLATFORM_GLOBAL_TOOLS`, every key of it is an
+ *    enabled `platformOnly` tool, and `orgScope` is `platform_global` exactly for those keys
+ *    (native tools `own_organization`);
+ * 3. a `platform_global` tool's 2xx response has no organization field
+ *    (`responseOrganizationFields`, computed by the generator from the OpenAPI document; the rule
+ *    runs when the map is given);
+ * 4. every input (path, query or body property at any depth) of an enabled tool named
+ *    `organization`, `organizationId` or `organizationPublicId`, and the `{id}` of a path below
+ *    `/organizations/{id}`, is bound to `self_organization` (a nested body property cannot be
+ *    bound, so it fails);
+ * 5. an enabled tool's `all` requirement names no `ASSISTANT_EXCLUDED_PERMISSIONS` entry, and an
+ *    `any` requirement has at least one alternative outside it;
+ * 6. `OWN_ACCOUNT_READS` are enabled GET tools, and no other operation of a never-a-tool tag
+ *    (`auth`, `mfa`, `sessions`, `meta`, `assistant`, …) is an enabled tool.
  */
 
 export interface ConsistencyOptions {
@@ -86,6 +110,11 @@ export interface ConsistencyOptions {
   programPhase?: ProgramPhase;
   /** The operation ids of `docs/api/openapi.json` (native ids must not be among them). */
   openApiOperationIds?: ReadonlySet<string>;
+  /**
+   * Step AI-7a rule 3: operation id → organization fields of its 2xx JSON responses
+   * (`responseOrganizationFields` of `build.ts`). The rule is skipped when absent.
+   */
+  responseOrganizationFields?: ReadonlyMap<string, readonly string[]>;
 }
 
 type Schema = Record<string, unknown>;
@@ -125,6 +154,107 @@ export function credentialKeyPaths(schema: unknown, prefix = '', depth = 0): str
   if (isRecord(schema.additionalProperties))
     out.push(...credentialKeyPaths(schema.additionalProperties, join('*'), depth + 1));
   return [...new Set(out)];
+}
+
+/** Input names that carry an organization (step AI-7a rule 4). */
+const ORGANIZATION_INPUT = /^organization(Id|PublicId)?$/;
+/** Paths whose `{id}` is an organization id (`/organizations/{id}` and below). */
+const ORGANIZATION_ID_PATH = /^(?:\/api\/v1)?\/organizations\/\{id\}(?:\/|$)/;
+
+/** Paths (`organizationId`, `body.filter.organizationId`) of organization inputs in a schema. */
+export function organizationInputPaths(schema: unknown, prefix = '', depth = 0): string[] {
+  if (!isRecord(schema) || depth > 40) return [];
+  const out: string[] = [];
+  const join = (key: string) => (prefix ? `${prefix}.${key}` : key);
+  const properties = schema.properties;
+  if (isRecord(properties))
+    for (const [key, sub] of Object.entries(properties)) {
+      if (ORGANIZATION_INPUT.test(key)) out.push(join(key));
+      out.push(...organizationInputPaths(sub, join(key), depth + 1));
+    }
+  if (isRecord(schema.items))
+    out.push(...organizationInputPaths(schema.items, `${prefix}[]`, depth + 1));
+  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
+    const variants = schema[key];
+    if (Array.isArray(variants))
+      for (const variant of variants)
+        out.push(...organizationInputPaths(variant, prefix, depth + 1));
+  }
+  if (isRecord(schema.additionalProperties))
+    out.push(...organizationInputPaths(schema.additionalProperties, join('*'), depth + 1));
+  return [...new Set(out)];
+}
+
+/** Step AI-7a rules 1–6 (see the module comment). */
+export function organizationScopeIssues(
+  tools: readonly OperationTool[],
+  options: Pick<ConsistencyOptions, 'responseOrganizationFields'> = {},
+): string[] {
+  const issues: string[] = [];
+  const byOperation = new Map(tools.map((tool) => [tool.operationId, tool]));
+  const platformGlobal = (id: string) =>
+    Object.prototype.hasOwnProperty.call(PLATFORM_GLOBAL_TOOLS, id);
+  for (const tool of tools) {
+    // Rule 2 (record shape): orgScope follows PLATFORM_GLOBAL_TOOLS; native tools are own-org.
+    const expectedScope =
+      !tool.native && platformGlobal(tool.operationId) ? 'platform_global' : 'own_organization';
+    if (tool.orgScope !== expectedScope)
+      issues.push(`${tool.name}: orgScope must be ${expectedScope}`);
+    if (!tool.enabled) continue;
+    // Rule 1.
+    if (CROSS_ORGANIZATION_OPERATIONS.has(tool.operationId))
+      issues.push(`${tool.name}: a cross-organization operation is enabled`);
+    // Rule 2.
+    if (tool.platformOnly && !platformGlobal(tool.operationId))
+      issues.push(`${tool.name}: an enabled platformOnly tool missing from PLATFORM_GLOBAL_TOOLS`);
+    // Rule 3.
+    if (tool.orgScope === 'platform_global')
+      for (const path of options.responseOrganizationFields?.get(tool.operationId) ?? [])
+        issues.push(
+          `${tool.name}: a platform-global tool's response has the organization field ${path}`,
+        );
+    // Rule 4.
+    if (!tool.native) {
+      const inputs = organizationInputPaths(tool.inputSchema);
+      if (ORGANIZATION_ID_PATH.test(tool.pathTemplate) && tool.pathParams.includes('id'))
+        inputs.push('id');
+      for (const path of new Set(inputs))
+        if (tool.bind[path] !== 'self_organization')
+          issues.push(`${tool.name}: organization input ${path} is not bound to self_organization`);
+    }
+    // Rule 5.
+    const requirement = tool.requirement;
+    if (requirement.mode === 'all')
+      for (const permission of requirement.permissions.filter(isAssistantExcludedPermission))
+        issues.push(`${tool.name}: requires ${permission}, which the assistant never holds`);
+    if (
+      requirement.mode === 'any' &&
+      requirement.permissions.every((permission) => isAssistantExcludedPermission(permission))
+    )
+      issues.push(
+        `${tool.name}: every alternative of its requirement is excluded for the assistant`,
+      );
+    // Rule 6.
+    if (!tool.native) {
+      const tagged = tool.module.split(',').filter((tag) => tag in NOT_APPLICABLE_TAGS);
+      const ownAccount = OWN_ACCOUNT_READS.has(tool.operationId) && tool.method === 'GET';
+      if (tagged.length > 0 && !ownAccount)
+        issues.push(`${tool.name}: an operation tagged ${tagged.join(', ')} is enabled`);
+    }
+  }
+  // Rule 2 (completeness).
+  for (const id of Object.keys(PLATFORM_GLOBAL_TOOLS)) {
+    const tool = byOperation.get(id);
+    if (!tool || !tool.enabled || !tool.platformOnly)
+      issues.push(`${id}: PLATFORM_GLOBAL_TOOLS names no enabled platformOnly tool`);
+  }
+  // Rule 6 (own-account reads).
+  for (const id of OWN_ACCOUNT_READS) {
+    const tool = byOperation.get(id);
+    if (!tool || !tool.enabled || tool.method !== 'GET' || tool.access !== 'read')
+      issues.push(`${id}: OWN_ACCOUNT_READS names no enabled GET read tool`);
+  }
+  return issues;
 }
 
 export function registryConsistencyIssues(
@@ -216,6 +346,7 @@ export function registryConsistencyIssues(
       if (!Object.prototype.hasOwnProperty.call(allowed, path) && !serverFilled.includes(path))
         issues.push(`${tool.name}: input property ${path} matches the credential-key pattern`);
   }
+  issues.push(...organizationScopeIssues(tools, options));
 
   const enabledRead = (name: string, owner: string): OperationTool | null => {
     const read = byName.get(name);

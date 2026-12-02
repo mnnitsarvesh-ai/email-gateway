@@ -56,8 +56,23 @@ export interface AssistantJobAccessInput {
   organizationPublicId: string;
   sessionId: string;
   amr: readonly AuthMethod[];
+  /**
+   * The platform override of the session's access, if any. Step AI-7a D1 (ADR-0111, I29): a job
+   * token is never minted for an override session (`AssistantJobOverrideError`).
+   */
   overrideId?: string;
   jobId: string;
+}
+
+/**
+ * Step AI-7a D1: `issueAssistantJobAccess` was asked for a token of a session acting under a
+ * platform override; the assistant is blocked there (the report job fails `not_allowed`).
+ */
+export class AssistantJobOverrideError extends Error {
+  constructor() {
+    super('an assistant job token is never issued for a platform override session');
+    this.name = 'AssistantJobOverrideError';
+  }
 }
 
 /** Lifetime of an assistant job token (I26). */
@@ -125,20 +140,21 @@ export class TokenService {
   /**
    * Step AI-6 D5 (ADR-0096): an ordinary access token of the user's live session plus the claim
    * `ajb` (the job's public id), `exp = now + 300 s`. Never stored or logged: the report job
-   * consumer sends it only as the `authorization` header of its loopback reads.
+   * consumer sends it only as the `authorization` header of its loopback reads. Step AI-7a D1:
+   * refused (`AssistantJobOverrideError`) for a session acting under a platform override.
    */
   async issueAssistantJobAccess(
     input: AssistantJobAccessInput,
     now: Date = new Date(),
   ): Promise<IssuedAccessToken> {
     if (!UUID.test(input.jobId)) throw new Error('an assistant job token needs the job public id');
+    if (input.overrideId !== undefined) throw new AssistantJobOverrideError();
     return this.sign(
       {
         userPublicId: input.userPublicId,
         organizationPublicId: input.organizationPublicId,
         sessionId: input.sessionId,
         amr: input.amr,
-        ...(input.overrideId !== undefined && { overrideId: input.overrideId }),
         expiresAt: new Date(now.getTime() + ASSISTANT_JOB_TOKEN_TTL_SECONDS * 1000),
       },
       input.jobId,

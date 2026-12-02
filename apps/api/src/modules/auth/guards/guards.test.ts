@@ -394,6 +394,132 @@ describe('AuthGuard', () => {
     });
   });
 
+  describe('assistant-originated requests (step AI-7a D2, I29, I30)', () => {
+    const marker = { 'x-eg-assistant-loopback': '1' };
+    const platformPermissions = [
+      'platform:organizations',
+      'platform:tenant_override',
+      'platform:scan_training',
+      'platform:scan_rescan',
+      'platform:dead_letter_replay',
+      'platform:operations',
+      'platform:threat_intel_manage',
+      'audit:read',
+      'user:read',
+    ];
+    const refusals = async () =>
+      (await metrics.metrics())
+        .split('\n')
+        .find((line) => line.startsWith('api_assistant_origin_refusals_total{'));
+
+    beforeEach(() => {
+      snap = snapshot({
+        org: { ...snapshot().org, publicId: ids.platform, kind: 'platform' },
+        permissions: platformPermissions,
+      });
+    });
+
+    it('leaves a request without the marker unchanged', async () => {
+      const req = await run({ authorization: `Bearer ${await access()}` });
+      expect([...req.principal!.permissions].sort()).toEqual([...platformPermissions].sort());
+      expect(req.principal).not.toHaveProperty('assistantOrigin');
+    });
+
+    it('removes exactly the five excluded permissions when the marker is present (any value)', async () => {
+      for (const value of ['1', '', 'anything']) {
+        const req = await run({
+          authorization: `Bearer ${await access()}`,
+          'x-eg-assistant-loopback': value,
+        });
+        expect([...req.principal!.permissions].sort()).toEqual([
+          'audit:read',
+          'platform:operations',
+          'platform:threat_intel_manage',
+          'user:read',
+        ]);
+        expect(req.principal).toMatchObject({ kind: 'user', assistantOrigin: true });
+        expect(Object.isFrozen(req.principal)).toBe(true);
+        expect(req.tenantScope).toMatchObject({ via: 'member' });
+      }
+    });
+
+    it('narrows API-key principals that send the marker', async () => {
+      apiKeyPrincipal = {
+        kind: 'api_key',
+        apiKeyId: 5n,
+        apiKeyPublicId: randomUUID(),
+        organizationId: 7n,
+        organizationPublicId: randomUUID(),
+        permissions: new Set(['user:read', 'platform:organizations']),
+      };
+      const req = await run({ 'x-api-key': 'egk_anything', ...marker });
+      expect([...req.principal!.permissions]).toEqual(['user:read']);
+      expect(req.principal).toMatchObject({ kind: 'api_key', assistantOrigin: true });
+    });
+
+    it('narrows report job tokens without the marker', async () => {
+      const token = (
+        await tokens.issueAssistantJobAccess({
+          userPublicId: ids.user,
+          organizationPublicId: ids.platform,
+          sessionId: 'b5f2c4a8-1111-4222-8333-444455556666',
+          amr: ['pwd'],
+          jobId: '0193d000-0000-7000-8000-00000000a0b2',
+        })
+      ).token;
+      const req = {
+        headers: { authorization: `Bearer ${token}` },
+        method: 'GET',
+        baseUrl: '',
+        route: { path: '/api/v1/reports/traffic' },
+      } as unknown as AuthenticatedRequest;
+      await guard.canActivate(contextFor(Routes.prototype.all, req));
+      expect(req.principal).toMatchObject({ assistantOrigin: true });
+      expect(req.principal!.permissions.has('platform:organizations')).toBe(false);
+      expect(req.principal!.permissions.has('platform:operations')).toBe(true);
+    });
+
+    it('refuses the marker under a platform override with 403, counted, logged and audited', async () => {
+      const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const overrideId = randomUUID();
+      override = {
+        id: overrideId,
+        reason: 'Customer ticket 4711',
+        targetOrganizationId: 42n,
+        targetOrganizationPublicId: ids.target,
+        expiresAt: new Date(Date.now() + 600_000),
+      };
+      const token = await access({ amr: ['pwd', 'otp'], overrideId });
+      const req = {
+        headers: { authorization: `Bearer ${token}`, ...marker },
+        method: 'GET',
+        baseUrl: '',
+        route: { path: '/api/v1/organizations' },
+      } as unknown as AuthenticatedRequest;
+      const refusal = await guard
+        .canActivate(contextFor(Routes.prototype.all, req))
+        .catch((err: unknown) => err);
+      expect(refusal).toBeInstanceOf(ForbiddenException);
+      expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+        code: 'assistant_own_organization_only',
+      });
+      expect(await refusals()).toMatch(
+        /^api_assistant_origin_refusals_total{reason="override".* 1$/,
+      );
+      expect(warn).toHaveBeenCalledWith({
+        message: 'Assistant-originated request refused under a platform override',
+        route: '/api/v1/organizations',
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(token);
+      expect(attach).toHaveBeenCalledTimes(1);
+      expect(req.tenantScope).toBeUndefined();
+      // Without the marker the same override request is the portal's and passes.
+      const portal = await run({ authorization: `Bearer ${token}` });
+      expect(portal.tenantScope).toMatchObject({ via: 'platform_override' });
+      expect(portal.principal).not.toHaveProperty('assistantOrigin');
+    });
+  });
+
   it('fails closed with 503 when the key-value store is unavailable', async () => {
     const token = await access();
     failing = true;

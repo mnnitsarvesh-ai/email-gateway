@@ -46,6 +46,28 @@ describe('chat capability report (D12)', () => {
       expect(report, phrase).toContain(phrase);
   });
 
+  it('states the own-organization scope (step AI-7a, ADR-0111) and MISSING 0', () => {
+    const bullet = CAPABILITY_REPORT_PREAMBLE.find((line) =>
+      line.startsWith('- **Own organization only.**'),
+    );
+    expect(bullet).toBeDefined();
+    for (const phrase of [
+      'Every chat tool acts only on the signed-in user’s own organization, for every role, platform staff and super administrators included',
+      'The assistant is unavailable during a platform override',
+      'Platform staff keep the platform-global reads',
+    ])
+      expect(bullet, phrase).toContain(phrase);
+    expect(bullet).not.toMatch(/start (a|an) (platform )?override/i);
+    expect(report).toContain(
+      '- By status (chat tools incl. native): IMPLEMENTED 401, PARTIALLY_IMPLEMENTED 0, MISSING 0; NOT_APPLICABLE 114.',
+    );
+    const platformGlobal = OPERATION_TOOLS.filter((t) => t.orgScope === 'platform_global');
+    expect(platformGlobal).toHaveLength(13);
+    expect(report).toContain(
+      `- Organization scope: 388 enabled tools act on the own organization only; 13 platform-global tools (platform staff only, no organization data): ${platformGlobal.map((t) => `\`${t.name}\``).join(', ')}.`,
+    );
+  });
+
   it('totals match the registry; every module has a section', () => {
     const enabled = [...OPERATION_TOOLS, ...NATIVE_TOOLS].filter((t) => t.enabled);
     const reads = enabled.filter((t) => t.access === 'read').length;

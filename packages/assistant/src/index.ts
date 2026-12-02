@@ -32,6 +32,7 @@ export * from './confirmations/updates';
 export * from './registry/types';
 export * from './registry/manifest';
 export * from './registry/registry';
+export * from './registry/scope';
 export {
   NATIVE_OPERATION_ID,
   NATIVE_PATH_PREFIX,

@@ -20,11 +20,11 @@ const context = {
   catalogueIndex: catalogue,
 };
 
-describe('assistant-system/7', () => {
+describe('assistant-system/8', () => {
   it('is versioned and hashed', () => {
     const template = loadSystemPromptTemplate();
     expect(template.version).toBe(PROMPT_VERSION);
-    expect(PROMPT_VERSION).toBe('assistant-system/7');
+    expect(PROMPT_VERSION).toBe('assistant-system/8');
     expect(template.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
@@ -147,7 +147,6 @@ describe('assistant-system/7', () => {
     const read = (name: string) => readFileSync(join(__dirname, '../../prompts', name), 'utf8');
     const v6 = read('assistant-system-6.md');
     const v7 = read('assistant-system-7.md');
-    expect(loadSystemPromptTemplate().text).toBe(v7.trim());
     const scope = (text: string) => text.slice(text.indexOf('# Scope'), text.indexOf('# Rules'));
     expect(scope(v7)).toBe(scope(v6));
     expect(scope(v7).length).toBeGreaterThan(20);
@@ -167,6 +166,44 @@ describe('assistant-system/7', () => {
     expect(v7.indexOf('\n16. ')).toBeLessThan(v7.indexOf('# Tools'));
     for (const n of [1, 2, 3, 4, 5, 6])
       expect(read(`assistant-system-${n}.md`).length, String(n)).toBeGreaterThan(0);
+  });
+
+  it('is assistant-system/7 with the own-organization scope (step AI-7a D4); v7 stays readable', () => {
+    const read = (name: string) => readFileSync(join(__dirname, '../../prompts', name), 'utf8');
+    const v7 = read('assistant-system-7.md');
+    const v8 = read('assistant-system-8.md');
+    expect(loadSystemPromptTemplate().text).toBe(v8.trim());
+    const ownScope =
+      "You work only with the signed-in user's own organization. You cannot see, list, compare or change any other organization's data, and this applies to platform operators and super administrators too. If the user asks about another organization, say that the assistant covers only their own organization and that other organizations are managed in the portal; do not call tools for it.";
+    const oldPlatform =
+      'Platform threat intelligence, rescans, scan training and dead-letter replay are for platform operators only.';
+    const newPlatform =
+      'Platform operators can read the platform threat-intelligence catalogue, its sources and sync runs, and the dead-letter queue depth; rescans, scan training, dead-letter replay and anything about another organization are only in the portal.';
+    // Exactly the three D4 changes, nothing else.
+    expect(
+      v8
+        .replace("their own organization's mail security", "their organization's mail security")
+        .replace(`\n\n${ownScope}\n`, '\n')
+        .replace(newPlatform, oldPlatform),
+    ).toBe(v7);
+    const scope = v8.slice(v8.indexOf('# Scope'), v8.indexOf('# Rules'));
+    expect(scope).toContain('You answer only about this email security gateway');
+    expect(scope).toContain(ownScope);
+    expect(v8).toContain(newPlatform);
+    expect(v8).not.toContain(oldPlatform);
+    expect([...v8.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]))).toEqual(
+      Array.from({ length: 16 }, (_, i) => i + 1),
+    );
+    for (const n of [1, 2, 3, 4, 5, 6, 7])
+      expect(read(`assistant-system-${n}.md`).length, String(n)).toBeGreaterThan(0);
+  });
+
+  it('never suggests starting a platform override (ADR-0111)', () => {
+    const text = loadSystemPromptTemplate().text;
+    expect(text).toContain('# Scope');
+    expect(text).toContain("You work only with the signed-in user's own organization.");
+    expect(text).not.toMatch(/override/i);
+    expect(text).not.toMatch(/impersonat/i);
   });
 
   it('limits answers to this email security gateway and refuses unrelated topics without tools', () => {

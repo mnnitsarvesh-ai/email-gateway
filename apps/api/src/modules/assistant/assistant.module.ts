@@ -1,6 +1,7 @@
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { API_CONFIG } from '../../api-config.token';
 import { AuthModule } from '../auth/auth.module';
+import { AssistantOwnOrganizationGuard } from './assistant-own-organization.guard';
 import type { AssistantConfig } from './assistant.constants';
 import {
   AssistantSettingsController,
@@ -145,7 +146,10 @@ import { TurnEngineService } from './services/turn-engine.service';
     ReportJobProcessor,
     ReportJobConsumer,
     AssistantReadPrimaryMiddleware,
+    AssistantOwnOrganizationGuard,
   ],
+  // Step AI-7a D1: also guards the owner's chat routes of `AssistantInsightsModule`.
+  exports: [AssistantOwnOrganizationGuard],
 })
 export class AssistantModule implements NestModule {
   /**

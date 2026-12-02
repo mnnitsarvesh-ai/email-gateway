@@ -11,9 +11,13 @@ export const AUDIT_READ = 'audit:read';
  * has its `platform:*` permissions stripped), MFA-authenticated, holding `platform:operations`
  * and `audit:read`. API keys never qualify. The route decorators require the same; this check
  * keeps the service correct on its own. Anything else is `403 forbidden`.
+ *
+ * Step AI-7a D2 (ADR-0111, I30): an assistant-originated request (`principal.assistantOrigin`) is
+ * refused (`assistant`): the search returns other organizations' audit trails.
  */
 export function platformAuditDenial(principal: Principal, scope: TenantScope): string | null {
   if (principal.kind !== 'user') return 'api_key';
+  if (principal.assistantOrigin === true) return 'assistant';
   if (principal.override !== undefined || scope.via !== 'member') return 'override';
   if (principal.organizationKind !== 'platform') return 'not_platform_organization';
   if (scope.organizationId !== principal.organizationId) return 'scope';

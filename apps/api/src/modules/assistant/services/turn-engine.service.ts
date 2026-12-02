@@ -46,11 +46,13 @@ import {
   TURN_FAILURE_MESSAGES,
   type TurnFailureCode,
 } from '../assistant.errors';
+import { predatesOwnOrganizationScope } from '../domain/own-organization-scope';
 import {
   availableTools,
+  isPlatformUser,
   lookupTool,
   nativeSwitchesOf,
-  scopeOrganizationPublicId,
+  ownOrganizationPublicId,
   toolAvailability,
 } from '../domain/tool-catalog';
 import { executionViews, messageView, turnView } from '../domain/views';
@@ -85,6 +87,7 @@ import { ConversationService, ownerOf } from './conversation.service';
 import { LoopbackDispatcher } from './loopback-client';
 import type { TurnSink } from './sse-writer';
 import { type ExecutionContext, ToolExecutorService } from './tool-executor.service';
+import { assertNotOverride } from '../assistant-own-organization.guard';
 
 const DAY_MS = 86_400_000;
 /** User messages and executions read for a recap (D7). */
@@ -334,6 +337,9 @@ export class TurnEngineService {
     body: CreateTurnBody,
     request: TurnRequest,
   ): Promise<PreparedTurn | ReplayedTurn> {
+    // Step AI-7a D1 (defence in depth; the route guard refuses first, the status gate
+    // `platform_override` maps to the same 403).
+    assertNotOverride(principal);
     const owner = ownerOf(principal, scope);
     const conversation = await this.conversationService.load(
       principal,
@@ -734,18 +740,12 @@ export class TurnEngineService {
     const tools = availableTools(principal, nativeSwitchesOf(this.config));
     const displayName = profile?.user?.displayName;
     const system = buildSystemPrompt({
-      organization: principal.override
-        ? {
-            name: 'Organization under platform override',
-            publicId: scopeOrganizationPublicId(principal),
-          }
-        : {
-            // D3: the organization's name never reaches the model at `pseudonymized`.
-            name: pseudo
-              ? 'Your organization'
-              : (profile?.organization?.name ?? 'Your organization'),
-            publicId: principal.organizationPublicId,
-          },
+      // Step AI-7a (I28): always the caller's own organization (never under an override).
+      organization: {
+        // D3: the organization's name never reaches the model at `pseudonymized`.
+        name: pseudo ? 'Your organization' : (profile?.organization?.name ?? 'Your organization'),
+        publicId: ownOrganizationPublicId(principal),
+      },
       user: {
         displayName:
           typeof displayName === 'string' && displayName.length > 0
@@ -771,6 +771,13 @@ export class TurnEngineService {
     );
     const segmentTranscript = segmentRows.flatMap((row) => parseTranscript(row.providerTranscript));
     const last = segmentRows.at(-1);
+    // Step AI-7a (I28, review R1): a platform user's segment written before the own-organization
+    // scope may hold other organizations' data (the organization catalog, the cross-organization
+    // audit search, rescans); it is never replayed: the turn opens a new segment from the recap
+    // (tool names and row counts only).
+    const preScopeSegment =
+      isPlatformUser(principal) &&
+      segmentRows.some((row) => predatesOwnOrganizationScope(row.promptVersion));
     // Step AI-2 D6: outcomes of confirmations since the last turn, prefixed to the user entry
     // (server-authored; `ai_chat_messages.content` keeps the user's text only). They are marked
     // reported when this turn completes (its transcript is what the model keeps). Step AI-6 D5:
@@ -811,7 +818,7 @@ export class TurnEngineService {
         maxTokens: this.config.ASSISTANT_CONTEXT_MAX_TOKENS,
         userEntry: (text) => candidate.provider.userEntry(text),
         recap,
-        forceNewSegment: rebind,
+        forceNewSegment: rebind || preScopeSegment,
       });
     };
     const applyPlan = (plan: Awaited<ReturnType<typeof planFor>>): unknown[] => {
@@ -839,9 +846,7 @@ export class TurnEngineService {
       allocateSeq: () => nextSeq++,
       // Step AI-R: the report header names the organization as the context block does (the
       // report is server-rendered: real values at every data-sharing level).
-      organizationName: principal.override
-        ? 'Organization under platform override'
-        : (profile?.organization?.name ?? null),
+      organizationName: profile?.organization?.name ?? null,
       ...(pseudo && {
         demapArguments: (args: Record<string, unknown>) => {
           const out = pseudo.demapArguments(args);

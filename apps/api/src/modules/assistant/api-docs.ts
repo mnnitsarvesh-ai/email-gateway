@@ -1,5 +1,6 @@
 import { ApiParam, ApiResponse } from '@nestjs/swagger';
 import type { z } from 'zod';
+import { ASSISTANT_OWN_ORGANIZATION_ONLY } from '../../auth-contracts/assistant-origin';
 import { ApiCodedError } from '../../http/coded-exception';
 import { zodToOpenApi } from '../../validation/zod-openapi';
 import { ASSISTANT_ERROR_CODES as C } from './assistant.errors';
@@ -40,6 +41,23 @@ export const ApiAssistantForbidden = (
     ['forbidden', 'user_required', 'mfa_enrollment_required', ...extra],
   );
 
+/** Step AI-7a D1: the 403 of a chat route under a platform override. */
+export const OWN_ORGANIZATION_ONLY_403 =
+  'the assistant is not available during a platform override (`assistant_own_organization_only`)';
+
+/**
+ * The 403 of a chat route (`AssistantOwnOrganizationGuard`, step AI-7a D1): the common codes plus
+ * `assistant_own_organization_only`.
+ */
+export const ApiAssistantChatForbidden = (
+  extra: readonly string[] = [],
+  description = '',
+): MethodDecorator =>
+  ApiAssistantForbidden(
+    [...extra, ASSISTANT_OWN_ORGANIZATION_ONLY],
+    description ? `${description}, ${OWN_ORGANIZATION_ONLY_403}` : OWN_ORGANIZATION_ONLY_403,
+  );
+
 export const ApiAssistantUnavailable = (
   extra: readonly string[] = [],
   description = '',
@@ -54,7 +72,7 @@ export const ApiAssistantUnavailable = (
 
 /** The gates of new conversations and "more" pages (platform switch, feature, tenant setting). */
 export const ApiAssistantGates = (): MethodDecorator =>
-  ApiAssistantForbidden(
+  ApiAssistantChatForbidden(
     [C.notEnabled, C.tenantDisabled],
     'the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the ' +
       'organization turned the assistant off (`assistant_tenant_disabled`)',
@@ -80,8 +98,7 @@ export const ApiConfirmationIdParam = (): MethodDecorator =>
 export const ApiConfirmationNotFound = (): MethodDecorator =>
   ApiCodedError(
     404,
-    'Unknown confirmation, one of another user, organization or platform override, or one of a ' +
-      'deleted conversation',
+    'Unknown confirmation, one of another user or organization, or one of a deleted conversation',
     [C.confirmationNotFound],
   );
 

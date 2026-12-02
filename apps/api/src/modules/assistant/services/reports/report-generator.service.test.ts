@@ -265,14 +265,44 @@ describe('report_generate (step AI-R D2)', () => {
     expect(h.loopback.toolCalls).toHaveLength(0);
   });
 
-  it('a platform user without an override is denied_guard (report_needs_organization)', async () => {
+  it('step AI-7a D6: a platform user without an override gets the own (platform) organization’s report', async () => {
     const operator = testUser({ organizationKind: 'platform', permissions: new Set(ALL) });
     const { h, generate } = setup(operator);
     const out = await generate();
-    expect(out.decision).toBe('denied_guard');
-    expect(out.denialMessage).toMatch(/platform override/);
+    expect(out).toMatchObject({ decision: 'allowed', status: 'succeeded' });
+    expect(h.loopback.toolCalls.length).toBeGreaterThan(0);
+    expect(h.world.reportWorld.reports[0]).toMatchObject({
+      organizationId: operator.organizationId,
+      platformOverrideId: null,
+    });
+  });
+
+  it('step AI-7a D1: the generator itself refuses a principal under a platform override', async () => {
+    const operator = testUser({
+      organizationKind: 'platform',
+      permissions: new Set(ALL),
+      override: {
+        id: '0193b000-0000-7000-8000-0000000000f1',
+        reason: 'ticket',
+        targetOrganizationId: 7001n,
+        targetOrganizationPublicId: '0193b000-0000-7000-8000-000000007001',
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+      },
+    });
+    const { h, ctx } = setup(operator);
+    const denied = await h.generator.generate({
+      ctx: ctx(),
+      executionId: '0193b000-0000-7000-8000-0000000000e9',
+      seq: 1,
+      args: {},
+    });
+    expect(denied).toMatchObject({
+      kind: 'denied',
+      decision: 'denied_permission',
+      code: 'assistant_own_organization_only',
+    });
     expect(h.loopback.toolCalls).toHaveLength(0);
-    expect(h.audit.entries[0]!.metadata).toMatchObject({ guard: 'report_needs_organization' });
+    expect(h.world.reportWorld.reports).toHaveLength(0);
   });
 
   it('an invalid explicit window is denied_schema; ASSISTANT_REPORTS_ENABLED=false hides the tool', async () => {

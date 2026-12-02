@@ -332,7 +332,7 @@ describe('feedback on assistant answers (D2)', () => {
       turn: {
         provider: 'fake',
         model: 'fake',
-        promptVersion: 'assistant-system/7',
+        promptVersion: 'assistant-system/8',
         dataSharing: 'metadata',
       },
       tools: ['policy_management_list'],
@@ -642,7 +642,7 @@ describe('metadata-only conversation audit view (D4, I24)', () => {
       keySource: 'platform',
       dataSharing: 'metadata',
       fallbackFrom: null,
-      promptVersion: 'assistant-system/7',
+      promptVersion: 'assistant-system/8',
     });
     const tools = (detail.body.executions as Array<{ tool: string }>).map((e) => e.tool);
     expect(tools).toEqual(expect.arrayContaining(['policy_management_list', 'report_generate']));

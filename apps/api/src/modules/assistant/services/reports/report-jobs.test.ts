@@ -490,6 +490,40 @@ describe('ReportJobProcessor (step AI-6 D5 consumer steps 1-5)', () => {
     for (const t of [ended, lost, off]) expect(t.h.loopback.toolCalls).toHaveLength(0);
   });
 
+  it('step AI-7a D1: a job queued under a platform override, or a live override principal, ends not_allowed without a source read', async () => {
+    // A job row of before AI-7a (platform_override_id set): refused before the claim and token.
+    const old = setup();
+    const a = await queued(old);
+    expect(a.job.platformOverrideId).toBeNull();
+    a.job.platformOverrideId = '0193b000-0000-7000-8000-0000000000f1';
+    const mint = vi.spyOn(old.tokens, 'issueAssistantJobAccess');
+    expect(await old.processor.handle(old.event(a.job, a.reportId))).toBe('handled');
+    expect(a.job).toMatchObject({ status: 'failed', errorCode: 'assistant_report_not_allowed' });
+    expect(old.rw.reports.find((r) => r.publicId === a.reportId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'assistant_report_not_allowed',
+    });
+    expect(mint).not.toHaveBeenCalled();
+    expect(old.resolver.resolve).not.toHaveBeenCalled();
+
+    // A principal that resolves with an override (defence in depth).
+    const live = setup();
+    const b = await queued(live);
+    live.setResolved({
+      ...live.principal,
+      override: {
+        id: '0193b000-0000-7000-8000-0000000000f2',
+        reason: 'ticket',
+        targetOrganizationId: ORG,
+        targetOrganizationPublicId: '0193b000-0000-7000-8000-000000007001',
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+      },
+    });
+    await live.processor.handle(live.event(b.job, b.reportId));
+    expect(b.job).toMatchObject({ status: 'failed', errorCode: 'assistant_report_not_allowed' });
+    for (const t of [old, live]) expect(t.h.loopback.toolCalls).toHaveLength(0);
+  });
+
   it('retries "no data" while attempts remain, then fails with the code', async () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const t = setup();

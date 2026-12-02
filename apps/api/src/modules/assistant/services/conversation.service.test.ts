@@ -97,7 +97,7 @@ describe('ConversationService (§4.1, D12, Q9, Q11)', () => {
     });
   });
 
-  it('stores an override conversation in the target organization with the override id (Q11)', async () => {
+  it('never creates a conversation under a platform override (step AI-7a D1, replaces Q11)', async () => {
     const operator = testUser({
       organizationId: 1n,
       organizationKind: 'platform',
@@ -111,12 +111,17 @@ describe('ConversationService (§4.1, D12, Q9, Q11)', () => {
     });
     const h = createAssistantHarness({}, undefined, operator);
     h.world.enable(ORG);
-    const c = await h.conversations.create(operator, h.scope, {});
-    expect(c.underPlatformOverride).toBe(true);
-    expect(h.world.conversations[0]).toMatchObject({
-      organizationId: 7001n,
-      platformOverrideId: '0193e000-0000-7000-8000-000000000001',
+    await expect(h.conversations.create(operator, h.scope, {})).rejects.toMatchObject({
+      code: 'assistant_own_organization_only',
     });
+    expect(h.world.conversations).toHaveLength(0);
+    expect(h.conversations.tools(operator).tools).toEqual([]);
+    // Rows of the caller's own organization never record an override.
+    const own = createAssistantHarness();
+    own.world.enable(ORG);
+    const c = await own.conversations.create(own.user, own.scope, {});
+    expect(c.underPlatformOverride).toBe(false);
+    expect(own.world.conversations[0]).toMatchObject({ platformOverrideId: null });
   });
 
   it('pages messages oldest first with the turn’s executions on its answer', async () => {

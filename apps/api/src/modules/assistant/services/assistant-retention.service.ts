@@ -36,6 +36,10 @@ import {
   type StaleExecutingCutoff,
   type SweptConfirmation,
 } from '../repositories/confirmations.repository';
+import {
+  PRE_OWN_ORGANIZATION_PROMPT_VERSIONS,
+  PRE_SCOPE_CROSS_ORGANIZATION_OPERATIONS,
+} from '../domain/own-organization-scope';
 import { ConversationsRepository } from '../repositories/conversations.repository';
 import { ExecutionsRepository } from '../repositories/executions.repository';
 import { ReportDeliveriesRepository } from '../repositories/report-deliveries.repository';
@@ -69,6 +73,11 @@ export interface RetentionResult {
   deliveriesTimedOut: number;
   /** Step AI-6 D5: unfinished report jobs past `expires_at` failed (and their reports). */
   reportJobsExpired?: number;
+  /**
+   * Step AI-7a (review R1): turns of platform-organization conversations written before
+   * `assistant-system/8` whose content was cleared (it may name other organizations).
+   */
+  preScopeTurnsPurged: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -133,6 +142,12 @@ export class AssistantRetentionService implements OnApplicationBootstrap, OnModu
     if (!this.config.ASSISTANT_BACKGROUND_JOBS_ENABLED) return;
     this.timer = setInterval(() => this.tick(), RETENTION_INTERVAL_MS);
     this.timer.unref();
+    // Step AI-7a (review R1): the pre-scope purge also runs right at start-up, so content written
+    // before the own-organization scope is not served for up to one interval after a deploy. It
+    // is idempotent and uses no lock (each batch is one transaction over row-level updates).
+    this.running = this.purgePreScopePlatformContent().catch((err: unknown) =>
+      this.logger.error({ message: 'Assistant pre-scope purge failed', err }),
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -173,8 +188,10 @@ export class AssistantRetentionService implements OnApplicationBootstrap, OnModu
       reportObjects: 0,
       reportsAbandoned: 0,
       deliveriesTimedOut: 0,
+      preScopeTurnsPurged: 0,
     };
     result.abandoned = await this.sweepStaleTurns(now);
+    result.preScopeTurnsPurged = await this.purgePreScopePlatformContent();
     result.confirmationsExpired = await this.expireConfirmations(now);
     result.confirmationsOutcomeUnknown = await this.failStaleConfirmations(now);
     result.contentPurged = await this.purgeContent(now);
@@ -207,6 +224,49 @@ export class AssistantRetentionService implements OnApplicationBootstrap, OnModu
     );
     this.logger.log({ message: 'Assistant retention run completed', ...result });
     return result;
+  }
+
+  /**
+   * Step AI-7a (I28, review R1): before `assistant-system/8` a platform user without an override
+   * could read other organizations through the assistant (the organization catalog, the
+   * cross-organization audit search, attachment rescans), and those results sit in the turns'
+   * transcripts, messages, execution cards and confirmations of the platform organization's
+   * conversations. This clears that content turn by turn, only for pre-scope turns that ran one
+   * of `PRE_SCOPE_CROSS_ORGANIZATION_OPERATIONS` (the rest is the user's own organization's data) (newer turns of the same conversation
+   * keep theirs; metadata stays), one transaction per batch. Conversations created under an
+   * override before AI-7a live in the target organization (its own data, AI7A-3) and are not
+   * touched. Returns the number of turns cleared; a no-op once nothing is left.
+   */
+  async purgePreScopePlatformContent(batch = RETENTION_CONVERSATION_BATCH): Promise<number> {
+    const organizations = await this.conversations.platformOrganizationIds();
+    if (organizations.length === 0) return 0;
+    let total = 0;
+    for (let i = 0; i < 10_000; i += 1) {
+      const due = await this.conversations.preScopeTurnsWithContent(
+        organizations,
+        PRE_OWN_ORGANIZATION_PROMPT_VERSIONS,
+        PRE_SCOPE_CROSS_ORGANIZATION_OPERATIONS,
+        batch,
+      );
+      if (due.length === 0) break;
+      const byOrganization = new Map<bigint, bigint[]>();
+      for (const row of due) {
+        const ids = byOrganization.get(row.organizationId) ?? [];
+        ids.push(row.id);
+        byOrganization.set(row.organizationId, ids);
+      }
+      await this.runner.run(async (tx) => {
+        for (const [organizationId, ids] of byOrganization) {
+          await this.conversations.purgeTurnContent(organizationId, ids, tx);
+        }
+      });
+      total += due.length;
+      if (due.length < batch) break;
+    }
+    if (total > 0) {
+      this.logger.log({ message: 'Assistant pre-scope platform content purged', turns: total });
+    }
+    return total;
   }
 
   /** Content purge at `purge_after`, one transaction per batch of conversations. */

@@ -1,8 +1,12 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { API_CONFIG } from '../../../api-config.token';
 import type { UserPrincipal } from '../../../auth-contracts/principal';
 import type { TenantScope } from '../../../auth-contracts/tenant-scope';
-import type { CodedHttpException } from '../../../http/coded-exception';
+import {
+  ASSISTANT_OWN_ORGANIZATION_ONLY,
+  ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+} from '../../../auth-contracts/assistant-origin';
+import { CodedHttpException } from '../../../http/coded-exception';
 import { OrganizationFeaturesService } from '../../../tenancy/organization-features.service';
 import { ASSISTANT_FEATURE, type AssistantConfig } from '../assistant.constants';
 import {
@@ -44,7 +48,9 @@ export interface AvailabilityCaller {
 
 /**
  * Whether the assistant may run for the caller's organization (design D11, §4.1 status), in this
- * order: the platform switch `ASSISTANT_ENABLED` (`platform_disabled`), the organization feature
+ * order: step AI-7a D1 (ADR-0111, I29) a caller acting under a platform override
+ * (`platform_override`, decided before anything of the override's target is read), the platform
+ * switch `ASSISTANT_ENABLED` (`platform_disabled`), the organization feature
  * `ai_assistant` with the plan fallback (`feature_disabled`), the tenant setting `enabled` with the
  * external-processing acknowledgement (`tenant_disabled`), the provider route
  * (`provider_unavailable`: step AI-6 D6, every candidate's breaker open, or `useTenantKey` without
@@ -73,6 +79,18 @@ export class AssistantAvailabilityService {
     full = true,
     caller: AvailabilityCaller | null = null,
   ): Promise<Availability> {
+    if (caller?.principal.override !== undefined) {
+      return {
+        available: false,
+        reason: 'platform_override',
+        budgetScope: null,
+        settings: null,
+        dailyTokens: this.limits.tenantBudget(null),
+        usedToday: 0,
+        route: null,
+        tenantKeyInvalid: false,
+      };
+    }
     const settings = await this.settings.get(scope);
     const dailyTokens = this.limits.tenantBudget(settings?.dailyTokenBudget ?? null);
     let route: TurnRoute | null = null;
@@ -141,7 +159,10 @@ export class AssistantAvailabilityService {
     }
     const route = availability.route;
     const usedToday =
-      availability.reason === null || availability.reason === 'budget_exhausted'
+      availability.reason === null ||
+      availability.reason === 'budget_exhausted' ||
+      // Step AI-7a D1: nothing of the override's target organization.
+      availability.reason === 'platform_override'
         ? availability.usedToday
         : this.config.ASSISTANT_ENABLED
           ? await this.limits.tenantUsedToday(scope.organizationId, now)
@@ -181,6 +202,12 @@ export class AssistantAvailabilityService {
 
 export function errorOf(availability: Availability, now: Date): CodedHttpException {
   switch (availability.reason) {
+    case 'platform_override':
+      return new CodedHttpException(
+        HttpStatus.FORBIDDEN,
+        ASSISTANT_OWN_ORGANIZATION_ONLY,
+        ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+      );
     case 'platform_disabled':
       return assistantDisabled();
     case 'feature_disabled':

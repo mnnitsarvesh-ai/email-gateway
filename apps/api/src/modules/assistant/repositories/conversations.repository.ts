@@ -330,6 +330,111 @@ export class ConversationsRepository {
     return cancelledJobs;
   }
 
+  // ---- step AI-7a: content written before the own-organization scope (review R1) -----------
+
+  /** Internal ids of the platform-kind organizations (whose users had cross-organization reads). */
+  async platformOrganizationIds(): Promise<bigint[]> {
+    const rows = await this.writer.organization.findMany({
+      where: { kind: 'platform' },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Finished turns of the given organizations' conversations whose `prompt_version` is one of
+   * `promptVersions` (the versions before the own-organization scope) and that still hold content:
+   * a provider transcript, a message text, an execution card, refs or cursor, or the stored request,
+   * preconditions or summary of a decided confirmation (a `pending`/`executing` one is left to
+   * finish; it is selected again once decided). Oldest first, at most `take`.
+   */
+  async preScopeTurnsWithContent(
+    organizationIds: readonly bigint[],
+    promptVersions: readonly string[],
+    crossOrganizationOperations: readonly string[],
+    take: number,
+  ): Promise<Array<{ id: bigint; organizationId: bigint }>> {
+    if (
+      organizationIds.length === 0 ||
+      promptVersions.length === 0 ||
+      crossOrganizationOperations.length === 0
+    )
+      return [];
+    const rows = await this.writer.$queryRaw<Array<{ id: bigint; organization_id: bigint }>>`
+      SELECT t.id, t.organization_id FROM ai_chat_turns t
+      WHERE t.organization_id IN (${Prisma.join([...organizationIds])})
+        AND t.prompt_version IN (${Prisma.join([...promptVersions])})
+        AND t.status <> 'running'
+        AND EXISTS (SELECT 1 FROM ai_chat_tool_executions x
+          WHERE x.turn_id = t.id
+            AND x.operation_id IN (${Prisma.join([...crossOrganizationOperations])}))
+        AND (t.provider_transcript IS NOT NULL
+          OR EXISTS (SELECT 1 FROM ai_chat_messages m
+            WHERE m.turn_id = t.id AND m.content IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM ai_chat_tool_executions e
+            WHERE e.turn_id = t.id
+              AND (e.result_card IS NOT NULL OR e.result_refs IS NOT NULL
+                OR e.next_cursor IS NOT NULL))
+          OR EXISTS (SELECT 1 FROM ai_chat_action_confirmations c
+            WHERE c.turn_id = t.id AND c.status NOT IN ('pending', 'executing')
+              AND (c.request IS NOT NULL OR c.preconditions IS NOT NULL
+                OR c.summary IS NOT NULL)))
+      ORDER BY t.id
+      LIMIT ${take}`;
+    return rows.map((row) => ({ id: BigInt(row.id), organizationId: BigInt(row.organization_id) }));
+  }
+
+  /**
+   * Clears the content of the given turns of one organization: their provider transcripts, the
+   * texts of their messages, the cards, refs and cursors of their executions and of every
+   * execution that continues one (next pages, confirmed writes: `parent_execution_id` chains, no
+   * turn of their own), and the stored request, preconditions and summary of their decided
+   * confirmations. The conversation, its other turns and every metadata column stay. Returns the
+   * number of executions cleared.
+   */
+  async purgeTurnContent(
+    organizationId: bigint,
+    turnIds: readonly bigint[],
+    tx: Tx,
+  ): Promise<number> {
+    if (turnIds.length === 0) return 0;
+    const ids = [...turnIds];
+    const tree = await tx.$queryRaw<Array<{ id: bigint }>>`
+      WITH RECURSIVE tree (id, conversation_id) AS (
+        SELECT e.id, e.conversation_id FROM ai_chat_tool_executions e
+        WHERE e.organization_id = ${organizationId} AND e.turn_id IN (${Prisma.join(ids)})
+        UNION ALL
+        SELECT c.id, c.conversation_id FROM ai_chat_tool_executions c
+        JOIN tree ON c.conversation_id = tree.conversation_id AND c.parent_execution_id = tree.id
+        WHERE c.organization_id = ${organizationId}
+      )
+      SELECT DISTINCT id FROM tree`;
+    const executionIds = tree.map((row) => BigInt(row.id));
+    await tx.aiChatTurn.updateMany({
+      where: { organizationId, id: { in: ids } },
+      data: { providerTranscript: null },
+    });
+    await tx.aiChatMessage.updateMany({
+      where: { organizationId, turnId: { in: ids } },
+      data: { content: null },
+    });
+    if (executionIds.length > 0) {
+      await tx.aiChatToolExecution.updateMany({
+        where: { organizationId, id: { in: executionIds } },
+        data: { resultCard: Prisma.DbNull, resultRefs: Prisma.DbNull, nextCursor: null },
+      });
+    }
+    await tx.aiChatActionConfirmation.updateMany({
+      where: {
+        organizationId,
+        turnId: { in: ids },
+        status: { notIn: ['pending', 'executing'] },
+      },
+      data: { request: Prisma.DbNull, preconditions: Prisma.DbNull, summary: Prisma.DbNull },
+    });
+    return executionIds.length;
+  }
+
   // ---- turns ---------------------------------------------------------------------------------
 
   findTurnByClientId(
@@ -524,12 +629,25 @@ export class ConversationsRepository {
     conversationId: bigint,
     segment: number,
   ): Promise<
-    Array<{ seq: number; providerTranscript: string | null; provider?: string; model?: string }>
+    Array<{
+      seq: number;
+      providerTranscript: string | null;
+      provider?: string;
+      model?: string;
+      /** Step AI-7a: a platform user's segment from before `assistant-system/8` is not replayed. */
+      promptVersion: string;
+    }>
   > {
     return this.writer.aiChatTurn.findMany({
       where: { ...this.ownerWhere(owner), conversationId, segment, status: 'completed' },
       orderBy: { seq: 'asc' },
-      select: { seq: true, providerTranscript: true, provider: true, model: true },
+      select: {
+        seq: true,
+        providerTranscript: true,
+        provider: true,
+        model: true,
+        promptVersion: true,
+      },
     });
   }
 

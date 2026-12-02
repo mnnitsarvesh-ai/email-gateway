@@ -96,7 +96,7 @@ export function ResponseControls({ response }: { response: AtoResponse }) {
             size="sm"
             variant="ghost"
             onClick={() => setDialog('cancel')}
-            aria-label={`Cancel: ${label}`}
+            aria-label={`Cancel request: ${label}`}
           >
             Cancel request
           </Button>

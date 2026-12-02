@@ -36,12 +36,7 @@ import {
   REPORT_SOURCE_CONCURRENCY,
   utcDayStart,
 } from '../../assistant.constants';
-import {
-  REPORT_ERROR_CODES,
-  REPORT_GUARD_MESSAGES,
-  REPORT_GUARDS,
-  type ReportGuard,
-} from '../../assistant.errors';
+import { REPORT_ERROR_CODES, type ReportGuard } from '../../assistant.errors';
 import { sourceCorrelationId } from '../../domain/correlation';
 import { toolAvailability } from '../../domain/tool-catalog';
 import type { Owner } from '../../repositories/conversations.repository';
@@ -51,11 +46,21 @@ import { AssistantMetrics } from '../assistant-metrics';
 import { buildLoopbackRequest, LoopbackDispatcher } from '../loopback-client';
 import type { ExecutionContext } from '../tool-executor.service';
 import { ReportObjectStore, reportObjectKey, sha256Hex } from './report-object-store';
+import {
+  ASSISTANT_OWN_ORGANIZATION_ONLY,
+  ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+} from '../../../../auth-contracts/assistant-origin';
 
 /** A refusal of a native call (recorded by the executor as `deny`). */
 export interface NativeDenial {
   kind: 'denied';
-  decision: 'denied_guard' | 'denied_budget' | 'denied_disabled' | 'denied_schema';
+  decision:
+    | 'denied_guard'
+    | 'denied_budget'
+    | 'denied_disabled'
+    | 'denied_schema'
+    // Step AI-7a D1: a principal under a platform override (`assistant_own_organization_only`).
+    | 'denied_permission';
   message: string;
   /** The refusing guard (`denied_guard`). */
   guard?: ReportGuard;
@@ -232,10 +237,17 @@ export class ReportGeneratorService {
   async generate(input: ReportGenerateInput): Promise<ReportGenerateResult> {
     const { ctx, args } = input;
     const principal = ctx.principal;
-    // 1. One organization: a platform principal needs an override.
-    if (principal.organizationKind === 'platform' && !principal.override) {
+    // 1. Step AI-7a D1/D6 (ADR-0111): the caller's own organization only, for every principal
+    // (a platform user gets the platform organization's report); never under a platform override
+    // (defence in depth: the executor refuses first).
+    if (principal.override !== undefined) {
       this.metrics.reports.inc({ outcome: 'denied' });
-      return this.guard(REPORT_GUARDS.needsOrganization);
+      return {
+        kind: 'denied',
+        decision: 'denied_permission',
+        code: ASSISTANT_OWN_ORGANIZATION_ONLY,
+        message: ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+      };
     }
     const now = this.now();
     // 2. The per-user daily generation limit (UTC day, every status counts, queued too).
@@ -403,7 +415,7 @@ export class ReportGeneratorService {
         ? target.reportRowId
         : await this.reports.insertPending(c.owner, {
             publicId: reportId,
-            platformOverrideId: c.principal.override?.id ?? null,
+            platformOverrideId: null,
             conversationId: c.conversationId,
             title: digest.title.slice(0, 200),
             periodFrom: new Date(window.from),
@@ -488,7 +500,8 @@ export class ReportGeneratorService {
   /**
    * Step AI-6 D5 producer, inside the execution's persist transaction (after the execution row):
    * the `queued` report (title, period and the requested sections; no object), the job (the
-   * principal's session id and authentication methods, home organization, override id, the
+   * principal's session id and authentication methods, home organization, override id (always
+   * NULL since step AI-7a), the
    * validated arguments, the organization label, `expires_at`), its outbox event
    * `assistant.report.generate_requested.v1` (ids only) and `assistant.report_job_queued`.
    */
@@ -505,7 +518,7 @@ export class ReportGeneratorService {
       ctx.owner,
       {
         publicId: queued.reportId,
-        platformOverrideId: principal.override?.id ?? null,
+        platformOverrideId: null,
         conversationId: ctx.conversationId,
         title: queued.title,
         periodFrom: new Date(window.from),
@@ -535,7 +548,8 @@ export class ReportGeneratorService {
         sessionId: principal.sessionId,
         authMethods: principal.mfaAuthenticated ? 'pwd,otp' : 'pwd',
         homeOrganizationPublicId: principal.organizationPublicId,
-        platformOverrideId: principal.override?.id ?? null,
+        // Step AI-7a D1: never under an override (new rows always NULL).
+        platformOverrideId: null,
         arguments: queued.arguments as Prisma.InputJsonValue,
         organizationLabel: ctx.organizationName?.slice(0, 120) ?? null,
         correlationId: execution.correlationId.slice(0, 128),
@@ -736,15 +750,6 @@ export class ReportGeneratorService {
         });
       }
     }
-  }
-
-  private guard(guard: ReportGuard): NativeDenial {
-    return {
-      kind: 'denied',
-      decision: 'denied_guard',
-      guard,
-      message: REPORT_GUARD_MESSAGES[guard],
-    };
   }
 
   private failure(

@@ -24,6 +24,10 @@ export type PermissionRequirement =
   | { mode: 'any'; permissions: string[] }
   | { mode: 'authenticated' };
 
+/** Organization scope of a tool (step AI-7a D3, ADR-0111). */
+export const ORG_SCOPES = ['own_organization', 'platform_global'] as const;
+export type OrgScope = (typeof ORG_SCOPES)[number];
+
 /** Fills a parameter the model may omit (D5 step 4). */
 export type ParamBinding = 'self_organization';
 
@@ -77,6 +81,14 @@ export interface OperationTool {
   requirement: PermissionRequirement;
   /** Every permission of the requirement is `platform:*` (absent for customer users). */
   platformOnly: boolean;
+  /**
+   * Organization scope (step AI-7a, ADR-0111): every tool acts only on the signed-in user's own
+   * organization (`own_organization`), except the reviewed platform-only tools of
+   * `PLATFORM_GLOBAL_TOOLS` whose input and output hold no organization's data
+   * (`platform_global`: dead-letter depth, the platform threat catalogue and its sources). Set by
+   * the generator; native tools are `own_organization`.
+   */
+  orgScope: OrgScope;
   idempotency: 'required' | 'legacy' | null;
   rateClass: 'sensitive' | 'expensive' | null;
   cursor: 'v0' | 'v1' | null;

@@ -1,7 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { SignJWT, UnsecuredJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
-import { CLOCK_TOLERANCE_SECONDS, TokenService, type TokenServiceConfig } from './token.service';
+import {
+  AssistantJobOverrideError,
+  CLOCK_TOLERANCE_SECONDS,
+  TokenService,
+  type TokenServiceConfig,
+} from './token.service';
 
 const secret = () => randomBytes(32).toString('hex');
 
@@ -159,9 +164,8 @@ describe('TokenService.issueAssistantJobAccess (step AI-6 D5, ADR-0096)', () => 
   it('mints an ordinary access token of the session plus `ajb`, valid 300 s', async () => {
     const tokens = service();
     const now = new Date('2026-11-26T10:00:00Z');
-    const overrideId = randomUUID();
     const issued = await tokens.issueAssistantJobAccess(
-      { ...input, amr: ['pwd', 'otp'], overrideId, jobId },
+      { ...input, amr: ['pwd', 'otp'], jobId },
       now,
     );
     expect(issued.expiresIn).toBe(300);
@@ -171,10 +175,10 @@ describe('TokenService.issueAssistantJobAccess (step AI-6 D5, ADR-0096)', () => 
       org: input.organizationPublicId,
       sid: input.sessionId,
       amr: ['pwd', 'otp'],
-      ovr: overrideId,
       ajb: jobId,
       typ: 'access',
     });
+    expect(await tokens.verify(issued.token, now)).not.toHaveProperty('ovr');
     // Expired after 300 s (+ the 30 s clock tolerance).
     expect(
       await tokens.verify(issued.token, new Date(now.getTime() + (300 + 31) * 1000)),
@@ -182,6 +186,13 @@ describe('TokenService.issueAssistantJobAccess (step AI-6 D5, ADR-0096)', () => 
     // Ordinary tokens carry no `ajb`.
     const plain = await tokens.issue(input, now);
     expect(await tokens.verify(plain.token, now)).not.toHaveProperty('ajb');
+  });
+
+  it('never mints a job token for a platform override session (step AI-7a D1)', async () => {
+    const tokens = service();
+    await expect(
+      tokens.issueAssistantJobAccess({ ...input, overrideId: randomUUID(), jobId }),
+    ).rejects.toBeInstanceOf(AssistantJobOverrideError);
   });
 
   it('refuses a job id that is not a UUID and a forged non-UUID `ajb` claim', async () => {

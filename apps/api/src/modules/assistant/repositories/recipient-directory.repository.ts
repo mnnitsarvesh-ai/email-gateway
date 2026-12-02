@@ -8,8 +8,8 @@ type Tx = Prisma.TransactionClient;
 /**
  * The recipient lookups of `report_send_email` (step AI-R D5 step 2, invariant I17). Read-only,
  * on the writer (a proposal and its confirm-time re-check must not trust a lagging replica), and
- * scoped to the scope's organization (under a platform override: the override's target) except
- * the caller's own address. Together with the acknowledging user's public id of
+ * scoped to the scope's organization (the caller's own organization: step AI-7a, the assistant
+ * never runs under a platform override) except the caller's own address. Together with the acknowledging user's public id of
  * `AssistantSettingsRepository`, these are the only reads of the assistant module outside the
  * `ai_chat_*` tables: they exist so the server enforces the recipient rule itself, independently
  * of the permissions of the user (who may hold neither `user:read` nor `domain:read`). They

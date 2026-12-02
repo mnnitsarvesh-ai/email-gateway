@@ -11,7 +11,11 @@ import type { UserPrincipal } from '../../../../auth-contracts/principal';
 import { scopeFromPrincipal } from '../../../../auth-contracts/tenant-scope';
 import { TransactionRunner } from '../../../../database/transaction-runner';
 import { AccessTokenPrincipalResolver } from '../../../auth/services/access-token-principal-resolver.service';
-import { type AuthMethod, TokenService } from '../../../auth/services/token.service';
+import {
+  AssistantJobOverrideError,
+  type AuthMethod,
+  TokenService,
+} from '../../../auth/services/token.service';
 import {
   ASSISTANT_AUDIT,
   ASSISTANT_PERMISSIONS,
@@ -89,8 +93,10 @@ interface JobLease {
  *    `assistant_report_job_failed`;
  * 3. a job token of the user's own session (`TokenService.issueAssistantJobAccess`: `ajb`,
  *    300 s; never stored or logged) resolved by the guard's `AccessTokenPrincipalResolver` (null:
- *    session revoked or ended, user disabled, override ended → `assistant_report_session_ended`);
- *    the principal must still be the job's user in the job's organization;
+ *    session revoked or ended, user disabled → `assistant_report_session_ended`); the principal
+ *    must still be the job's user in the job's organization. Step AI-7a D1 (I29): a job with a
+ *    `platform_override_id` (queued before AI-7a) fails `assistant_report_not_allowed` before its
+ *    claim, and so does a principal under an override (no token is minted for one);
  * 4. authority now: the assistant's availability for the scope (platform switch, feature, tenant
  *    setting), `assistant:use` and the `report_generate` requirement (`report:read`), else
  *    `assistant_report_not_allowed`;
@@ -143,6 +149,11 @@ export class ReportJobProcessor {
     if (job.expiresAt.getTime() <= now.getTime()) {
       return this.terminate(event, job, REPORT_JOB_CODES.expired, 'expired');
     }
+    // Step AI-7a D1 (I29): a job queued under a platform override (before AI-7a) never runs; it
+    // ends `not_allowed` before any token, principal or source read.
+    if (job.platformOverrideId !== null) {
+      return this.terminate(event, job, REPORT_JOB_CODES.notAllowed, 'failed');
+    }
     // 2. The claim.
     if (!(await this.jobs.claim(organizationId, job.id, now, REPORT_JOB_LEASE_MS))) {
       if (await this.jobs.leaseHeld(organizationId, job.id, now)) throw new ReportJobBusyError();
@@ -175,14 +186,17 @@ export class ReportJobProcessor {
     // 3. The job token and the principal of the user's live session.
     const principal = await this.principalOf(job);
     if (lease.lost()) return 'duplicate';
+    if (principal === 'override') {
+      return this.terminate(event, job, REPORT_JOB_CODES.notAllowed, 'failed');
+    }
     if (!principal) return this.terminate(event, job, REPORT_JOB_CODES.sessionEnded, 'failed');
 
-    // 4. Authority now.
+    // 4. Authority now (step AI-7a D1: never a principal under a platform override).
     const scope = scopeFromPrincipal(principal.principal);
     if (
       scope.organizationId !== organizationId ||
       principal.principal.userId !== job.userId ||
-      (principal.principal.override?.id ?? null) !== job.platformOverrideId ||
+      principal.principal.override !== undefined ||
       !(await this.allowed(principal.principal, now))
     ) {
       if (lease.lost()) return 'duplicate';
@@ -312,18 +326,25 @@ export class ReportJobProcessor {
   /** Step 3: mint the job token and resolve it as the guard would (null = session ended). */
   private async principalOf(
     job: ReportJobWithRefs,
-  ): Promise<{ principal: UserPrincipal; token: string } | null> {
+  ): Promise<{ principal: UserPrincipal; token: string } | 'override' | null> {
     if (job.userPublicId === null) return null;
     const amr = job.authMethods.split(',').filter((m): m is AuthMethod => AUTH_METHODS.has(m));
     if (amr.length === 0) return null;
-    const { token } = await this.tokens.issueAssistantJobAccess({
-      userPublicId: job.userPublicId,
-      organizationPublicId: job.homeOrganizationPublicId,
-      sessionId: job.sessionId,
-      amr,
-      ...(job.platformOverrideId !== null && { overrideId: job.platformOverrideId }),
-      jobId: job.publicId,
-    });
+    let token: string;
+    try {
+      ({ token } = await this.tokens.issueAssistantJobAccess({
+        userPublicId: job.userPublicId,
+        organizationPublicId: job.homeOrganizationPublicId,
+        sessionId: job.sessionId,
+        amr,
+        ...(job.platformOverrideId !== null && { overrideId: job.platformOverrideId }),
+        jobId: job.publicId,
+      }));
+    } catch (error) {
+      // Step AI-7a D1: no job token for an override session (the job fails `not_allowed`).
+      if (error instanceof AssistantJobOverrideError) return 'override';
+      throw error;
+    }
     const principal = await this.resolver.resolve(token);
     return principal ? { principal, token } : null;
   }

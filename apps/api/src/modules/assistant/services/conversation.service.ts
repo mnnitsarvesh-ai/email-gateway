@@ -55,6 +55,7 @@ import { AssistantAvailabilityService } from './assistant-availability.service';
 import { AssistantMetrics } from './assistant-metrics';
 import { ConfirmationViewsService } from './confirmation-views.service';
 import { ReportsService } from './reports/reports.service';
+import { assertNotOverride } from '../assistant-own-organization.guard';
 
 const DAY_MS = 86_400_000;
 
@@ -67,8 +68,9 @@ export const ownerOf = (principal: UserPrincipal, scope: TenantScope): Owner => 
 /**
  * Conversations, their messages and the tool catalogue of the caller (design §4.1, D12, Q9,
  * Q11). Conversations are private to their user (also from admins: another user's or another
- * organization's ids answer `404`); under a platform override they live in the override's target
- * organization with the override id. Deleting is a soft delete with an immediate content purge,
+ * organization's ids answer `404`); they live in the caller's own organization (step AI-7a D1:
+ * never created under a platform override, `403 assistant_own_organization_only`; the column
+ * `platform_override_id` of new rows is always NULL, older rows keep theirs). Deleting is a soft delete with an immediate content purge,
  * audited `assistant.conversation_deleted`; its pending confirmations are cancelled (step AI-2
  * D7, audited `assistant.confirmation_cancelled` each) and their content purged; its reports
  * become `purged` in the same transaction and their objects are deleted right after (step AI-R
@@ -155,6 +157,8 @@ export class ConversationService {
     scope: TenantScope,
     body: CreateConversationBody,
   ): Promise<ConversationView> {
+    // Step AI-7a D1 (defence in depth; the route guard refuses first).
+    assertNotOverride(principal);
     const now = this.now();
     await this.availability.assertAvailable(scope, now, false);
     const owner = ownerOf(principal, scope);
@@ -166,7 +170,7 @@ export class ConversationService {
     const row = await this.conversations.create(owner, {
       publicId: uuidv7(),
       title: body.title ?? null,
-      platformOverrideId: principal.override?.id ?? null,
+      platformOverrideId: null,
       now,
       purgeAfter: new Date(now.getTime() + retention * DAY_MS),
     });

@@ -40,11 +40,12 @@ const POLICY = '0193aaaa-0000-7000-8000-000000000002';
 describe('confirmation specs (D4)', () => {
   it('one spec per AI-2, AI-3, native AI-R, AI-4, AI-5, API-3, API-4 and ATP-1 write, every one an enabled write of the registry', () => {
     // Step API-4 (design note 38 B10): + the mailbox scope put and the provider ownership check;
-    // step ATP-1 (design note 39 §5): + the four tenant threat-indicator writes.
-    expect(CONFIRMATION_SPECS).toHaveLength(194);
+    // step ATP-1 (design note 39 §5): + the four tenant threat-indicator writes; step AI-7a
+    // (ADR-0111): − the ten writes on other organizations (crossOrganization, portal only).
+    expect(CONFIRMATION_SPECS).toHaveLength(184);
     expect(Object.keys(THREAT_INTEL_WRITES_TESTED_BY)).toHaveLength(4);
     expect(Object.keys(API_MODE_WRITES_TESTED_BY)).toHaveLength(22);
-    expect(Object.keys(AI4_WRITES_TESTED_BY)).toHaveLength(64);
+    expect(Object.keys(AI4_WRITES_TESTED_BY)).toHaveLength(60);
     expect(Object.keys(AI5_WRITES_TESTED_BY)).toHaveLength(25);
     expect(CONFIRMATION_SPECS.map((s) => s.operationId).sort()).toEqual(
       [
@@ -609,7 +610,8 @@ describe('AI-3 specs (design 30 D6)', () => {
   const nameOf = (operationId: string) => (findOperation(operationId) as OperationTool).name;
 
   it('names the design D6 preconditions, selects, state fields and CAS injections', () => {
-    expect(AI3).toHaveLength(47);
+    // Step AI-7a: 47 − the six platform catalog writes on other organizations.
+    expect(AI3).toHaveLength(41);
     const table = Object.fromEntries(
       AI3.map((s) => {
         const pre = s.precondition as SinglePrecondition | null;
@@ -678,33 +680,7 @@ describe('AI-3 specs (design 30 D6)', () => {
         'rowVersion',
         'body.expectedRowVersion>=0 from rowVersion',
       ],
-      organizations_create: [null, null, null],
       organizations_update: ['organizations_get{id}', 'name,plan.code,status', null],
-      organization_deletion_cancel: [
-        'organization_deletion_get{id}',
-        'state,cancellable,requestedAt',
-        null,
-      ],
-      organization_configuration_override_feature: [
-        'organization_configuration_list_features{id} data[key=featureKey?]',
-        'enabled,config,source',
-        null,
-      ],
-      organization_configuration_reset_feature: [
-        'organization_configuration_list_features{id} data[key=featureKey?]',
-        'enabled,config,source',
-        null,
-      ],
-      organization_configuration_override_limit: [
-        'organization_configuration_list_limits{id} data[key=limitKey?]',
-        'value,source',
-        null,
-      ],
-      organization_configuration_reset_limit: [
-        'organization_configuration_list_limits{id} data[key=limitKey?]',
-        'value,source',
-        null,
-      ],
       organization_configuration_update_settings: [
         'organization_configuration_get_settings{id}',
         'timezone,locale,quarantineRetentionDays,digestEnabled,digestSchedule,notificationEmail,mfaRequired,preferences,updatedAt',
@@ -782,11 +758,12 @@ describe('AI-3 specs (design 30 D6)', () => {
     }
   });
 
-  it('organization writes bind {id} only when customer-reachable', () => {
+  it('organization writes bind {id} to the own organization; the catalog writes are not tools', () => {
     expect(findTool('organizations_update')!.bind).toEqual({ id: 'self_organization' });
     expect(findTool('organization_configuration_update_settings')!.bind).toEqual({
       id: 'self_organization',
     });
+    // Step AI-7a (ADR-0111): the platform catalog writes on other organizations are portal only.
     for (const name of [
       'organization_deletion_cancel',
       'organization_configuration_override_feature',
@@ -794,20 +771,21 @@ describe('AI-3 specs (design 30 D6)', () => {
       'organization_configuration_override_limit',
       'organization_configuration_reset_limit',
       'organizations_create',
-    ]) {
-      expect(findTool(name)!.bind, name).toEqual({});
-      expect(findTool(name)!.platformOnly, name).toBe(true);
-    }
-    expect(
-      compileValidator(findTool('organization_deletion_cancel')!)({ body: { reason: 'r' } }).ok,
-    ).toBe(false);
+    ])
+      expect(findTool(name), name).toBeUndefined();
   });
 });
 
 describe('selected-item preconditions (D5)', () => {
   const sessions = spec('UsersController_revokeSession_v1').precondition as SinglePrecondition;
-  const limits = spec('OrganizationConfigurationController_overrideLimit_v1')
-    .precondition as SinglePrecondition;
+  // The optional select of the former limit override specs (step AI-7a: portal only).
+  const limits: SinglePrecondition = {
+    kind: 'single',
+    tool: 'organization_configuration_list_limits',
+    params: { id: 'id' },
+    select: { array: 'data', field: 'key', arg: 'limitKey', required: false },
+    stateFields: ['value', 'source'],
+  };
   const scan = spec('ScanSettingsController_replace_v1').precondition as SinglePrecondition;
   const S1 = '0193aaaa-0000-7000-8000-0000000000a1';
   const S2 = '0193aaaa-0000-7000-8000-0000000000a2';
@@ -1083,10 +1061,10 @@ describe('AI-4 specs (design 32 D5)', () => {
   const AI4 = CONFIRMATION_SPECS.filter((s) => s.operationId in AI4_WRITES_TESTED_BY);
   const nameOf = (operationId: string) => (findOperation(operationId) as OperationTool).name;
 
-  it('covers the 64 AI-4 writes; 194 enabled writes (168 + 20 of step API-3 + 2 of step API-4 + 4 of step ATP-1) have one spec each', () => {
-    expect(AI4).toHaveLength(64);
+  it('covers the 60 AI-4 writes; 184 enabled writes (168 + 20 of step API-3 + 2 of step API-4 + 4 of step ATP-1 − 10 of step AI-7a) have one spec each', () => {
+    expect(AI4).toHaveLength(60);
     const enabledWrites = ALL_TOOLS.filter((t) => t.enabled && t.access === 'write');
-    expect(enabledWrites).toHaveLength(194);
+    expect(enabledWrites).toHaveLength(184);
     for (const write of enabledWrites)
       expect(confirmationSpecOf(write.operationId), write.name).toBeDefined();
   });
@@ -1226,10 +1204,6 @@ describe('AI-4 specs (design 32 D5)', () => {
         'profileVersion',
         'body.expectedProfileVersion>=0',
       ],
-      attachment_rescans_request: [null, null, null],
-      attachment_rescans_cancel: ['attachment_rescans_get{jobId}', 'status', null],
-      dead_letters_replay: [null, null, null],
-      scan_training_train: [null, null, null],
       threat_hashes_add: [null, null, null],
       threat_hashes_remove: [
         'threat_hashes_list{sha256} select data[sha256=sha256]',

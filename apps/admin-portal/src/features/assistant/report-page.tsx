@@ -3,9 +3,12 @@
 import { ArrowLeftIcon, DownloadIcon } from 'lucide-react';
 import Link from 'next/link';
 import { PageHeader } from '@/components/page-header';
+import { LoadingState } from '@/components/states/loading-state';
 import { Button } from '@/components/ui/button';
 import { RouteGate } from '@/lib/auth/route-gate';
 import type { Gate } from '@/lib/navigation';
+import { UnavailableReason } from './assistant-panel';
+import { useAssistantAccess } from './hooks';
 import {
   NOT_FOUND_TEXT,
   ReportFigures,
@@ -29,6 +32,7 @@ export const REPORT_PAGE_GATE: Gate = ['AssistantReportsController_get_v1'];
  * `/assistant/reports/<reportId>` (step AI-R D9): one chat report at full size, in the same
  * sandboxed frame as the card (`sandbox=""`, `srcdoc`), with a toolbar to go back to its
  * conversation and to download the HTML. Owner only: the api answers 404 for anyone else.
+ * Step AI-7a (D7): during a platform override the page explains why and requests no report.
  */
 export function ReportPage({ reportId }: { reportId: string }) {
   return (
@@ -40,7 +44,9 @@ export function ReportPage({ reportId }: { reportId: string }) {
 
 function ReportPageContent({ reportId }: { reportId: string }) {
   const valid = UUID.test(reportId);
-  const query = useReportDocument(reportId, valid);
+  const access = useAssistantAccess();
+  const blocked = access.platformOverride;
+  const query = useReportDocument(reportId, valid && !access.loading && !blocked);
   const data = query.data;
   const report = data?.report;
   const html = report?.status === 'available' ? (data?.html ?? null) : null;
@@ -89,6 +95,10 @@ function ReportPageContent({ reportId }: { reportId: string }) {
       />
       {!valid ? (
         <ReportNotice>{NOT_FOUND_TEXT}</ReportNotice>
+      ) : blocked ? (
+        <UnavailableReason access={access} />
+      ) : access.loading ? (
+        <LoadingState label="Checking the AI assistant" rows={3} />
       ) : (
         <>
           {report ? (

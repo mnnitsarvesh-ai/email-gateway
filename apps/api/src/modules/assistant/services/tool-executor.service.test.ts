@@ -190,23 +190,131 @@ describe('ToolExecutorService decisions (D5, in order; each recorded and audited
     ).toBe('denied_ref');
   });
 
-  it('denied_schema for a bound path parameter a platform user omitted (no request built)', async () => {
-    const tool = OPERATION_TOOLS.find(
-      (t) => t.enabled && t.platformOnly && Object.keys(t.bind).length > 0,
-    )!;
-    expect(tool).toBeDefined();
+  it('step AI-7a D5: a platform user’s omitted self_organization is the own (platform) organization', async () => {
     const operator = testUser({
       organizationKind: 'platform',
-      permissions: new Set(
-        tool.requirement.mode === 'authenticated' ? [] : tool.requirement.permissions,
-      ),
+      permissions: new Set(['assistant:use', 'organization:read', 'platform:organizations']),
     });
     const { h, ctx } = setup(operator);
-    const out = await h.executor.execute(ctx(), { name: tool.name, arguments: {} }, 0);
-    expect(out.decision).toBe('denied_schema');
-    expect(out.denialMessage).toContain('Missing path parameter');
+    h.loopback.on(`GET /api/v1/organizations/${operator.organizationPublicId}`, () => ({
+      kind: 'response',
+      status: 200,
+      body: { id: operator.organizationPublicId, name: 'Platform' },
+    }));
+    const out = await h.executor.execute(ctx(), { name: 'organizations_get', arguments: {} }, 0);
+    expect(out.decision).toBe('allowed');
+    expect(h.loopback.toolCalls[0]!.path).toBe(
+      `/api/v1/organizations/${operator.organizationPublicId}`,
+    );
+  });
+
+  it('step AI-7a D5: the own organization in another case is kept; another organization is refused before any request', async () => {
+    const FOREIGN = '0193b000-0000-7000-8000-00000000f0f0';
+    for (const kind of ['customer', 'platform'] as const) {
+      const user = testUser({
+        organizationKind: kind,
+        permissions: new Set([
+          'assistant:use',
+          'organization:read',
+          'organization:manage',
+          'platform:organizations',
+        ]),
+      });
+      const { h, ctx } = setup(user);
+      h.loopback.on(`GET /api/v1/organizations/${user.organizationPublicId.toUpperCase()}`, () => ({
+        kind: 'response',
+        status: 200,
+        body: { id: user.organizationPublicId, name: 'Own' },
+      }));
+      const own = await h.executor.execute(
+        ctx(),
+        { name: 'organizations_get', arguments: { id: user.organizationPublicId.toUpperCase() } },
+        0,
+      );
+      expect(own.decision, kind).toBe('allowed');
+      h.loopback.calls.length = 0;
+      for (const [name, args] of [
+        ['organizations_get', { id: FOREIGN }],
+        ['organizations_get_usage', { id: FOREIGN }],
+        ['organization_configuration_list_features', { id: FOREIGN }],
+        ['protection_mode_get_organization', { id: FOREIGN }],
+        ['organizations_update', { id: FOREIGN, body: { name: 'x' } }],
+        ['organizations_get', { id: 42 }],
+      ] as const) {
+        const out = await h.executor.execute(ctx(), { name, arguments: { ...args } }, 1);
+        expect(out.decision, `${kind} ${name}`).toBe('denied_permission');
+        expect(out.errorCode, name).toBe('assistant_foreign_organization');
+        expect(out.denialMessage).toBe(
+          'The assistant works only with your own organization; it cannot read or change another organization.',
+        );
+        expect(out.view.message).toBe(out.denialMessage);
+        expect(out.confirmation).toBeNull();
+      }
+      expect(h.loopback.toolCalls).toHaveLength(0);
+      expect(h.world.confirmations).toHaveLength(0);
+      const denied = h.audit.entries.filter((e) => e.action === 'assistant.tool_denied');
+      expect(denied).toHaveLength(6);
+      expect(JSON.stringify(denied.map((e) => e.metadata))).toContain(
+        'assistant_foreign_organization',
+      );
+    }
+  });
+
+  it('step AI-7a D5: a forced cross-organization operation is denied_not_applicable with the own-organization message', async () => {
+    const operator = testUser({
+      organizationKind: 'platform',
+      permissions: new Set(['assistant:use', 'platform:organizations', 'platform:scan_rescan']),
+    });
+    const { h, ctx } = setup(operator);
+    for (const name of [
+      'organizations_create',
+      'platform_audit_logs_search',
+      'attachment_rescans_list',
+      'dead_letters_replay',
+      'scan_training_train',
+    ]) {
+      const out = await h.executor.execute(ctx(), { name, arguments: {} }, 0);
+      expect(out.decision, name).toBe('denied_not_applicable');
+      expect(out.errorCode, name).toBe('assistant_foreign_organization');
+      expect(out.envelope).toMatchObject({ code: 'assistant_foreign_organization' });
+      expect(out.view.message).toBe(
+        'The assistant works only with your own organization; it cannot read or change another organization.',
+      );
+    }
+    // Another not-applicable reason keeps its own wording.
+    const ceremony = await h.executor.execute(ctx(), { name: 'auth_login', arguments: {} }, 0);
+    expect(ceremony).toMatchObject({
+      decision: 'denied_not_applicable',
+      errorCode: 'denied_not_applicable',
+    });
     expect(h.loopback.toolCalls).toHaveLength(0);
-    expect(h.audit.entries[0]).toMatchObject({ action: 'assistant.tool_denied' });
+  });
+
+  it('step AI-7a D1: a principal under a platform override is refused first (assistant_own_organization_only)', async () => {
+    const operator = testUser({
+      organizationKind: 'platform',
+      permissions: new Set(['assistant:use', 'policy:read']),
+      override: {
+        id: '0193b000-0000-7000-8000-0000000000f1',
+        reason: 'ticket',
+        targetOrganizationId: 7001n,
+        targetOrganizationPublicId: '0193b000-0000-7000-8000-000000007001',
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+      },
+    });
+    const { h, ctx } = setup(operator);
+    const out = await h.executor.execute(
+      ctx(),
+      { name: 'policy_management_list', arguments: {} },
+      99,
+    );
+    expect(out).toMatchObject({
+      decision: 'denied_permission',
+      errorCode: 'assistant_own_organization_only',
+      denialMessage:
+        "The AI assistant works only with your own organization's data and is not available during a platform override. End the override to use it.",
+    });
+    expect(h.loopback.toolCalls).toHaveLength(0);
   });
 
   it('binds self_organization for customer users when the model omitted it', async () => {
@@ -395,7 +503,7 @@ describe('proposal guards before any loopback call (step AI-3 D3, D10; design §
     ]);
   });
 
-  it('the assistant’s own feature (ai_assistant) cannot be overridden or reset in chat', async () => {
+  it('the assistant’s own feature (ai_assistant) cannot be overridden or reset in chat (step AI-7a: not applicable at all)', async () => {
     const operator = testUser({
       organizationKind: 'platform',
       permissions: new Set(['assistant:use', 'platform:organizations']),
@@ -411,11 +519,11 @@ describe('proposal guards before any loopback call (step AI-3 D3, D10; design §
         0,
       );
       expect(out, name).toMatchObject({
-        decision: 'denied_guard',
-        denialMessage: GUARD_MESSAGES.assistant_feature,
+        decision: 'denied_not_applicable',
+        errorCode: 'assistant_foreign_organization',
       });
       expect(h.loopback.calls).toHaveLength(0);
-      expect(h.audit.entries[0]!.metadata).toMatchObject({ guard: 'deny_values' });
+      expect(h.audit.entries[0]).toMatchObject({ action: 'assistant.tool_denied' });
     }
   });
 

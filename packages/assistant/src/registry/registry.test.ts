@@ -8,6 +8,8 @@ import {
   freeFormResponsePaths,
   isPlatformOnly,
   normalizeSchema,
+  organizationFieldPaths,
+  responseOrganizationFields,
   successResponseSchema,
   toolNameOf,
   untrustedFieldsOf,
@@ -18,7 +20,12 @@ import {
   confirmationSpecOf,
   type ConfirmationSpec,
 } from '../confirmations/specs';
-import { registryConsistencyIssues } from './consistency';
+import {
+  organizationInputPaths,
+  organizationScopeIssues,
+  registryConsistencyIssues,
+} from './consistency';
+import { ASSISTANT_EXCLUDED_PERMISSIONS } from './scope';
 import {
   AI2_WRITES_TESTED_BY,
   AI3_WRITES_TESTED_BY,
@@ -29,6 +36,9 @@ import {
   API_MODE_WRITES_TESTED_BY_SUITE,
   ASSISTANT_PROGRAM_PHASE,
   CRITICAL_OPERATIONS,
+  CROSS_ORGANIZATION_OPERATIONS,
+  OWN_ACCOUNT_READS,
+  PLATFORM_GLOBAL_TOOLS,
   RISK_OVERRIDES,
   COMPLIANCE_WRITES_TESTED_BY,
   INTEGRATIONS_WRITES_TESTED_BY,
@@ -68,7 +78,7 @@ import {
   satisfiesRequirement,
   toolSignature,
 } from './registry';
-import { PROGRAM_PHASES, type OperationOverride, type OperationTool } from './types';
+import { ORG_SCOPES, PROGRAM_PHASES, type OperationOverride, type OperationTool } from './types';
 
 const REPO = join(__dirname, '../../../..');
 const openapi = JSON.parse(
@@ -111,12 +121,13 @@ describe('registry completeness and consistency (D3)', () => {
     }
   });
 
-  it('x-eg-returns-secret operations and the auth/mfa/sessions/meta/assistant tags are not applicable', () => {
-    for (const { op } of operations) {
+  it('x-eg-returns-secret operations and the auth/mfa/sessions/meta/assistant tags are not applicable (except the own-account reads, step AI-7a)', () => {
+    for (const { op, method } of operations) {
       const notApplicable = NOT_APPLICABLE_OPERATIONS.some((o) => o.operationId === op.operationId);
       if (op['x-eg-returns-secret'] === true) expect(notApplicable, op.operationId).toBe(true);
+      const ownAccountRead = method === 'get' && OWN_ACCOUNT_READS.has(op.operationId!);
       if ((op.tags ?? []).some((tag) => tag in NOT_APPLICABLE_TAGS))
-        expect(notApplicable, op.operationId).toBe(true);
+        expect(notApplicable, op.operationId).toBe(!ownAccountRead);
     }
     expect(Object.keys(NOT_APPLICABLE_TAGS).sort()).toEqual([
       'assistant',
@@ -169,15 +180,15 @@ describe('registry completeness and consistency (D3)', () => {
       ai3(IDENTITY_WRITES_TESTED_BY),
       ai3(DOMAIN_WRITES_TESTED_BY),
       ai3(TENANT_ADMIN_WRITES_TESTED_BY),
-    ]).toEqual([18, 10, 19]);
+    ]).toEqual([18, 10, 13]);
     const ai4 = (suite: string) =>
       Object.values(AI4_WRITES_TESTED_BY).filter((value) => value === suite).length;
     expect([
       ai4(ATO_WRITES_TESTED_BY),
       ai4(DETECTION_WRITES_TESTED_BY),
       ai4(PLATFORM_OPS_WRITES_TESTED_BY),
-    ]).toEqual([22, 34, 8]);
-    expect(Object.keys(AI4_WRITES_TESTED_BY)).toHaveLength(64);
+    ]).toEqual([22, 34, 4]);
+    expect(Object.keys(AI4_WRITES_TESTED_BY)).toHaveLength(60);
     const ai5 = (suite: string) =>
       Object.values(AI5_WRITES_TESTED_BY).filter((value) => value === suite).length;
     expect([ai5(COMPLIANCE_WRITES_TESTED_BY), ai5(INTEGRATIONS_WRITES_TESTED_BY)]).toEqual([16, 9]);
@@ -235,7 +246,6 @@ describe('registry completeness and consistency (D3)', () => {
         'domain_destinations_replace',
         'scan_settings_replace',
         'smtp_connectors_update',
-        'organizations_create',
         'webhooks_test',
       ].map((name) => [name, findTool(name)!.risk]),
     );
@@ -245,7 +255,6 @@ describe('registry completeness and consistency (D3)', () => {
       domain_destinations_replace: 'high',
       scan_settings_replace: 'high',
       smtp_connectors_update: 'medium',
-      organizations_create: 'medium',
       webhooks_test: 'low',
     });
     expect(findTool('webhooks_test')).toMatchObject({
@@ -298,7 +307,6 @@ describe('registry completeness and consistency (D3)', () => {
         'risk_profiles_publish',
         'risk_profiles_reset',
         'threat_hashes_add',
-        'dead_letters_replay',
       ].map((name) => [name, findTool(name)!.risk]),
     );
     expect(risks).toEqual({
@@ -327,7 +335,6 @@ describe('registry completeness and consistency (D3)', () => {
       risk_profiles_publish: 'medium',
       risk_profiles_reset: 'high',
       threat_hashes_add: 'high',
-      dead_letters_replay: 'high',
     });
     for (const name of [
       'bec_trusted_senders_get',
@@ -371,12 +378,9 @@ describe('registry completeness and consistency (D3)', () => {
       'dlp_patterns_test',
     ]);
     expect(findTool('threat_hashes_add')!.display.refField).toBe('sha256');
-    // D11: the platform writes are platform-only (absent for customers and under an override).
+    // D11: the platform writes are platform-only (absent for customers); step AI-7a kept only the
+    // platform catalogue writes (rescans, dead-letter replay and scan training are portal only).
     for (const name of [
-      'attachment_rescans_request',
-      'attachment_rescans_cancel',
-      'dead_letters_replay',
-      'scan_training_train',
       'threat_hashes_add',
       'threat_hashes_remove',
       'threat_indicators_add',
@@ -1094,7 +1098,7 @@ describe('native tools (step AI-R D1)', () => {
     );
     expect(matrix).toContain('## Native assistant tools');
     expect(matrix).toMatch(
-      /\| `report_generate` +\| `AssistantNative_reportGenerate` +\| `native:report_generate` +\| `report:read` +\| R +\| read_audited +\| none +\| IMPLEMENTED +\| AI-R +\| - +\| `apps\/api\/integration\/assistant-reports\.test\.ts` +\|/,
+      /\| `report_generate` +\| `AssistantNative_reportGenerate` +\| `native:report_generate` +\| `report:read` +\| own +\| R +\| read_audited +\| none +\| IMPLEMENTED +\| AI-R +\| - +\| `apps\/api\/integration\/assistant-reports\.test\.ts` +\|/,
     );
     expect(matrix).toMatch(
       /\| `report_send_email` .*\| W +\| medium +\| confirm\+impact +\| IMPLEMENTED +\| AI-R +\| \/assistant +\|/,
@@ -1468,25 +1472,36 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     'ApiModeSettingsController_get_v1',
   ];
 
-  it('ATP-1 totals: 513 operations, 410 operation tools (410 enabled), 412 enabled tools (218 reads, 194 writes), 103 not applicable, MISSING 0', () => {
+  it('AI-7a totals: 513 operations, 399 operation tools (399 enabled), 401 enabled tools (217 reads, 184 writes), 114 not applicable, MISSING 0', () => {
     const count = (pred: (t: OperationTool) => boolean) => OPERATION_TOOLS.filter(pred).length;
     const enabled = ALL_TOOLS.filter((t) => t.enabled);
     // 464 after API-2 plus the 19 operations of step API-3 (7 enabled reads, 11 new writes —
     // one, the hard delete, critical and portal only — and the 9 API-1/API-2 writes enabled),
     // plus the 5 of step API-4 (design note 38 B10: 3 enabled reads, 2 confirmed writes), plus
     // the 25 of step ATP-1 (design note 39 §5: 8 enabled reads, 4 confirmed tenant writes, 13
-    // platform writes portal only).
+    // platform writes portal only). Step AI-7a (design note 40 D3, ADR-0111) adds no operation:
+    // 14 cross-organization operations (4 reads, 10 writes) become not applicable and the 3
+    // own-account reads become tools (410 − 14 + 3 = 399; 103 + 14 − 3 = 114).
     expect(operations).toHaveLength(513);
-    expect(OPERATION_TOOLS).toHaveLength(410);
+    expect(OPERATION_TOOLS).toHaveLength(399);
     expect(NATIVE_TOOLS).toHaveLength(2);
-    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(103);
-    expect(count((t) => t.enabled)).toBe(410);
-    expect(enabled).toHaveLength(412);
-    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(218);
-    expect(enabled.filter((t) => t.access === 'write')).toHaveLength(194);
+    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(114);
+    expect(count((t) => t.enabled)).toBe(399);
+    expect(enabled).toHaveLength(401);
+    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(217);
+    expect(enabled.filter((t) => t.access === 'write')).toHaveLength(184);
     expect(count((t) => t.status === 'MISSING')).toBe(0);
+    expect(count((t) => t.enabled && t.platformOnly)).toBe(13);
+    expect(
+      NOT_APPLICABLE_OPERATIONS.filter(
+        (o) => o.reason === NOT_APPLICABLE_REASONS.crossOrganization,
+      ),
+    ).toHaveLength(14);
+    expect(
+      NOT_APPLICABLE_OPERATIONS.filter((o) => o.reason === NOT_APPLICABLE_REASONS.ceremony),
+    ).toHaveLength(17);
     expect(Object.fromEntries(PROGRAM_PHASES.map((p) => [p, count((t) => t.phase === p)]))).toEqual(
-      { 'AI-1': 204, 'AI-2': 35, 'AI-3': 48, 'AI-R': 0, 'AI-4': 70, 'AI-5': 27, 'AI-6': 26 },
+      { 'AI-1': 203, 'AI-2': 35, 'AI-3': 42, 'AI-R': 0, 'AI-4': 66, 'AI-5': 27, 'AI-6': 26 },
     );
     expect(ASSISTANT_PROGRAM_PHASE).toBe('AI-6');
   });
@@ -1775,5 +1790,427 @@ describe('step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §5, TI15)',
       portalRoute: '/threat-intelligence',
       resourceType: 'tenant_threat_indicator',
     });
+  });
+});
+
+describe('step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md D3, ADR-0111)', () => {
+  const RESPONSE_ORG_FIELDS = responseOrganizationFields(openapi);
+  const check = (tools: readonly OperationTool[]) =>
+    registryConsistencyIssues(tools, {
+      openApiOperationIds: OPENAPI_IDS,
+      responseOrganizationFields: RESPONSE_ORG_FIELDS,
+    });
+  const replace = (name: string, patch: Partial<OperationTool>): OperationTool[] =>
+    ALL_TOOLS.map((t) => (t.name === name ? { ...t, ...patch } : t));
+
+  it('the real registry passes every rule, with the response organization fields', () => {
+    expect(check(ALL_TOOLS)).toEqual([]);
+    expect(
+      organizationScopeIssues(ALL_TOOLS, { responseOrganizationFields: RESPONSE_ORG_FIELDS }),
+    ).toEqual([]);
+  });
+
+  it('the 14 cross-organization operations are not applicable with the new reason', () => {
+    expect(NOT_APPLICABLE_REASONS.crossOrganization).toBe(
+      "another organization's data or a cross-organization action: the assistant works only within your own organization (portal only, ADR-0111)",
+    );
+    expect([...CROSS_ORGANIZATION_OPERATIONS].sort()).toEqual(
+      [
+        'OrganizationsController_create_v1',
+        'OrganizationDeletionController_get_v1',
+        'OrganizationDeletionController_cancel_v1',
+        'OrganizationConfigurationController_overrideFeature_v1',
+        'OrganizationConfigurationController_resetFeature_v1',
+        'OrganizationConfigurationController_overrideLimit_v1',
+        'OrganizationConfigurationController_resetLimit_v1',
+        'PlatformAuditLogsController_search_v1',
+        'AttachmentRescansController_list_v1',
+        'AttachmentRescansController_get_v1',
+        'AttachmentRescansController_request_v1',
+        'AttachmentRescansController_cancel_v1',
+        'DeadLettersController_replay_v1',
+        'ScanTrainingController_train_v1',
+      ].sort(),
+    );
+    for (const id of CROSS_ORGANIZATION_OPERATIONS) {
+      expect(OPENAPI_IDS.has(id), id).toBe(true);
+      expect(NOT_APPLICABLE_OPERATIONS.find((o) => o.operationId === id)?.reason, id).toBe(
+        NOT_APPLICABLE_REASONS.crossOrganization,
+      );
+      expect(
+        OPERATION_TOOLS.some((t) => t.operationId === id),
+        id,
+      ).toBe(false);
+      expect(confirmationSpecOf(id), id).toBeUndefined();
+      expect(AI3_WRITES_TESTED_BY[id] ?? AI4_WRITES_TESTED_BY[id], id).toBeUndefined();
+    }
+  });
+
+  it('the own-account reads are enabled AI-1 read tools covered by the sweep suite', () => {
+    expect([...OWN_ACCOUNT_READS].sort()).toEqual([
+      'AuthController_me_v1',
+      'MetaController_get_v1',
+      'SessionsController_list_v1',
+    ]);
+    const expected: Record<string, string> = {
+      AuthController_me_v1: 'auth_me',
+      SessionsController_list_v1: 'sessions_list',
+      MetaController_get_v1: 'meta_get',
+    };
+    for (const [id, name] of Object.entries(expected))
+      expect(
+        OPERATION_TOOLS.find((t) => t.operationId === id),
+        id,
+      ).toMatchObject({
+        name,
+        method: 'GET',
+        enabled: true,
+        access: 'read',
+        risk: 'read',
+        phase: 'AI-1',
+        orgScope: 'own_organization',
+        platformOnly: false,
+        testedBy: READ_TOOLS_TESTED_BY,
+      });
+    expect(findTool('auth_me')).toMatchObject({
+      summary: 'Your account',
+      display: { columns: ['user', 'organization', 'roles'] },
+      untrustedFields: ['user.displayName'],
+      portalRoute: '/settings',
+    });
+    expect(findTool('sessions_list')).toMatchObject({
+      summary: 'Your sign-in sessions',
+      display: {
+        columns: ['current', 'authenticatedAt', 'lastUsedAt', 'ipAddress', 'userAgent'],
+        refField: 'id',
+        resourceType: 'session',
+      },
+      untrustedFields: ['data[].userAgent'],
+    });
+    expect(findTool('meta_get')!.summary).toBe('Service version');
+    // Every ceremony write of the same tags stays portal only.
+    for (const id of [
+      'SessionsController_revoke_v1',
+      'AuthController_login_v1',
+      'AuthController_logout_v1',
+      'AuthController_changePassword_v1',
+      'MfaController_disable_v1',
+    ])
+      expect(NOT_APPLICABLE_OPERATIONS.find((o) => o.operationId === id)?.reason, id).toBe(
+        NOT_APPLICABLE_REASONS.ceremony,
+      );
+  });
+
+  it('the generator refuses a non-GET OWN_ACCOUNT_READS member', () => {
+    const doc: OpenApiDocument = {
+      paths: {
+        '/api/v1/auth/me': {
+          post: { operationId: 'AuthController_me_v1', tags: ['auth'] },
+        },
+      },
+    };
+    expect(() => buildRegistry(doc, new Map())).toThrow(/OWN_ACCOUNT_READS may only name GET/);
+    // As a classification fact, a non-GET member keeps the tag rule.
+    expect(
+      classifyOperation({
+        operationId: 'AuthController_me_v1',
+        method: 'POST',
+        path: '/auth/me',
+        tags: ['auth'],
+        returnsSecret: false,
+      }),
+    ).toMatchObject({ kind: 'not_applicable', reason: NOT_APPLICABLE_REASONS.ceremony });
+  });
+
+  it('orgScope: platform_global exactly for the 13 reviewed platform-only tools, native tools own', () => {
+    expect(Object.keys(PLATFORM_GLOBAL_TOOLS)).toHaveLength(13);
+    for (const reason of Object.values(PLATFORM_GLOBAL_TOOLS))
+      expect(reason.length).toBeGreaterThan(10);
+    const platformOnly = OPERATION_TOOLS.filter((t) => t.enabled && t.platformOnly)
+      .map((t) => t.operationId)
+      .sort();
+    expect(platformOnly).toEqual(Object.keys(PLATFORM_GLOBAL_TOOLS).sort());
+    expect(
+      ALL_TOOLS.filter((t) => t.orgScope === 'platform_global')
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(
+      [
+        'dead_letters_stats',
+        'threat_hashes_list',
+        'threat_hashes_add',
+        'threat_hashes_remove',
+        'threat_indicators_list',
+        'threat_indicators_get',
+        'threat_indicators_add',
+        'threat_indicators_remove',
+        'threat_intel_search_search',
+        'threat_intel_sources_list',
+        'threat_intel_sources_get',
+        'threat_intel_sources_list_runs',
+        'threat_intel_sources_get_run',
+      ].sort(),
+    );
+    for (const tool of ALL_TOOLS) expect(ORG_SCOPES, tool.name).toContain(tool.orgScope);
+    for (const tool of NATIVE_TOOLS) expect(tool.orgScope, tool.name).toBe('own_organization');
+    // No platform-global tool returns an organization field; an organization-scoped one may.
+    for (const id of Object.keys(PLATFORM_GLOBAL_TOOLS))
+      expect(RESPONSE_ORG_FIELDS.get(id), id).toBeUndefined();
+    expect(RESPONSE_ORG_FIELDS.get('AuthController_me_v1')).toEqual([
+      'organization',
+      'override.organizationId',
+    ]);
+    expect(RESPONSE_ORG_FIELDS.get('AttachmentRescansController_list_v1')).toEqual(
+      expect.arrayContaining(['data[].organizationId']),
+    );
+  });
+
+  it('organizationFieldPaths follows $ref, allOf/anyOf/oneOf, items and maps; recursion stops', () => {
+    const components = {
+      Row: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          organizationSlug: { type: 'string' },
+          parent: { $ref: '#/components/schemas/Row' },
+        },
+      },
+      Wrapped: {
+        allOf: [
+          { $ref: '#/components/schemas/Row' },
+          { type: 'object', properties: { organizations: { type: 'array', items: {} } } },
+        ],
+      },
+    };
+    expect(
+      organizationFieldPaths(
+        {
+          type: 'object',
+          properties: {
+            data: { type: 'array', items: { $ref: '#/components/schemas/Wrapped' } },
+            byKey: { type: 'object', additionalProperties: { $ref: '#/components/schemas/Row' } },
+            variant: {
+              anyOf: [
+                { type: 'object', properties: { organizationId: { type: 'string' } } },
+                { oneOf: [{ type: 'object', properties: { organizationName: {} } }] },
+              ],
+            },
+            nested: { type: 'object', properties: { organization: { type: 'object' } } },
+            organizationPublicId: { type: 'string' },
+          },
+        },
+        components,
+      ),
+    ).toEqual(
+      [
+        'byKey.*.organizationSlug',
+        'data[].organizationSlug',
+        'data[].organizations',
+        'nested.organization',
+        'organizationPublicId',
+        'variant.organizationId',
+        'variant.organizationName',
+      ].sort(),
+    );
+    expect(organizationFieldPaths({ type: 'object', properties: { name: {} } })).toEqual([]);
+    expect(() => organizationFieldPaths({ $ref: '#/components/schemas/Missing' })).toThrow(
+      /unresolved/,
+    );
+  });
+
+  it('rule 1: an enabled cross-organization operation fails', () => {
+    const stats = findTool('dead_letters_stats')!;
+    const forged = {
+      ...stats,
+      name: 'platform_audit_logs_search',
+      operationId: 'PlatformAuditLogsController_search_v1',
+      orgScope: 'own_organization' as const,
+      platformOnly: false,
+    };
+    expect(check([...ALL_TOOLS, forged])).toEqual([
+      'platform_audit_logs_search: a cross-organization operation is enabled',
+    ]);
+  });
+
+  it('rule 2: platformOnly tools and PLATFORM_GLOBAL_TOOLS must match, and orgScope follows it', () => {
+    // A platform-only tool missing from the reviewed list.
+    expect(check(replace('reports_traffic', { platformOnly: true }))).toEqual([
+      'reports_traffic: an enabled platformOnly tool missing from PLATFORM_GLOBAL_TOOLS',
+    ]);
+    // A reviewed key whose tool is gone or disabled.
+    expect(check(ALL_TOOLS.filter((t) => t.name !== 'dead_letters_stats'))).toEqual([
+      'DeadLettersController_stats_v1: PLATFORM_GLOBAL_TOOLS names no enabled platformOnly tool',
+    ]);
+    expect(check(replace('dead_letters_stats', { enabled: false }))).toEqual([
+      'DeadLettersController_stats_v1: PLATFORM_GLOBAL_TOOLS names no enabled platformOnly tool',
+    ]);
+    // orgScope must follow the list (generated and native records).
+    expect(check(replace('reports_traffic', { orgScope: 'platform_global' }))).toEqual([
+      'reports_traffic: orgScope must be own_organization',
+    ]);
+    expect(check(replace('dead_letters_stats', { orgScope: 'own_organization' }))).toEqual([
+      'dead_letters_stats: orgScope must be platform_global',
+    ]);
+    expect(check(replace('report_generate', { orgScope: 'platform_global' }))).toEqual([
+      'report_generate: orgScope must be own_organization',
+    ]);
+  });
+
+  it('rule 3: a platform-global tool whose response has an organization field fails', () => {
+    const fields = new Map(RESPONSE_ORG_FIELDS);
+    fields.set('DeadLettersController_stats_v1', ['queues[].organizationId']);
+    expect(
+      registryConsistencyIssues(ALL_TOOLS, {
+        openApiOperationIds: OPENAPI_IDS,
+        responseOrganizationFields: fields,
+      }),
+    ).toEqual([
+      "dead_letters_stats: a platform-global tool's response has the organization field queues[].organizationId",
+    ]);
+    // Synthetic: the response schema of a platform route that names organizations.
+    const doc: OpenApiDocument = {
+      paths: {
+        '/api/v1/platform/widgets': {
+          get: {
+            operationId: 'WidgetsController_list_v1',
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      properties: {
+                        data: { type: 'array', items: { $ref: '#/components/schemas/W' } },
+                      },
+                    },
+                  },
+                },
+              },
+              '404': {
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', properties: { organizationId: {} } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: { W: { type: 'object', properties: { organizationName: { type: 'string' } } } },
+      },
+    };
+    expect(responseOrganizationFields(doc)).toEqual(
+      new Map([['WidgetsController_list_v1', ['data[].organizationName']]]),
+    );
+  });
+
+  it('rule 4: organization inputs must be bound to self_organization', () => {
+    // An unbound {id} below /organizations/{id}.
+    expect(check(replace('organizations_get_usage', { bind: {} }))).toEqual([
+      'organizations_get_usage: organization input id is not bound to self_organization',
+    ]);
+    // A query parameter and a nested body property named like an organization id.
+    const traffic = findTool('reports_traffic')!;
+    const properties = traffic.inputSchema.properties as Record<string, unknown>;
+    const withInputs: OperationTool = {
+      ...traffic,
+      inputSchema: {
+        ...traffic.inputSchema,
+        properties: {
+          ...properties,
+          organizationId: { type: 'string' },
+          body: {
+            type: 'object',
+            properties: {
+              filter: { type: 'object', properties: { organizationPublicId: { type: 'string' } } },
+            },
+          },
+        },
+      },
+    };
+    expect(check(ALL_TOOLS.map((t) => (t.name === 'reports_traffic' ? withInputs : t)))).toEqual([
+      'reports_traffic: organization input organizationId is not bound to self_organization',
+      'reports_traffic: organization input body.filter.organizationPublicId is not bound to self_organization',
+    ]);
+    const bound = {
+      ...withInputs,
+      inputSchema: {
+        ...withInputs.inputSchema,
+        properties: { ...properties, organizationId: { type: 'string' } },
+      },
+      bind: { organizationId: 'self_organization' as const },
+    };
+    expect(check(ALL_TOOLS.map((t) => (t.name === 'reports_traffic' ? bound : t)))).toEqual([]);
+    expect(
+      organizationInputPaths({ type: 'object', properties: { organizationName: {} } }),
+    ).toEqual([]);
+  });
+
+  it('rule 5: requirements on excluded permissions fail', () => {
+    expect(
+      check(
+        replace('reports_traffic', {
+          requirement: { mode: 'all', permissions: ['report:read', 'platform:scan_rescan'] },
+        }),
+      ),
+    ).toEqual(['reports_traffic: requires platform:scan_rescan, which the assistant never holds']);
+    expect(
+      check(
+        replace('reports_traffic', {
+          requirement: {
+            mode: 'any',
+            permissions: ['platform:organizations', 'platform:tenant_override'],
+          },
+        }),
+      ),
+    ).toEqual([
+      'reports_traffic: every alternative of its requirement is excluded for the assistant',
+    ]);
+    // An `any` requirement with an alternative outside the list is fine (organization reads).
+    expect(findTool('organizations_get')!.requirement).toEqual({
+      mode: 'any',
+      permissions: ['organization:read', 'platform:organizations'],
+    });
+    for (const tool of ALL_TOOLS.filter((t) => t.enabled && t.requirement.mode === 'all'))
+      for (const permission of (tool.requirement as { permissions: string[] }).permissions)
+        expect(ASSISTANT_EXCLUDED_PERMISSIONS as readonly string[], tool.name).not.toContain(
+          permission,
+        );
+  });
+
+  it('rule 6: only the own-account reads of the never-a-tool tags are enabled', () => {
+    const me = findTool('auth_me')!;
+    const forged: OperationTool = {
+      ...me,
+      name: 'sessions_revoke',
+      operationId: 'SessionsController_revoke_v1',
+      method: 'DELETE',
+      module: 'sessions',
+    };
+    expect(check([...ALL_TOOLS, forged])).toEqual([
+      'sessions_revoke: an operation tagged sessions is enabled',
+    ]);
+    expect(check(replace('auth_me', { method: 'POST' }))).toEqual([
+      'auth_me: an operation tagged auth is enabled',
+      'AuthController_me_v1: OWN_ACCOUNT_READS names no enabled GET read tool',
+    ]);
+    expect(check(ALL_TOOLS.filter((t) => t.name !== 'meta_get'))).toEqual([
+      'MetaController_get_v1: OWN_ACCOUNT_READS names no enabled GET read tool',
+    ]);
+  });
+
+  it('the capability matrix shows the org scope of every tool', () => {
+    const matrix = readFileSync(
+      join(REPO, 'docs/assistant/UI_TO_CHAT_CAPABILITY_MATRIX.md'),
+      'utf8',
+    );
+    expect(matrix).toMatch(/\| Permission +\| Org scope +\| R\/W +\|/);
+    expect(matrix).toMatch(
+      /\| `DeadLettersController_stats_v1` +\| `platform:operations` +\| platform-global +\| R +\|/,
+    );
+    expect(matrix).toMatch(/\| `AuthController_me_v1` +\| \(authenticated\) +\| own +\| R +\|/);
+    expect(matrix).toContain('- By org scope (enabled OpenAPI tools): own 386, platform-global 13');
   });
 });

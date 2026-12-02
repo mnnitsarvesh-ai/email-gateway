@@ -1,4 +1,4 @@
-import { Controller, Get, Header, Param } from '@nestjs/common';
+import { Controller, Get, Header, Param, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import {
   CurrentPrincipal,
@@ -12,7 +12,7 @@ import { ApiCodedError } from '../../../http/coded-exception';
 import { ACCESS_TOKEN_SCHEME } from '../../../http/openapi';
 import { ZodValidationPipe } from '../../../validation/zod-validation.pipe';
 import {
-  ApiAssistantForbidden,
+  ApiAssistantChatForbidden,
   ApiAssistantResponse,
   ApiAssistantUnavailable,
   USER_ONLY_RULE,
@@ -27,6 +27,7 @@ import {
 } from '../dto/assistant.schemas';
 import { ReportsService } from '../services/reports/reports.service';
 import { userOf } from './assistant.controller';
+import { AssistantOwnOrganizationGuard } from '../assistant-own-organization.guard';
 
 const publicId = new ZodValidationPipe(PublicIdSchema);
 
@@ -38,6 +39,7 @@ const publicId = new ZodValidationPipe(PublicIdSchema);
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant/reports', version: '1' })
 export class AssistantReportsController {
   constructor(private readonly reports: ReportsService) {}
@@ -57,16 +59,15 @@ export class AssistantReportsController {
       'script, no link, no external resource) and is served only inside this JSON: show it in ' +
       'a sandboxed iframe (`srcdoc`, `sandbox=""`). `html` is null for `pending`, `failed` and ' +
       '`purged` reports (purged with the conversation content: still `200`, so the card can ' +
-      'show the state). A report belongs to the user, organization (and platform override) ' +
-      'that generated it; any other report answers `404 assistant_report_not_found`. ' +
+      'show the state). A report belongs to the user and organization that generated it; any ' +
+      'other report answers `404 assistant_report_not_found`. Not available during a platform ' +
+      'override (`403 assistant_own_organization_only`). ' +
       '`Cache-Control: no-store`.' +
       USER_ONLY_RULE,
   })
   @ApiAssistantResponse(200, ReportResultSchema, X.report, 'The report and its HTML')
-  @ApiCodedError(404, 'Unknown report, or one of another user, organization or platform override', [
-    C.reportNotFound,
-  ])
-  @ApiAssistantForbidden()
+  @ApiCodedError(404, 'Unknown report, or one of another user or organization', [C.reportNotFound])
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   get(
     @CurrentPrincipal() principal: Principal,

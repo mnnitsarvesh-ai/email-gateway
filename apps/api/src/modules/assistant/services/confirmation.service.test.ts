@@ -1377,31 +1377,24 @@ describe('step AI-3: guards after the read, effective risk, selected items, conf
     ]);
   });
 
-  it('select (optional): a feature without a stored value has a null snapshot and the digest of {}', async () => {
+  it('step AI-7a: the feature override is cross-organization (denied_not_applicable, no proposal)', async () => {
     const operator = defaultUser({
       organizationKind: 'platform',
       permissions: new Set(['assistant:use', 'platform:organizations']),
     });
     const t = setup({}, operator);
-    t.h.loopback.on(`GET /api/v1/organizations/${ORG}/features`, () => ({
-      kind: 'response',
-      status: 200,
-      body: { data: [{ key: 'webhooks', enabled: true, config: null, source: 'plan' }] },
-    }));
     const out = await t.propose('organization_configuration_override_feature', {
       id: ORG,
       featureKey: 'dlp',
       body: { enabled: true },
     });
-    expect(out.status).toBe('pending_confirmation');
-    const stored = t.row(out);
-    expect((stored.preconditions as { snapshot: unknown }).snapshot).toEqual({
-      enabled: null,
-      config: null,
-      source: null,
+    expect(out).toMatchObject({
+      decision: 'denied_not_applicable',
+      status: 'refused',
+      errorCode: 'assistant_foreign_organization',
+      confirmation: null,
     });
-    expect(stored.stateDigest).toBe(stateDigest({}, ['enabled', 'config', 'source']));
-    expect(stored).toMatchObject({ risk: 'high', requiresReauth: true });
+    expect(t.h.loopback.calls).toHaveLength(0);
   });
 
   it('select (required) with CAS: the scan engine’s version is injected as expectedVersion', async () => {

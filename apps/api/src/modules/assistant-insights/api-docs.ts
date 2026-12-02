@@ -1,5 +1,6 @@
 import { ApiParam, ApiResponse } from '@nestjs/swagger';
 import type { z } from 'zod';
+import { ASSISTANT_OWN_ORGANIZATION_ONLY } from '../../auth-contracts/assistant-origin';
 import { ApiCodedError } from '../../http/coded-exception';
 import { zodToOpenApi } from '../../validation/zod-openapi';
 import { INSIGHTS_ERROR_CODES as C } from './insights.errors';
@@ -43,6 +44,20 @@ export const ApiInsightsForbidden = (): MethodDecorator =>
     'Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA ' +
       'enrollment pending (`mfa_enrollment_required`)',
     ['forbidden', 'user_required', 'mfa_enrollment_required'],
+  );
+
+/**
+ * The 403 of the owner's chat routes (search, feedback), guarded by
+ * `AssistantOwnOrganizationGuard` (step AI-7a D1): also `assistant_own_organization_only` under a
+ * platform override.
+ */
+export const ApiInsightsChatForbidden = (): MethodDecorator =>
+  ApiCodedError(
+    403,
+    'Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA ' +
+      'enrollment pending (`mfa_enrollment_required`), the assistant is not available during a ' +
+      'platform override (`assistant_own_organization_only`)',
+    ['forbidden', 'user_required', 'mfa_enrollment_required', ASSISTANT_OWN_ORGANIZATION_ONLY],
   );
 
 export const ApiInsightsUnavailable = (

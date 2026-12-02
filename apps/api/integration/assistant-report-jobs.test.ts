@@ -20,8 +20,11 @@
  * job runs → `assistant_report_session_ended`; the expiry sweep → `assistant_report_job_expired`;
  * deleting the conversation cancels a queued job (report purged); a redelivered message (the
  * processor and a re-published envelope) changes nothing; `report_send_email` on a queued report
- * → `409 assistant_report_not_ready`. Synthetic `it-*` organizations only; every row, message
- * and object of the suite is removed.
+ * → `409 assistant_report_not_ready`. Step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md
+ * D1, I29): new jobs never record an override; a job row queued under a platform override (before
+ * AI-7a) ends `failed assistant_report_not_allowed` without a claim, a token or a source read, and
+ * no job token is minted for an override session. Synthetic `it-*` organizations only; every
+ * row, message and object of the suite is removed.
  */
 // @covers post /api/v1/assistant/conversations/:conversationId/turns
 // @covers get /api/v1/assistant/reports/:reportId
@@ -40,6 +43,10 @@ import {
   ReportJobProcessor,
 } from '../src/modules/assistant/services/reports/report-job.processor';
 import { AccessTokenPrincipalResolver } from '../src/modules/auth/services/access-token-principal-resolver.service';
+import {
+  AssistantJobOverrideError,
+  TokenService,
+} from '../src/modules/auth/services/token.service';
 import type { IntegrationApp } from './support/app';
 import {
   A,
@@ -370,6 +377,53 @@ describe('jobs that never run (D5 retention, I26)', () => {
     } finally {
       await stopReportJobConsumer(ctx);
     }
+  });
+
+  it('step AI-7a D1: a job queued under a platform override ends not_allowed without a source read', async () => {
+    const queued = await queueReport(analyst);
+    expect((await jobRow(queued.jobId)).platformOverrideId).toBeNull();
+    await awaitJobPublished(ctx, queued.jobId);
+    // As a row written before AI-7a under an override (no FK; a synthetic override id).
+    await ctx.prisma.aiChatReportJob.update({
+      where: { publicId: queued.jobId },
+      data: { platformOverrideId: randomUUID() },
+    });
+    const resolve = vi.spyOn(ctx.get(AccessTokenPrincipalResolver), 'resolve');
+    const recorder = recordLoopback(ctx);
+    startReportJobConsumer(ctx);
+    try {
+      const failed = await settled(queued.jobId);
+      expect(failed).toMatchObject({
+        status: 'failed',
+        errorCode: 'assistant_report_not_allowed',
+        attempts: 0,
+      });
+      expect((await reportOf(queued.reportId)).status).toBe('failed');
+      expect(await reportObjectKeys(ctx, org.id)).not.toContain(
+        expect.stringContaining(queued.reportId),
+      );
+      expect(resolve).not.toHaveBeenCalled();
+      expect(
+        recorder.calls.filter((c) => c.correlationId.startsWith(failed.correlationId)),
+      ).toEqual([]);
+    } finally {
+      recorder.restore();
+      resolve.mockRestore();
+      await stopReportJobConsumer(ctx);
+    }
+  });
+
+  it('step AI-7a D1: no job token is minted for a platform override session', async () => {
+    await expect(
+      ctx.get(TokenService).issueAssistantJobAccess({
+        userPublicId: analyst.user.publicId,
+        organizationPublicId: org.publicId,
+        sessionId: randomUUID(),
+        amr: ['pwd', 'otp'],
+        overrideId: randomUUID(),
+        jobId: randomUUID(),
+      }),
+    ).rejects.toBeInstanceOf(AssistantJobOverrideError);
   });
 
   it('the expiry sweep fails a job past its expiry; the late message changes nothing', async () => {

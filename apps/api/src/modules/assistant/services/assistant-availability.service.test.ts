@@ -6,6 +6,41 @@ const ORG = 7001n;
 const NOW = new Date('2026-11-20T10:00:00.000Z');
 
 describe('AssistantAvailabilityService: status reasons in order (D11, §4.1)', () => {
+  it('platform_override comes first and reads nothing of the target (step AI-7a D1)', async () => {
+    const h = createAssistantHarness({ ASSISTANT_ENABLED: 'false' });
+    h.world.features.set(ORG, true);
+    h.world.enable(ORG, { dailyTokenBudget: 1000 });
+    await h.kv.set(assistantKeys.tenantTokens(ORG, utcDayKey(NOW)), '700', 60);
+    const principal = {
+      ...h.user,
+      override: {
+        id: '0193d000-0000-7000-8000-0000000000aa',
+        reason: 'ticket',
+        targetOrganizationId: ORG,
+        targetOrganizationPublicId: '0193d000-0000-7000-8000-0000000000ab',
+        expiresAt: new Date(NOW.getTime() + 600_000),
+      },
+    };
+    const status = await h.availability.status(h.scope, NOW, principal);
+    expect(status).toMatchObject({
+      available: false,
+      reason: 'platform_override',
+      budget: { usedToday: 0 },
+      keySource: 'platform',
+      fallbackActive: false,
+      dataSharing: 'metadata',
+    });
+    const refusal = await h.availability
+      .assertAvailable(h.scope, NOW, true, { principal })
+      .catch((err: unknown) => err);
+    expect(refusal).toMatchObject({ code: 'assistant_own_organization_only' });
+    expect((refusal as { getStatus(): number }).getStatus()).toBe(403);
+    // Without the override the same user sees the ordinary first gate.
+    await expect(h.availability.status(h.scope, NOW, h.user)).resolves.toMatchObject({
+      reason: 'platform_disabled',
+    });
+  });
+
   it('platform_disabled → feature_disabled → tenant_disabled → provider_unavailable → budget_exhausted', async () => {
     const off = createAssistantHarness({ ASSISTANT_ENABLED: 'false' });
     await expect(off.availability.status(off.scope, NOW)).resolves.toMatchObject({

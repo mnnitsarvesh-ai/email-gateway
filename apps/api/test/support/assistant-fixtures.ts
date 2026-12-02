@@ -123,6 +123,8 @@ export class AssistantWorld {
   /** Feature `ai_assistant` per organization. */
   features = new Map<bigint, boolean>();
   users = new Map<bigint, string>();
+  /** Step AI-7a: organizations of kind `platform` (the pre-scope purge's owners). */
+  platformOrganizations = new Set<bigint>();
   /** Step AI-R: reports, deliveries, outbox, recipient directory and report objects. */
   readonly reportWorld = new ReportWorld();
   /** Calls in order, e.g. `startTurn`, `execution`, `finishTurn` (persistence order tests). */
@@ -151,6 +153,7 @@ export class AssistantWorld {
     this.usage = [];
     this.features.clear();
     this.users.clear();
+    this.platformOrganizations.clear();
     this.reportWorld.reset();
     this.log.length = 0;
   }
@@ -361,6 +364,87 @@ export class AssistantWorld {
         purge(organizationId, ids, now);
         return Promise.resolve();
       },
+      platformOrganizationIds: () => Promise.resolve([...world.platformOrganizations]),
+      preScopeTurnsWithContent: (
+        organizationIds: readonly bigint[],
+        promptVersions: readonly string[],
+        crossOrganizationOperations: readonly string[],
+        take: number,
+      ) =>
+        Promise.resolve(
+          world.turns
+            .filter(
+              (t) =>
+                organizationIds.includes(t.organizationId) &&
+                promptVersions.includes(t.promptVersion) &&
+                t.status !== 'running' &&
+                world.executions.some(
+                  (e) => e.turnId === t.id && crossOrganizationOperations.includes(e.operationId),
+                ) &&
+                (t.providerTranscript !== null ||
+                  world.messages.some((m) => m.turnId === t.id && m.content !== null) ||
+                  world.executions.some(
+                    (e) =>
+                      e.turnId === t.id &&
+                      (e.resultCard !== null || e.resultRefs !== null || e.nextCursor !== null),
+                  ) ||
+                  world.confirmations.some(
+                    (k) =>
+                      k.turnId === t.id &&
+                      k.status !== 'pending' &&
+                      k.status !== 'executing' &&
+                      (k.request !== null || k.preconditions !== null || k.summary !== null),
+                  )),
+            )
+            .sort((a, b) => (a.id < b.id ? -1 : 1))
+            .slice(0, take)
+            .map((t) => ({ id: t.id, organizationId: t.organizationId })),
+        ),
+      purgeTurnContent: (organizationId: bigint, turnIds: readonly bigint[]) => {
+        const tree = new Set(
+          world.executions
+            .filter((e) => e.organizationId === organizationId && turnIds.includes(e.turnId!))
+            .map((e) => e.id),
+        );
+        for (let grown = true; grown;) {
+          grown = false;
+          for (const e of world.executions) {
+            if (
+              e.organizationId === organizationId &&
+              e.parentExecutionId !== null &&
+              tree.has(e.parentExecutionId) &&
+              !tree.has(e.id)
+            ) {
+              tree.add(e.id);
+              grown = true;
+            }
+          }
+        }
+        for (const t of world.turns)
+          if (t.organizationId === organizationId && turnIds.includes(t.id))
+            t.providerTranscript = null;
+        for (const m of world.messages)
+          if (m.organizationId === organizationId && turnIds.includes(m.turnId)) m.content = null;
+        for (const e of world.executions)
+          if (tree.has(e.id)) {
+            e.resultCard = null;
+            e.resultRefs = null;
+            e.nextCursor = null;
+          }
+        for (const k of world.confirmations)
+          if (
+            k.organizationId === organizationId &&
+            k.turnId !== null &&
+            turnIds.includes(k.turnId) &&
+            k.status !== 'pending' &&
+            k.status !== 'executing'
+          ) {
+            k.request = null;
+            k.preconditions = null;
+            k.summary = null;
+          }
+        return Promise.resolve(tree.size);
+      },
       lockDueForContentPurge: (organizationId: bigint, ids: readonly bigint[], now: Date) =>
         Promise.resolve(
           world.conversations
@@ -529,7 +613,11 @@ export class AssistantWorld {
                 t.status === 'completed',
             )
             .sort((a, b) => a.seq - b.seq)
-            .map((t) => ({ seq: t.seq, providerTranscript: t.providerTranscript })),
+            .map((t) => ({
+              seq: t.seq,
+              providerTranscript: t.providerTranscript,
+              promptVersion: t.promptVersion,
+            })),
         ),
       recentUserMessages: (owner: Owner, conversationId: bigint, take: number) =>
         Promise.resolve(

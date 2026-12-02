@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import {
@@ -17,7 +27,7 @@ import { ZodValidationPipe } from '../../../validation/zod-validation.pipe';
 import { Client } from '../../auth/client-context.decorator';
 import type { ClientContext } from '../../auth/services/session.service';
 import {
-  ApiAssistantForbidden,
+  ApiAssistantChatForbidden,
   ApiAssistantResponse,
   ApiAssistantUnavailable,
   ApiConfirmationIdParam,
@@ -40,12 +50,14 @@ import {
 } from '../dto/assistant.schemas';
 import { ConfirmationService } from '../services/confirmation.service';
 import { userOf } from './assistant.controller';
+import { AssistantOwnOrganizationGuard } from '../assistant-own-organization.guard';
 
 const publicId = new ZodValidationPipe(PublicIdSchema);
 
 const BINDING_RULE =
-  ' A confirmation belongs to the user, organization (and platform override) and sign-in ' +
-  'session that the assistant proposed it in; another user’s or organization’s answers `404`.';
+  ' A confirmation belongs to the user, organization and sign-in session that the assistant ' +
+  'proposed it in; another user’s or organization’s answers `404`. Not available during a ' +
+  'platform override (`403 assistant_own_organization_only`).';
 
 /**
  * Confirmations of the assistant's write proposals (step AI-2 D2, §4.1; ADR-0093 amended).
@@ -55,6 +67,7 @@ const BINDING_RULE =
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant/confirmations', version: '1' })
 export class AssistantConfirmationsController {
   constructor(private readonly confirmations: ConfirmationService) {}
@@ -74,7 +87,7 @@ export class AssistantConfirmationsController {
   })
   @ApiAssistantResponse(200, ConfirmationSchema, X.confirmation, 'The confirmation')
   @ApiConfirmationNotFound()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   get(
     @CurrentPrincipal() principal: Principal,
@@ -150,7 +163,7 @@ export class AssistantConfirmationsController {
     },
   )
   @ApiConfirmationNotFound()
-  @ApiAssistantForbidden(
+  @ApiAssistantChatForbidden(
     [
       C.notEnabled,
       C.tenantDisabled,
@@ -232,7 +245,7 @@ export class AssistantConfirmationsController {
     'The cancelled confirmation',
   )
   @ApiConfirmationNotFound()
-  @ApiAssistantForbidden(
+  @ApiAssistantChatForbidden(
     [C.confirmationSessionMismatch],
     'another sign-in session (`assistant_confirmation_session_mismatch`)',
   )

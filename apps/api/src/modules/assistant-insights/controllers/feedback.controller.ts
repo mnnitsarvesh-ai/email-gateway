@@ -1,4 +1,13 @@
-import { Body, Controller, Delete, HttpCode, HttpStatus, Param, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   CurrentPrincipal,
@@ -15,7 +24,7 @@ import { Client } from '../../auth/client-context.decorator';
 import type { ClientContext } from '../../auth/services/session.service';
 import {
   ApiFeedbackNotAllowed,
-  ApiInsightsForbidden,
+  ApiInsightsChatForbidden,
   ApiInsightsResponse,
   ApiInsightsUnavailable,
   ApiMessageIdParam,
@@ -33,6 +42,7 @@ import {
 import { INSIGHTS_PERMISSIONS as P } from '../insights.constants';
 import { AssistantFeedbackService } from '../services/feedback.service';
 import { userOf } from './search.controller';
+import { AssistantOwnOrganizationGuard } from '../../assistant/assistant-own-organization.guard';
 
 const messageId = new ZodValidationPipe(PublicIdSchema);
 
@@ -40,6 +50,7 @@ const messageId = new ZodValidationPipe(PublicIdSchema);
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant/messages', version: '1' })
 export class AssistantFeedbackController {
   constructor(private readonly service: AssistantFeedbackService) {}
@@ -73,7 +84,7 @@ export class AssistantFeedbackController {
       'answer',
   )
   @ApiFeedbackNotAllowed()
-  @ApiInsightsForbidden()
+  @ApiInsightsChatForbidden()
   @ApiInsightsUnavailable()
   set(
     @CurrentPrincipal() principal: Principal,
@@ -101,7 +112,7 @@ export class AssistantFeedbackController {
   @ApiMessageNotFound(
     'Unknown message, one of another user, organization or a deleted conversation, or no rating',
   )
-  @ApiInsightsForbidden()
+  @ApiInsightsChatForbidden()
   @ApiInsightsUnavailable()
   async remove(
     @CurrentPrincipal() principal: Principal,

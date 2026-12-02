@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  ASSISTANT_FOREIGN_ORGANIZATION_CODE,
+  ASSISTANT_FOREIGN_ORGANIZATION_MESSAGE,
   type AssistantCard,
   compileValidator,
   type ConfirmationSpec,
@@ -31,6 +33,10 @@ import { uuidv7 } from '@email-gateway/common';
 import type { Prisma } from '@email-gateway/database';
 import { API_CONFIG } from '../../../api-config.token';
 import { AuditService, scrubMetadata } from '../../../audit/audit.service';
+import {
+  ASSISTANT_OWN_ORGANIZATION_ONLY,
+  ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+} from '../../../auth-contracts/assistant-origin';
 import type { UserPrincipal } from '../../../auth-contracts/principal';
 import { TransactionRunner } from '../../../database/transaction-runner';
 import {
@@ -45,9 +51,10 @@ import { executionCorrelationId } from '../domain/correlation';
 import { UNKNOWN_PLACEHOLDER_ERROR, unknownPlaceholderMessage } from '../assistant.errors';
 import { DENIAL_MESSAGES, refusalMessageOf } from '../domain/denials';
 import {
+  bindOwnOrganization,
+  isCrossOrganization,
   lookupTool,
   nativeSwitchesOf,
-  scopeOrganizationPublicId,
   toolAvailability,
   toolTitleOf,
 } from '../domain/tool-catalog';
@@ -69,15 +76,20 @@ import type { GeneratedReport, QueuedReport } from './reports/report-generator.s
  * The tool executor of the assistant (step AI-1 D5, ADR-0091). For each `call_tool`, in order,
  * each refusal a recorded, audited execution with a `decision` the model can explain:
  *
+ * 0. step AI-7a D1 (defence in depth): a principal under a platform override → `denied_permission`
+ *    with `error_code` `assistant_own_organization_only` (the chat routes already refuse it);
  * 1. per-turn cap (`ASSISTANT_MAX_TOOL_CALLS_PER_TURN`) → `denied_budget`;
  * 2. registry lookup → `denied_unknown_tool`; `not_applicable` → `denied_not_applicable` (reason
- *    and portal page); not enabled → `denied_disabled` (also an enabled write without a
- *    confirmation spec, defence in depth);
- * 3. permission pre-filter (`satisfiesRequirement`, the guard's predicate; `platform:*`-only tools
- *    for platform users only) → `denied_permission`;
- * 4. bindings (`self_organization` = the scope's organization when the model omitted it);
- * 5. refs `@r<seq>.<row>` → the public id stored for that ref in THIS conversation, else
+ *    and portal page; step AI-7a D5: a `crossOrganization` operation with `error_code`
+ *    `assistant_foreign_organization` and its fixed message); not enabled → `denied_disabled`
+ *    (also an enabled write without a confirmation spec, defence in depth);
+ * 3. permission pre-filter (`satisfiesRequirement` on the narrowed principal, the guard's
+ *    predicate; `platform:*`-only tools for platform users only) → `denied_permission`;
+ * 4. refs `@r<seq>.<row>` → the public id stored for that ref in THIS conversation, else
  *    `denied_ref`;
+ * 5. bindings (step AI-7a D5, `bindOwnOrganization`): every `self_organization` parameter is the
+ *    caller's own organization, filled when omitted; another value → `denied_permission` with
+ *    `error_code` `assistant_foreign_organization`, before any request;
  * 6. Ajv validation of the operation's input schema → `denied_schema` (paths, never values);
  *    for a write, the spec's CAS field is pre-filled with a placeholder when omitted, and so
  *    are a server-filled impact token and `confirm` (step AI-5 D5);
@@ -341,6 +353,18 @@ export class ToolExecutorService {
     onStarted({ executionId, tool: name, title });
     const base = { ctx, seq, executionId, name, title };
 
+    // Step AI-7a D1 (I29): the assistant is blocked under a platform override.
+    if (ctx.principal.override !== undefined) {
+      return this.deny(
+        base,
+        tool,
+        'denied_permission',
+        ASSISTANT_OWN_ORGANIZATION_ONLY_MESSAGE,
+        {},
+        null,
+        { code: ASSISTANT_OWN_ORGANIZATION_ONLY },
+      );
+    }
     if (callIndex >= this.config.ASSISTANT_MAX_TOOL_CALLS_PER_TURN) {
       return this.deny(base, tool, 'denied_budget', DENIAL_MESSAGES.denied_budget, {});
     }
@@ -349,16 +373,29 @@ export class ToolExecutorService {
     }
     if (lookup.kind === 'not_applicable') {
       const op = lookup.operation;
+      const denied: DeniedTool = {
+        operationId: op.operationId,
+        method: op.method,
+        access: op.access,
+        risk: op.risk ?? (op.access === 'read' ? 'read' : 'high'),
+        module: op.module,
+      };
+      // Step AI-7a D5: another organization's data or a cross-organization action.
+      if (isCrossOrganization(op)) {
+        return this.deny(
+          base,
+          denied,
+          'denied_not_applicable',
+          ASSISTANT_FOREIGN_ORGANIZATION_MESSAGE,
+          {},
+          op.portalRoute,
+          { code: ASSISTANT_FOREIGN_ORGANIZATION_CODE },
+        );
+      }
       const reason = sanitizeText(op.reason, 200);
       return this.deny(
         base,
-        {
-          operationId: op.operationId,
-          method: op.method,
-          access: op.access,
-          risk: op.risk ?? (op.access === 'read' ? 'read' : 'high'),
-          module: op.module,
-        },
+        denied,
         'denied_not_applicable',
         `${DENIAL_MESSAGES.denied_not_applicable} Reason: ${reason}.`,
         {},
@@ -424,22 +461,11 @@ export class ToolExecutorService {
       modelArgs = demapped.value;
     }
 
-    // D5 step 4: bindings (the api enforces the scope again).
+    // D5 step 4: refs of this conversation only.
     const args: Record<string, unknown> = { ...modelArgs };
-    const bindValue =
-      ctx.principal.organizationKind === 'customer' || ctx.principal.override
-        ? scopeOrganizationPublicId(ctx.principal)
-        : null;
-    for (const [param, binding] of Object.entries(found.bind)) {
-      if (binding === 'self_organization' && args[param] === undefined && bindValue !== null) {
-        args[param] = bindValue;
-      }
-    }
-
-    // D5 step 5: refs of this conversation only.
     const missing: string[] = [];
     const refCache = new Map<number, unknown>();
-    const resolved = (await resolveRefs(
+    const refsResolved = (await resolveRefs(
       args,
       async (refSeq, ref) => {
         if (!refCache.has(refSeq)) {
@@ -459,6 +485,23 @@ export class ToolExecutorService {
       );
     }
 
+    // D5 step 5 (step AI-7a D5, I28): `self_organization` is always the caller's own
+    // organization; another organization is refused before any request (the api enforces the
+    // scope again).
+    const bound = bindOwnOrganization(found, refsResolved, ctx.principal);
+    if (!bound.ok) {
+      return this.deny(
+        base,
+        found,
+        'denied_permission',
+        ASSISTANT_FOREIGN_ORGANIZATION_MESSAGE,
+        refsResolved,
+        null,
+        { code: bound.code },
+      );
+    }
+    const resolved = bound.args;
+
     // D5 step 6: the operation's own input schema (Ajv 8 strict). A write's CAS field gets a
     // placeholder when omitted (step AI-2 D1); the proposal injects the read's row version. A
     // server-filled impact token (step AI-5 D5) gets its placeholder too (`body.impactToken`,
@@ -477,9 +520,9 @@ export class ToolExecutorService {
         resolved,
       );
     }
-    // A path parameter the schema leaves optional because a binding usually fills it (e.g. `id`
-    // of `/organizations/{id}` for customer users) can still be missing (platform users without
-    // an override): a schema refusal, never a failed request build.
+    // A path parameter the schema leaves optional because a binding fills it (e.g. `id` of
+    // `/organizations/{id}`) is always filled since step AI-7a; still checked: a schema refusal,
+    // never a failed request build.
     const missingPath = found.pathParams.filter(
       (param) => typeof checked[param] !== 'string' && typeof checked[param] !== 'number',
     );

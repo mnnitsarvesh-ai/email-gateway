@@ -18,7 +18,7 @@ import { isPanelShortcut } from './assistant-panel';
 import { AssistantPage } from './assistant-page';
 import { Composer } from './composer';
 import { exchangesOf } from './conversation-view';
-import { suggestedPrompts } from './model';
+import { suggestedPrompts, turnErrorText, unavailableExplanation } from './model';
 import {
   CONVERSATION,
   CONVERSATION_ID,
@@ -196,6 +196,57 @@ describe('"Ask AI" entry points (D14 gating)', () => {
         name: 'AI assistant',
       }),
     ).toBeInTheDocument();
+  });
+
+  it('shows every assistant:use holder why it is unavailable during a platform override, and requests no chat route (step AI-7a)', async () => {
+    const status = vi.fn(() => okJson(statusUnavailable('platform_override')));
+    const tools = vi.fn(() => okJson(TOOLS));
+    const conversations = vi.fn(() => okJson({ data: [CONVERSATION], nextCursor: null }));
+    const search = vi.fn(() => okJson({ data: [], nextCursor: null }));
+    const messages = vi.fn(() => okJson({ data: storedExchange(), nextCursor: null }));
+    mockApi({
+      AssistantStatusController_get_v1: status,
+      AssistantToolsController_list_v1: tools,
+      AssistantConversationsController_list_v1: conversations,
+      AssistantSearchController_search_v1: search,
+      AssistantMessagesController_list_v1: messages,
+    });
+    // A remembered conversation and an open panel must not trigger a request either.
+    const me = makeMe({ role: 'read_only_user' });
+    window.localStorage.setItem(
+      `eg:assistant.lastConversation.${me.user.id}:${me.organization.id}`,
+      JSON.stringify(CONVERSATION_ID),
+    );
+    const { user } = renderWithProviders(<AppShell>{page}</AppShell>, {
+      me,
+      route: '/dashboard',
+    });
+    // read_only_user holds assistant:use but not assistant:configure.
+    const button = await screen.findByRole('button', { name: 'Ask AI (unavailable)' });
+    expect(button).toHaveAttribute(
+      'title',
+      'The AI assistant is not available during a platform override',
+    );
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'AI assistant' });
+    expect(
+      within(dialog).getByRole('heading', {
+        name: 'The AI assistant is not available during a platform override',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "The assistant works only with your own organization's data. End the override to use it; the portal pages keep working.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'History' })).not.toBeInTheDocument();
+    await expectNoAxeViolations(dialog);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(status).toHaveBeenCalled();
+    for (const blocked of [tools, conversations, search, messages])
+      expect(blocked).not.toHaveBeenCalled();
   });
 
   it('shows nothing and asks nothing without assistant:use', async () => {
@@ -470,6 +521,45 @@ describe('/assistant conversation', () => {
     await expectNoAxeViolations(container);
   });
 
+  it('explains a platform override on the page without a composer or any chat request (step AI-7a)', async () => {
+    const tools = vi.fn(() => okJson(TOOLS));
+    const conversations = vi.fn(() => okJson({ data: [CONVERSATION], nextCursor: null }));
+    const messages = vi.fn(() => okJson({ data: storedExchange(), nextCursor: null }));
+    mockApi({
+      AssistantStatusController_get_v1: () => okJson(statusUnavailable('platform_override')),
+      AssistantToolsController_list_v1: tools,
+      AssistantConversationsController_list_v1: conversations,
+      AssistantMessagesController_list_v1: messages,
+    });
+    renderPage(`/assistant?conversation=${CONVERSATION_ID}`);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'The AI assistant is not available during a platform override',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Conversation history' })).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    for (const blocked of [tools, conversations, messages]) expect(blocked).not.toHaveBeenCalled();
+  });
+
+  it('explains a turn refused because of a platform override (403 assistant_own_organization_only)', async () => {
+    mockApi({
+      AssistantConversationsController_create_v1: () => okJson(CONVERSATION, 201),
+      AssistantTurnsController_create_v1: () =>
+        apiErrorJson(403, 'assistant_own_organization_only', 'Forbidden'),
+    });
+    const { user } = renderPage();
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Message to the AI assistant' }),
+      'Hello{Enter}',
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      "The AI assistant works only with your own organization's data and is not available during a platform override.",
+    );
+  });
+
   it('shows the unavailable reason on the page', async () => {
     mockApi({
       AssistantStatusController_get_v1: () => okJson(statusUnavailable('budget_exhausted')),
@@ -647,6 +737,28 @@ describe('model helpers', () => {
       'journaling',
     ]);
     expect(suggestedPrompts([])).toEqual([]);
+  });
+
+  it('explains the own-organization refusals and never suggests starting an override (step AI-7a)', () => {
+    expect(unavailableExplanation('platform_override')).toEqual({
+      title: 'The AI assistant is not available during a platform override',
+      description:
+        "The assistant works only with your own organization's data. End the override to use it; the portal pages keep working.",
+      settingsLink: false,
+    });
+    expect(turnErrorText('assistant_own_organization_only')).toBe(
+      "The AI assistant works only with your own organization's data and is not available during a platform override.",
+    );
+    expect(turnErrorText('assistant_foreign_organization', 'raw message')).toBe(
+      'The assistant works only with your own organization.',
+    );
+    const texts = [
+      unavailableExplanation('platform_override').title,
+      unavailableExplanation('platform_override').description,
+      turnErrorText('assistant_own_organization_only'),
+      turnErrorText('assistant_foreign_organization'),
+    ];
+    for (const text of texts) expect(text).not.toMatch(/\b(start|begin|switch to)\b/i);
   });
 
   it('groups stored messages by turn and never repeats an execution', () => {

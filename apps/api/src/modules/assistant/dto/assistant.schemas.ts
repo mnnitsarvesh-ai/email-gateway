@@ -22,6 +22,8 @@ const nullableInstant = isoInstant.nullable();
 // ---- status ---------------------------------------------------------------------------------
 
 export const STATUS_REASONS = [
+  // Step AI-7a D1: first gate; the caller acts under a platform override.
+  'platform_override',
   'platform_disabled',
   'feature_disabled',
   'tenant_disabled',
@@ -532,8 +534,9 @@ export const ExecutionSchema = z.object({
     .describe(
       'The executor decision; `denied_guard`: a proposal guard refused the write (not allowed ' +
         'in chat, e.g. a change to your own account) or a report rule refused the call ' +
-        '(`report_needs_organization`: a platform user without an override; ' +
-        '`report_recipient_not_allowed`: a report email to an address outside the organization)',
+        '(`report_recipient_not_allowed`: a report email to an address outside the ' +
+        'organization; `report_needs_organization` is no longer produced since step AI-7a, ' +
+        'reports always cover your own organization, and appears only on older rows)',
     ),
   status: z.enum(EXECUTION_STATUSES),
   httpStatus: z.number().int().nullable(),
@@ -549,7 +552,11 @@ export const ExecutionSchema = z.object({
         '`assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` ' +
         '(409, `report_send_email` on a report still being generated in the background) and ' +
         '`assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder ' +
-        'unknown in this conversation, `pseudonymized` data sharing)',
+        'unknown in this conversation, `pseudonymized` data sharing); step AI-7a: ' +
+        '`assistant_foreign_organization` (an argument or forced binding named another ' +
+        'organization: `denied_permission` or `denied_not_applicable`, no request made) and ' +
+        '`assistant_own_organization_only` (`denied_permission`: the session acts under a ' +
+        'platform override)',
     ),
   message: z
     .string()

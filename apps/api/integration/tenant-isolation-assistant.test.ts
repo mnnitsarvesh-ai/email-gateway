@@ -9,9 +9,10 @@
  *   (or organization's) refs are `denied_ref`;
  * - ids of organization A's resources supplied by the model in organization B's turn reach the
  *   api, whose `404` is surfaced in the execution and the envelope;
- * - a platform override conversation is stored under the override's target organization with
- *   `platform_override_id`, its loopback calls are audited by the override auditor, and it is
- *   private to the operator;
+ * - step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md D1, I29; replaces Q11): under a
+ *   platform override every chat route answers `403 assistant_own_organization_only` (nothing is
+ *   stored in the target organization, the refused requests are still audited by the override
+ *   auditor) and the status answers `platform_override`;
  * - API keys get `403 user_required` on every assistant route;
  * - step AI-2 (docs/plan/steps/29-ai-chat-confirmations-mail-writes.md D2, §9 item 4): another
  *   organization's or another user's confirmation answers `404 assistant_confirmation_not_found`
@@ -22,8 +23,8 @@
  *   domain, webhook, SMTP connector or API key in organization B's turn fail at the precondition
  *   read with the api's `404` and store no confirmation; `api_keys_get` of A's key answers `404`.
  * - step AI-R (docs/plan/steps/31-ai-chat-reports.md §4.1, D5, D6, §9 item 5): organization A's
- *   report answers `404 assistant_report_not_found` to organization B (and to A's own admin
- *   when it was generated under a platform override), B's `report_send_email` naming A's report
+ *   report answers `404 assistant_report_not_found` to organization B (step AI-7a: and `403
+ *   assistant_own_organization_only` to an operator under an override into A), B's `report_send_email` naming A's report
  *   fails `404` at proposal with no confirmation, each organization's report object lives under
  *   its own `org/<id>/assistant/report/` prefix, and A's deliveries are never listed to B.
  * - step AI-4 (docs/plan/steps/32-ai-chat-security-operations.md §9 item 3): the ATO, incident,
@@ -356,8 +357,8 @@ describe('refs are scoped to their conversation (D5 step 5)', () => {
   });
 });
 
-describe('platform override (Q11)', () => {
-  it('stores the conversation under the target organization with the override id', async () => {
+describe('platform override (step AI-7a D1, I29; replaces Q11)', () => {
+  it('refuses every chat route with 403 assistant_own_organization_only and stores nothing in the target', async () => {
     const started = await ctx.http
       .post('/api/v1/platform/overrides')
       .set(operator.headers)
@@ -366,51 +367,51 @@ describe('platform override (Q11)', () => {
     expect(started.status).toBe(201);
     const overrideId = started.body.overrideId as string;
     const override = bearer(started.body.accessToken as string);
+    const conversationsBefore = await ctx.prisma.aiChatConversation.count({
+      where: { organizationId: orgA.id },
+    });
     try {
-      const created = await call(ctx, override, 'post', `${A}/conversations`, {});
-      expect(created.status).toBe(201);
-      expect(created.body).toMatchObject({ underPlatformOverride: true });
-      const id = created.body.id as string;
-      const row = await ctx.prisma.aiChatConversation.findUniqueOrThrow({
-        where: { publicId: id },
-      });
-      expect(row).toMatchObject({
-        organizationId: orgA.id,
-        userId: operator.user.id,
-        platformOverrideId: overrideId,
-      });
-
-      const res = await turn(ctx, override, id, directive('users_list'));
-      expect(res.status).toBe(200);
-      expect(res.body.executions[0]).toMatchObject({ decision: 'allowed', status: 'succeeded' });
-      const execution = await ctx.prisma.aiChatToolExecution.findUniqueOrThrow({
-        where: { publicId: res.body.executions[0].id as string },
-      });
-      expect(execution).toMatchObject({ organizationId: orgA.id, userId: operator.user.id });
-      // The override auditor recorded the loopback call (its x-correlation-id).
+      const refused = [
+        await call(ctx, override, 'post', `${A}/conversations`, {}),
+        await call(ctx, override, 'get', `${A}/conversations`),
+        await call(ctx, override, 'get', `${A}/conversations/${conversationA}`),
+        await call(ctx, override, 'get', `${A}/tools`),
+        await turn(ctx, override, conversationA, directive('users_list')),
+        await call(ctx, override, 'get', `${A}/executions/${listA}`),
+      ];
+      for (const res of refused) {
+        expect(res.status, JSON.stringify(res.body)).toBe(403);
+        expect(res.body).toMatchObject({
+          code: 'assistant_own_organization_only',
+          message:
+            "The AI assistant works only with your own organization's data and is not available during a platform override. End the override to use it.",
+        });
+      }
+      const status = await call(ctx, override, 'get', `${A}/status`);
+      expect(status.status).toBe(200);
+      expect(status.body).toMatchObject({ available: false, reason: 'platform_override' });
+      expect(
+        await ctx.prisma.aiChatConversation.count({ where: { organizationId: orgA.id } }),
+      ).toBe(conversationsBefore);
+      expect(
+        await ctx.prisma.aiChatConversation.count({
+          where: { userId: operator.user.id, platformOverrideId: overrideId },
+        }),
+      ).toBe(0);
+      // The override auditor still records each refused request (status 403).
       await expect
         .poll(
           () =>
             ctx.prisma.auditLog.count({
               where: {
+                organizationId: orgA.id,
                 action: 'platform.override_request',
-                correlationId: execution.correlationId,
+                metadata: { path: '$.overrideId', equals: overrideId },
               },
             }),
           POLL,
         )
-        .toBe(1);
-      // Platform-only tools stay absent under an override (tenant permissions only).
-      const tools = await call(ctx, override, 'get', `${A}/tools`);
-      const names = (tools.body.tools as Array<{ name: string }>).map((t) => t.name);
-      expect(names).toContain('users_list');
-      expect(names).not.toContain('dead_letters_stats');
-
-      // Private to the operator: A's own admin and the operator's home scope get 404.
-      const asMember = await call(ctx, adminA.headers, 'get', `${A}/conversations/${id}`);
-      expect(asMember.status).toBe(404);
-      const home = await call(ctx, operator.headers, 'get', `${A}/conversations/${id}`);
-      expect(home.status).toBe(404);
+        .toBeGreaterThanOrEqual(refused.length);
     } finally {
       await ctx.http
         .delete(`/api/v1/platform/overrides/${overrideId}`)
@@ -784,7 +785,15 @@ describe('step AI-R reports and deliveries are private to their organization (§
     );
   });
 
-  it('a report generated under a platform override is private to the operator in that override', async () => {
+  it('step AI-7a: an operator under an override into A cannot generate or read A’s reports (403)', async () => {
+    const conversation = await newConversation(ctx, adminA, 'Report of A for the override check');
+    const generated = await turn(
+      ctx,
+      adminA.headers,
+      conversation,
+      directive('report_generate', { sections: ['traffic'] }),
+    );
+    const reportId = generated.body.executions[0].card.report.reportId as string;
     const started = await ctx.http
       .post('/api/v1/platform/overrides')
       .set(operator.headers)
@@ -793,28 +802,27 @@ describe('step AI-R reports and deliveries are private to their organization (§
     expect(started.status).toBe(201);
     const overrideId = started.body.overrideId as string;
     const override = bearer(started.body.accessToken as string);
+    const reportsBefore = await ctx.prisma.aiChatReport.count({
+      where: { organizationId: orgA.id },
+    });
     try {
-      const created = await call(ctx, override, 'post', `${A}/conversations`, {});
-      expect(created.status).toBe(201);
-      const res = await turn(
+      const read = await call(ctx, override, 'get', `${REPORTS}/${reportId}`);
+      expect(read.status).toBe(403);
+      expect(read.body.code).toBe('assistant_own_organization_only');
+      const forced = await turn(
         ctx,
         override,
-        created.body.id as string,
+        conversation,
         directive('report_generate', { sections: ['traffic'] }),
       );
-      expect(res.status).toBe(200);
-      const execution = res.body.executions[0];
-      expect(execution).toMatchObject({ tool: 'report_generate', status: 'succeeded' });
-      const reportId = execution.card.report.reportId as string;
-      const row = await reportRow(ctx, reportId);
-      expect(row).toMatchObject({
-        organizationId: orgA.id,
-        userId: operator.user.id,
-        platformOverrideId: overrideId,
-      });
-      expect(row.objectKey!.startsWith(`org/${orgA.id.toString()}/assistant/report/`)).toBe(true);
-      expect((await call(ctx, override, 'get', `${REPORTS}/${reportId}`)).status).toBe(200);
-      for (const headers of [adminA.headers, operator.headers, adminB.headers]) {
+      expect(forced.status).toBe(403);
+      expect(forced.body.code).toBe('assistant_own_organization_only');
+      expect(await ctx.prisma.aiChatReport.count({ where: { organizationId: orgA.id } })).toBe(
+        reportsBefore,
+      );
+      // The owner keeps reading it; another organization and the operator's home scope get 404.
+      expect((await call(ctx, adminA.headers, 'get', `${REPORTS}/${reportId}`)).status).toBe(200);
+      for (const headers of [operator.headers, adminB.headers]) {
         expect((await call(ctx, headers, 'get', `${REPORTS}/${reportId}`)).status).toBe(404);
       }
     } finally {

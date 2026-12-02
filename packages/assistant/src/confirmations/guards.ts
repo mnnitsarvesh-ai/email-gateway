@@ -22,6 +22,8 @@ import type { ConfirmationSpec } from './specs';
 
 export const GUARD_MESSAGES = {
   self: 'Changes to your own account, roles, status, MFA or sessions are not available in chat. Ask another administrator, or use your account pages in the portal.',
+  // Step AI-7a: no spec uses it any more (feature overrides are crossOrganization, portal only);
+  // kept because stored `denied_guard` executions name it.
   assistant_feature:
     'The assistant cannot turn itself on or off for an organization. Use the Organizations page in the portal.',
   assistant_configure:

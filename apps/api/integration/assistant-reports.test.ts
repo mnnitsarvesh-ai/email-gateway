@@ -17,7 +17,7 @@
  * user (quarantine and ATO omitted with reason `permission` and NO loopback request to their
  * routes); the ATO feature off (`not_enabled`, the accounts list not read); the daily
  * generation limit (lowered in this suite's app config); a platform user without an override
- * (`denied_guard`); `GET /assistant/reports/{id}` for the owner, another user of the
+ * (step AI-7a D6: the own platform organization's report, no `report_needs_organization`); `GET /assistant/reports/{id}` for the owner, another user of the
  * organization and another organization; the retention purge and the conversation delete
  * (row `purged`, object deleted, `html: null`, a queued delivery `failed`); the organization
  * purge (rows and objects gone); the pending sweep. Synthetic `it-*` organizations and `.test`
@@ -547,16 +547,30 @@ describe('report_generate on the real stack (D2, D3, I15, I16)', () => {
     expect(denied.map((a) => a.action)).toEqual(['assistant.tool_denied']);
   });
 
-  it('refuses a platform principal without an override (report_needs_organization)', async () => {
+  it('step AI-7a D6: a platform principal without an override gets the own organization’s report', async () => {
     const admin = await platformMember(ctx, fx, ['super_admin']);
     const executor = new DirectExecutor(ctx, admin, await principalOf(ctx, admin.token), org);
-    const outcome = await executor.execute('report_generate', {});
-    expect(outcome).toMatchObject({ decision: 'denied_guard', status: 'refused' });
-    expect(await ctx.prisma.aiChatReport.count({ where: { userId: admin.user.id } })).toBe(0);
-    const audit = await ctx.prisma.auditLog.findFirstOrThrow({
+    const recorder = recordLoopback(ctx);
+    let outcome;
+    try {
+      outcome = await executor.execute('report_generate', { sections: ['traffic'] });
+    } finally {
+      recorder.restore();
+    }
+    expect(outcome).toMatchObject({ decision: 'allowed', status: 'succeeded', httpStatus: 201 });
+    // The sources were read with the platform user's own credential (the api scopes them to the
+    // platform organization); no request names another organization.
+    expect(recorder.calls.length).toBeGreaterThan(0);
+    expect(recorder.calls.every((c) => c.method === 'GET')).toBe(true);
+    expect(JSON.stringify(recorder.calls)).not.toContain(org.publicId);
+    const row = await ctx.prisma.aiChatReport.findFirstOrThrow({
+      where: { userId: admin.user.id },
+    });
+    expect(row).toMatchObject({ status: 'available', platformOverrideId: null });
+    const denied = await ctx.prisma.auditLog.count({
       where: { resourceId: outcome.executionId, action: 'assistant.tool_denied' },
     });
-    expect(audit.metadata).toMatchObject({ guard: 'report_needs_organization' });
+    expect(denied).toBe(0);
   });
 });
 

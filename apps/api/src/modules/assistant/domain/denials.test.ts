@@ -44,9 +44,11 @@ describe('refusal message of an execution view (step AI-3 D12)', () => {
     expect(refusalMessageOf('denied_guard', 'RolesController_update_v1')).toBe(
       GUARD_MESSAGES.assistant_configure,
     );
+    // Step AI-7a: the feature override is cross-organization (`not_applicable`, no spec), so a
+    // stored `denied_guard` of it shows the generic fallback.
     expect(
       refusalMessageOf('denied_guard', 'OrganizationConfigurationController_overrideFeature_v1'),
-    ).toBe(GUARD_MESSAGES.assistant_feature);
+    ).toBe(DENIAL_MESSAGES.denied_guard);
     // An operation without guards (never stored as denied_guard): the generic fallback.
     expect(refusalMessageOf('denied_guard', 'unknown')).toBe(DENIAL_MESSAGES.denied_guard);
   });
@@ -87,8 +89,9 @@ describe('refusal message of an execution view (step AI-3 D12)', () => {
     expect(refusalMessageOf('denied_guard', 'AssistantNative_reportSendEmail')).toMatch(
       /^Reports can be emailed only to your own address/,
     );
-    expect(refusalMessageOf('denied_guard', 'AssistantNative_reportGenerate')).toMatch(
-      /platform override/,
+    // Step AI-7a D6: no longer produced; stored rows show own-organization wording.
+    expect(refusalMessageOf('denied_guard', 'AssistantNative_reportGenerate')).toBe(
+      'Reports cover your own organization only.',
     );
     expect(refusalMessageOf('denied_budget', 'AssistantNative_reportGenerate')).toBe(
       DENIAL_MESSAGES.denied_budget,
@@ -100,5 +103,48 @@ describe('refusal message of an execution view (step AI-3 D12)', () => {
         'assistant_report_generation_limit',
       ),
     ).toMatch(/daily limit of security reports/);
+  });
+});
+
+describe('own-organization refusals (step AI-7a D1, D5)', () => {
+  it('maps the foreign-organization and override codes to their fixed messages', () => {
+    for (const decision of ['denied_permission', 'denied_not_applicable'] as const) {
+      expect(
+        refusalMessageOf(
+          decision,
+          'OrganizationsController_get_v1',
+          'assistant_foreign_organization',
+        ),
+      ).toBe(
+        'The assistant works only with your own organization; it cannot read or change another organization.',
+      );
+    }
+    expect(
+      refusalMessageOf(
+        'denied_permission',
+        'PoliciesController_list_v1',
+        'assistant_own_organization_only',
+      ),
+    ).toBe(
+      "The AI assistant works only with your own organization's data and is not available during a platform override. End the override to use it.",
+    );
+    expect(
+      executionView(
+        row({
+          decision: 'denied_permission',
+          errorCode: 'assistant_foreign_organization',
+          toolName: 'organizations_get',
+          operationId: 'OrganizationsController_get_v1',
+          access: 'read',
+          risk: 'read',
+          httpMethod: 'GET',
+        }),
+      ).message,
+    ).toBe(
+      'The assistant works only with your own organization; it cannot read or change another organization.',
+    );
+    expect(refusalMessageOf('denied_permission', 'x', 'denied_permission')).toBe(
+      DENIAL_MESSAGES.denied_permission,
+    );
   });
 });

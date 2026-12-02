@@ -17,7 +17,11 @@ import type {
  *
  * Rule for later steps (ATP-1..9, 8.3, …): a step that adds or changes API operations classifies
  * them here (tool or `not_applicable` with a reason), adds display hints and `untrustedFields`,
- * and runs `pnpm --filter @email-gateway/assistant registry:generate`.
+ * and runs `pnpm --filter @email-gateway/assistant registry:generate`. Step AI-7a (ADR-0111): the
+ * assistant works only within the signed-in user's own organization, so a platform route that
+ * returns organization data or acts on another organization goes to
+ * `CROSS_ORGANIZATION_OPERATIONS`, and a platform-only tool that stays is reviewed into
+ * `PLATFORM_GLOBAL_TOOLS`.
  */
 
 /**
@@ -90,7 +94,9 @@ export const TENANT_ADMIN_WRITES_TESTED_BY =
   'apps/api/integration/assistant-writes-tenant-admin.test.ts';
 
 /**
- * The 47 write operations of step AI-3 and the suite that covers each (`testedBy`).
+ * The 41 write operations of step AI-3 and the suite that covers each (`testedBy`). Step AI-7a
+ * (ADR-0111) removed the six platform catalog writes on other organizations (organization create,
+ * deletion cancel, feature and limit overrides and resets): they are `crossOrganization`.
  *
  * Rule for later steps (design 30 R7): when the request body of one of these routes gains a field
  * that redirects mail, events, sign-in mail or relay rights, or weakens MFA, add a risk
@@ -137,13 +143,7 @@ export const AI3_WRITES_TESTED_BY: Readonly<Record<string, string>> = {
     [
       'NotificationsController_putPreferences_v1',
       'NotificationsController_putSettings_v1',
-      'OrganizationsController_create_v1',
       'OrganizationsController_update_v1',
-      'OrganizationDeletionController_cancel_v1',
-      'OrganizationConfigurationController_overrideFeature_v1',
-      'OrganizationConfigurationController_resetFeature_v1',
-      'OrganizationConfigurationController_overrideLimit_v1',
-      'OrganizationConfigurationController_resetLimit_v1',
       'OrganizationConfigurationController_updateSettings_v1',
       'ScanSettingsController_replace_v1',
       'ScanSettingsController_reset_v1',
@@ -165,8 +165,10 @@ export const PLATFORM_OPS_WRITES_TESTED_BY =
   'apps/api/integration/assistant-writes-platform-ops.test.ts';
 
 /**
- * The 64 write operations of step AI-4 and the suite that covers each (`testedBy`): 19 ATO and
- * 3 incident writes, 11 BEC, 17 DLP and 6 risk-scoring writes, 8 platform writes.
+ * The 60 write operations of step AI-4 and the suite that covers each (`testedBy`): 19 ATO and
+ * 3 incident writes, 11 BEC, 17 DLP and 6 risk-scoring writes, 4 platform threat-catalogue
+ * writes. Step AI-7a (ADR-0111) removed attachment rescan request/cancel, dead-letter replay and
+ * scan training: they act on other organizations' mail and are `crossOrganization`.
  *
  * Rule for later steps (design 32 I20): when the request body of one of these routes gains a
  * field that adds trust or an exception, suppresses findings, disables a detector or switches it
@@ -239,10 +241,6 @@ export const AI4_WRITES_TESTED_BY: Readonly<Record<string, string>> = {
   ),
   ...Object.fromEntries(
     [
-      'AttachmentRescansController_request_v1',
-      'AttachmentRescansController_cancel_v1',
-      'DeadLettersController_replay_v1',
-      'ScanTrainingController_train_v1',
       'ThreatHashesController_add_v1',
       'ThreatHashesController_remove_v1',
       'ThreatIndicatorsController_add_v1',
@@ -441,7 +439,89 @@ export const NOT_APPLICABLE_REASONS = {
     'API-mode protection mode: portal only (MX conflict checks and the add-domain wizard)',
   platformThreatIntelPortalOnly:
     'platform threat-intelligence administration: portal only (licences, source credentials, feed trust)',
+  crossOrganization:
+    "another organization's data or a cross-organization action: the assistant works only within your own organization (portal only, ADR-0111)",
 } as const;
+
+/**
+ * Step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md §1.2, D3; ADR-0111): the operations
+ * that list, return or write another organization's data. The assistant acts only on the
+ * signed-in user's own organization, for every role (platform staff and super administrators
+ * included), so these are `not_applicable` with `NOT_APPLICABLE_REASONS.crossOrganization`: the
+ * organization catalog's create, deletion state and cancel, feature and limit overrides; the
+ * cross-organization audit search; attachment rescans (job rows name target organizations);
+ * dead-letter replay (items of every organization); scan training on a tenant message.
+ *
+ * Rule for later steps: a platform route that returns organization data (an organization id,
+ * name or slug of any organization) or acts on another organization goes here (or its permission
+ * into `ASSISTANT_EXCLUDED_PERMISSIONS`, `scope.ts`). The consistency check refuses an enabled
+ * tool listed here, a `platformOnly` tool missing from `PLATFORM_GLOBAL_TOOLS`, and a
+ * platform-global tool whose response has an organization field.
+ */
+export const CROSS_ORGANIZATION_OPERATIONS: ReadonlySet<string> = new Set([
+  'OrganizationsController_create_v1',
+  'OrganizationDeletionController_get_v1',
+  'OrganizationDeletionController_cancel_v1',
+  'OrganizationConfigurationController_overrideFeature_v1',
+  'OrganizationConfigurationController_resetFeature_v1',
+  'OrganizationConfigurationController_overrideLimit_v1',
+  'OrganizationConfigurationController_resetLimit_v1',
+  'PlatformAuditLogsController_search_v1',
+  'AttachmentRescansController_list_v1',
+  'AttachmentRescansController_get_v1',
+  'AttachmentRescansController_request_v1',
+  'AttachmentRescansController_cancel_v1',
+  'DeadLettersController_replay_v1',
+  'ScanTrainingController_train_v1',
+]);
+
+/**
+ * Step AI-7a (design §1.3, AI7A-6): own-account reads exempt from the `auth` / `sessions` /
+ * `meta` tag rule (ADR-0111 decision 3, amending ADR-0091 decision 3). GET only: the generator
+ * refuses a non-GET member, and every ceremony write (sign-in, MFA, password, session revoke)
+ * stays `not_applicable`.
+ */
+export const OWN_ACCOUNT_READS: ReadonlySet<string> = new Set([
+  'AuthController_me_v1',
+  'SessionsController_list_v1',
+  'MetaController_get_v1',
+]);
+
+/**
+ * Step AI-7a (design §1.2, D3): the reviewed platform-only tools that stay chat tools because
+ * neither their input nor their output is any customer organization's data (the generator marks
+ * them `orgScope: 'platform_global'`). Operation id → why it is platform-global. Every enabled
+ * `platformOnly` tool must be listed here and every entry must be an enabled `platformOnly` tool
+ * (consistency check), so a new platform route is classified before it reaches the assistant.
+ */
+export const PLATFORM_GLOBAL_TOOLS: Readonly<Record<string, string>> = {
+  DeadLettersController_stats_v1:
+    'dead-letter queue depth and consumers per queue (no organization in input or output)',
+  ThreatHashesController_list_v1:
+    'the platform threat-hash catalogue (platform rows only; no organization data)',
+  ThreatHashesController_add_v1:
+    "adds a hash to the platform's own catalogue (not a customer organization's data)",
+  ThreatHashesController_remove_v1:
+    "removes a hash from the platform's own catalogue (not a customer organization's data)",
+  ThreatIndicatorsController_list_v1:
+    "the platform threat-indicator catalogue (platform rows only; an organization's own indicators are never listed)",
+  ThreatIndicatorsController_get_v1:
+    "one platform catalogue indicator (an organization's own indicator answers 404)",
+  ThreatIndicatorsController_add_v1:
+    "adds an indicator to the platform's own catalogue (not a customer organization's data)",
+  ThreatIndicatorsController_remove_v1:
+    "removes an indicator from the platform's own catalogue (not a customer organization's data)",
+  ThreatIntelSearchController_search_v1:
+    'searches platform catalogue rows with aggregated sightings (tenant indicators are never read)',
+  ThreatIntelSourcesController_list_v1:
+    'the platform threat-intelligence sources (feeds; no organization data)',
+  ThreatIntelSourcesController_get_v1:
+    'one platform threat-intelligence source (credentials are never returned)',
+  ThreatIntelSourcesController_listRuns_v1:
+    "a platform source's sync runs (feed counters; no organization data)",
+  ThreatIntelSourcesController_getRun_v1:
+    'one platform sync run (feed counters; no organization data)',
+};
 
 /**
  * Step ATP-1 TI15 (design note 39 §5): every new platform threat-intelligence write — source
@@ -631,7 +711,6 @@ export const RISK_OVERRIDES: Readonly<Record<string, ToolRisk>> = {
   DomainDestinationsController_replace_v1: 'high',
   ScanSettingsController_replace_v1: 'high',
   SmtpConnectorsController_update_v1: 'medium',
-  OrganizationsController_create_v1: 'medium',
   UsersController_resendInvitation_v1: 'medium',
   DepartmentsController_removeMember_v1: 'medium',
   BecFeedbackController_deleteSuppression_v1: 'medium',
@@ -695,10 +774,15 @@ export const CONFIRM_OF_RISK: Readonly<Record<ToolRisk, ToolConfirm>> = {
 };
 
 function notApplicableReason(facts: OperationFacts): string | null {
-  for (const tag of facts.tags) {
-    const reason = NOT_APPLICABLE_TAGS[tag];
-    if (reason) return reason;
-  }
+  // Step AI-7a: the own-account reads are the only exception to the tag rule (GET only).
+  const ownAccountRead = facts.method === 'GET' && OWN_ACCOUNT_READS.has(facts.operationId);
+  if (!ownAccountRead)
+    for (const tag of facts.tags) {
+      const reason = NOT_APPLICABLE_TAGS[tag];
+      if (reason) return reason;
+    }
+  if (CROSS_ORGANIZATION_OPERATIONS.has(facts.operationId))
+    return NOT_APPLICABLE_REASONS.crossOrganization;
   if (API_MODE_PORTAL_ONLY_WRITES.has(facts.operationId))
     return NOT_APPLICABLE_REASONS.apiModePortalOnly;
   if (PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES.has(facts.operationId))
@@ -1252,10 +1336,6 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
     display: columns('occurredAt', 'action', 'resourceType', 'resourceId', 'actor'),
     untrustedFields: ['data[].metadata'],
   },
-  PlatformAuditLogsController_search_v1: {
-    display: columns('occurredAt', 'action', 'resourceType', 'resourceId', 'actor'),
-    untrustedFields: ['data[].metadata'],
-  },
   LoginEventsController_list_v1: {
     untrustedFields: ['data[].email', 'data[].userAgent'],
   },
@@ -1317,8 +1397,8 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
   WebhooksController_test_v1: { access: 'write', risk: 'low' },
   // The read a revocation card needs (D8); covered by the read sweep.
   ApiKeysController_get_v1: { phase: 'AI-3' },
-  // Customer-reachable organization writes bind {id} to the caller's own organization; the
-  // platform-only ones (deletion cancel, feature and limit overrides) always name it.
+  // Organization writes bind {id} to the caller's own organization (step AI-7a D5: always the
+  // own organization; the platform catalog writes on other organizations are crossOrganization).
   OrganizationsController_update_v1: { bind: SELF_ORGANIZATION },
   OrganizationConfigurationController_updateSettings_v1: { bind: SELF_ORGANIZATION },
 
@@ -1573,11 +1653,33 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
     untrustedFields: ['rows[].value', 'rows[].tags', 'rows[].sourceName'],
   },
 
-  // --- own organization (bind {id}) ---
+  // --- own account (step AI-7a, AI7A-6: own user, own sessions, service version; read tools) ---
+  // A user may set their own display name; a session's user agent is sent by the client. The
+  // card renders key-value fields of the top-level keys (`user` and `organization` expand to
+  // their fields), so the columns name top-level keys.
+  AuthController_me_v1: {
+    title: 'Your account',
+    // The portal page with the signed-in user's account and sessions (not the sign-in page).
+    portalRoute: '/settings',
+    display: columns('user', 'organization', 'roles'),
+    untrustedFields: ['user.displayName'],
+  },
+  SessionsController_list_v1: {
+    title: 'Your sign-in sessions',
+    display: {
+      columns: ['current', 'authenticatedAt', 'lastUsedAt', 'ipAddress', 'userAgent'],
+      refField: 'id',
+      resourceType: 'session',
+    },
+    untrustedFields: ['data[].userAgent'],
+  },
+  // No page of its own: the card links to the portal home (every tool has a portal route).
+  MetaController_get_v1: { title: 'Service version', portalRoute: '/' },
+
+  // --- own organization (bind {id}; step AI-7a D5: always the caller's own organization) ---
   ProtectionModeController_getOrganization_v1: { bind: SELF_ORGANIZATION },
   OrganizationsController_get_v1: { bind: SELF_ORGANIZATION },
   OrganizationsController_getUsage_v1: { bind: SELF_ORGANIZATION },
-  OrganizationDeletionController_get_v1: { bind: SELF_ORGANIZATION },
   OrganizationConfigurationController_listFeatures_v1: { bind: SELF_ORGANIZATION },
   OrganizationConfigurationController_listLimits_v1: { bind: SELF_ORGANIZATION },
   OrganizationConfigurationController_getSettings_v1: { bind: SELF_ORGANIZATION },

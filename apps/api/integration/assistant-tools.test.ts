@@ -84,6 +84,14 @@
  *   `pending_confirmation`, update and delete of a synthetic id fail their precondition read); the
  *   13 new platform threat-intelligence writes are portal only (never tools).
  *
+ * - Step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md D3, §10): 217 enabled reads (the
+ *   own-account reads `auth_me`, `sessions_list`, `meta_get` added; the cross-organization
+ *   `attachment_rescans_list`/`_get`, `organization_deletion_get` and `platform_audit_logs_search`
+ *   are not applicable), 184 enabled writes (the ten cross-organization writes are not
+ *   applicable; the platform-only writes are the four threat-catalogue writes) and 13 platform-only
+ *   tools. Under a platform override every chat route answers `403 assistant_own_organization_only`
+ *   (the cross-organization proof is `assistant-own-organization.test.ts`).
+ *
  * Synthetic `it-*` organizations only.
  */
 // @covers get /api/v1/assistant/tools
@@ -334,10 +342,12 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
     // (design note 38 B10): 400 = 210 reads (+ the 3 onboarding reads) + 190 writes (+ the
     // scope put and the provider ownership check); step ATP-1 (design note 39 §5): 412 = 218
     // reads (+ the 3 tenant and 5 platform threat-intelligence reads) + 194 writes (+ the 4
-    // tenant threat-indicator writes).
-    expect(ENABLED_READS).toHaveLength(218);
-    expect(ENABLED_WRITES).toHaveLength(194);
-    expect(ENABLED_TOOLS).toHaveLength(412);
+    // tenant threat-indicator writes); step AI-7a (design note 40 D3): 401 = 217 reads (+ the 3
+    // own-account reads, − the 4 cross-organization reads) + 184 writes (− the 10
+    // cross-organization writes).
+    expect(ENABLED_READS).toHaveLength(217);
+    expect(ENABLED_WRITES).toHaveLength(184);
+    expect(ENABLED_TOOLS).toHaveLength(401);
     expect(ENABLED_TOOLS.filter((t) => t.native).map((t) => [t.name, t.access])).toEqual([
       ['report_generate', 'read'],
       ['report_send_email', 'write'],
@@ -365,6 +375,10 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
       // Step ATP-1 (§5): the threat-intelligence reads.
       ...THREAT_INTEL_TENANT_READS,
       ...THREAT_INTEL_PLATFORM_READS,
+      // Step AI-7a (D3): the own-account reads.
+      'auth_me',
+      'sessions_list',
+      'meta_get',
     ]) {
       expect(
         ENABLED_READS.map((t) => t.name),
@@ -673,34 +687,8 @@ const WRITE_SAMPLES: Readonly<Record<string, () => Record<string, unknown>>> = {
     webhookId: unknown(),
     body: { from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() },
   }),
-  // Platform-only (the executor as a platform super_admin; always an explicit it-* id).
-  organizations_create: () => ({
-    body: {
-      name: 'it sweep organization',
-      slug: `it-sweep-${randomUUID().slice(0, 8)}`,
-      planCode: 'standard',
-      deploymentMode: 'saas',
-      dataRegion: 'ap-south-1',
-    },
-  }),
-  organization_deletion_cancel: () => ({ id: org.publicId, body: { reason: sweepReason } }),
-  organization_configuration_override_feature: () => ({
-    id: org.publicId,
-    featureKey: 'dlp',
-    body: { enabled: false },
-  }),
-  // The assistant's own feature: a proposal guard refuses it (denied_guard).
-  organization_configuration_reset_feature: () => ({
-    id: org.publicId,
-    featureKey: 'ai_assistant',
-  }),
-  organization_configuration_override_limit: () => ({
-    id: org.publicId,
-    limitKey: 'max_users',
-    body: { value: 100 },
-  }),
-  // An organization that does not exist: the selected-item read's 404.
-  organization_configuration_reset_limit: () => ({ id: unknown(), limitKey: 'max_users' }),
+  // Step AI-7a: the platform organization writes (create, deletion cancel, feature and limit
+  // override/reset) are cross-organization and not applicable (assistant-own-organization.test.ts).
   // --- step AI-4 (design 32 D5): ATO, incidents, BEC, DLP, risk scoring (tenant) ---
   ato_accounts_update: () => ({
     accountId: unknown(),
@@ -825,19 +813,9 @@ const WRITE_SAMPLES: Readonly<Record<string, () => Record<string, unknown>>> = {
   // The precondition is the organization's profile (not the version): a pending proposal.
   risk_profiles_activate: () => ({ versionId: unknown() }),
   risk_profiles_reset: () => ({}),
-  // Step AI-4 platform-only operations (an it-* organization; dry runs; synthetic values).
-  attachment_rescans_request: () => ({
-    body: { windowHours: 1, organizationId: org.publicId, reason: sweepReason, dryRun: true },
-  }),
-  attachment_rescans_cancel: () => ({ jobId: unknown(), body: { reason: sweepReason } }),
-  dead_letters_replay: () => ({
-    body: { sourceQueue: 'email.received', limit: 1, reason: sweepReason, dryRun: true },
-  }),
-  scan_training_train: () => ({
-    organizationId: org.publicId,
-    messageId: unknown(),
-    body: { operation: 'fuzzy_add', fuzzyFlag: 'spam', reason: sweepReason },
-  }),
+  // Step AI-4 platform-only operations (synthetic values); step AI-7a: rescans, dead-letter
+  // replay and scan training are cross-organization (not applicable), the platform's own threat
+  // catalogue writes stay.
   threat_hashes_add: () => ({ body: { sha256: SWEEP_HASH, severity: 'low', reason: sweepReason } }),
   // The selected hash of the exact-filter list is required: not found → 404.
   threat_hashes_remove: () => ({ sha256: SWEEP_HASH, reason: sweepReason }),
@@ -1136,19 +1114,10 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
     expect(Object.keys(WRITE_SAMPLES).sort()).toEqual(ENABLED_WRITES.map((t) => t.name).sort());
     const tenantWrites = ENABLED_WRITES.filter((t) => !t.platformOnly);
     const platformWrites = ENABLED_WRITES.filter((t) => t.platformOnly);
-    // Step AI-3: the platform-only organization writes (D6); step AI-4: the eight platform
-    // operations (design 32 D5 #57–64).
+    // Step AI-7a (design note 40 D3): only the platform's own threat-catalogue writes stay
+    // platform-only tools (the organization writes, rescans, dead-letter replay and scan training
+    // are cross-organization, not applicable).
     expect(platformWrites.map((t) => t.name).sort()).toEqual([
-      'attachment_rescans_cancel',
-      'attachment_rescans_request',
-      'dead_letters_replay',
-      'organization_configuration_override_feature',
-      'organization_configuration_override_limit',
-      'organization_configuration_reset_feature',
-      'organization_configuration_reset_limit',
-      'organization_deletion_cancel',
-      'organizations_create',
-      'scan_training_train',
       'threat_hashes_add',
       'threat_hashes_remove',
       'threat_indicators_add',
@@ -1299,9 +1268,6 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
         'organization_configuration_update_settings',
         'scan_settings_replace',
         'scan_settings_reset',
-        'organizations_create',
-        'organization_configuration_override_feature',
-        'organization_configuration_override_limit',
         // Step AI-R: the native report email (the conversation's report, the own address).
         'report_send_email',
         // Step AI-4: creates without a record to read, reads of the organization's own
@@ -1319,9 +1285,6 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
         'risk_profiles_activate',
         'risk_profiles_reset',
         'ato_settings_update',
-        'attachment_rescans_request',
-        'dead_letters_replay',
-        'scan_training_train',
         'threat_hashes_add',
         'threat_indicators_add',
         // Step AI-5: creates without a record to read and the organization's own settings.
@@ -1335,9 +1298,9 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
         'threat_intel_indicators_bulk_add',
       ]),
     );
-    expect(results.filter((r) => r.decision === 'denied_guard').map((r) => r.tool)).toEqual([
-      'organization_configuration_reset_feature',
-    ]);
+    // Step AI-7a: the only write a guard refused (resetting the assistant's own feature) is not
+    // applicable now.
+    expect(results.filter((r) => r.decision === 'denied_guard').map((r) => r.tool)).toEqual([]);
     expect(
       await ctx.prisma.aiChatActionConfirmation.count({
         where: { organizationId: org.id, status: 'pending' },
@@ -1371,7 +1334,16 @@ describe('tools without the permission (D5 step 3)', () => {
       );
     }
     const missing = ENABLED_TOOLS.filter((t) => !offered.has(t.name));
-    expect(missing.length).toBeGreaterThan(ENABLED_TOOLS.length - 5);
+    // Step AI-7a: the five requirement-free tools (own account, own sessions, service version,
+    // own notification preferences read and write).
+    expect([...offered].sort()).toEqual([
+      'auth_me',
+      'meta_get',
+      'notifications_preferences',
+      'notifications_put_preferences',
+      'sessions_list',
+    ]);
+    expect(missing).toHaveLength(ENABLED_TOOLS.length - 5);
     // No write tool is offered without its permission (step AI-2); step AI-3: the caller's own
     // notification preferences need no permission (requirement `authenticated`).
     expect(ENABLED_WRITES.filter((t) => offered.has(t.name)).map((t) => t.name)).toEqual([
@@ -1488,16 +1460,11 @@ describe('step AI-4: platform-only tools never reach tenant principals (D11, I19
   }
 
   it('a customer user holding every tenant permission is offered none; forced calls are denied_permission', async () => {
-    // Step AI-4: eight platform writes and the platform reads (design 32 D11).
-    expect(PLATFORM_ONLY_TOOLS.map((t) => t.name)).toEqual(
-      expect.arrayContaining([
-        'attachment_rescans_request',
-        'attachment_rescans_cancel',
-        'attachment_rescans_list',
-        'attachment_rescans_get',
-        'dead_letters_replay',
+    // Step AI-4: the platform writes and reads (design 32 D11); step AI-7a (design note 40 D3):
+    // exactly the 13 reviewed platform-global tools.
+    expect(PLATFORM_ONLY_TOOLS.map((t) => t.name).sort()).toEqual(
+      [
         'dead_letters_stats',
-        'scan_training_train',
         'threat_hashes_add',
         'threat_hashes_remove',
         'threat_hashes_list',
@@ -1505,10 +1472,9 @@ describe('step AI-4: platform-only tools never reach tenant principals (D11, I19
         'threat_indicators_remove',
         'threat_indicators_list',
         'threat_indicators_get',
-        'platform_audit_logs_search',
         // Step ATP-1: the platform threat-intelligence reads.
         ...THREAT_INTEL_PLATFORM_READS,
-      ]),
+      ].sort(),
     );
     const listed = await call(ctx, sweepers[0]!.headers, 'get', `${A}/tools`);
     expect(listed.status).toBe(200);
@@ -1518,7 +1484,7 @@ describe('step AI-4: platform-only tools never reach tenant principals (D11, I19
     await expectAllDenied((message) => runner.run(message), org.id);
   }, 300_000);
 
-  it('a platform super_admin under an override into an it-* organization: none offered, every forced call denied', async () => {
+  it('a platform super_admin under an override into an it-* organization: the chat routes refuse (step AI-7a D1)', async () => {
     const admin = await platformMember(ctx, fx, ['super_admin']);
     const started = await ctx.http
       .post('/api/v1/platform/overrides')
@@ -1528,26 +1494,34 @@ describe('step AI-4: platform-only tools never reach tenant principals (D11, I19
     expect(started.status, JSON.stringify(started.body)).toBe(201);
     const overrideId = started.body.overrideId as string;
     const override = bearer(started.body.accessToken as string);
+    const before = await ctx.prisma.aiChatToolExecution.count({
+      where: { organizationId: org.id },
+    });
     try {
       const listed = await call(ctx, override, 'get', `${A}/tools`);
-      expect(listed.status).toBe(200);
-      const names = (listed.body.tools as Array<{ name: string }>).map((t) => t.name);
-      expect(names).toContain('users_list');
-      expect(names.filter((n) => PLATFORM_ONLY_TOOLS.some((t) => t.name === n))).toEqual([]);
-      let conversation = '';
-      let turns = 0;
-      await expectAllDenied(async (message) => {
-        if (turns++ % TURNS_PER_CONVERSATION === 0) {
-          conversation = await newConversation(ctx, override);
-        }
-        return { res: await turn(ctx, override, conversation, message) };
-      }, org.id);
+      expect(listed.status).toBe(403);
+      expect(listed.body.code).toBe('assistant_own_organization_only');
+      const created = await call(ctx, override, 'post', `${A}/conversations`, {});
+      expect(created.status).toBe(403);
+      expect(created.body.code).toBe('assistant_own_organization_only');
+      // A turn (any conversation id) is refused before the conversation is looked up.
+      const forced = await turn(
+        ctx,
+        override,
+        randomUUID(),
+        directive('threat_hashes_list', minimalArguments(PLATFORM_ONLY_TOOLS[0]!)),
+      );
+      expect(forced.status).toBe(403);
+      expect(forced.body.code).toBe('assistant_own_organization_only');
     } finally {
       await ctx.http
         .delete(`/api/v1/platform/overrides/${overrideId}`)
         .set(admin.headers)
         .set('X-Forwarded-For', uniqueIp());
     }
+    expect(await ctx.prisma.aiChatToolExecution.count({ where: { organizationId: org.id } })).toBe(
+      before,
+    );
     // Without the override the same user is offered every platform-only tool.
     const home = await call(ctx, admin.headers, 'get', `${A}/tools`);
     const offered = new Set((home.body.tools as Array<{ name: string }>).map((t) => t.name));

@@ -9,6 +9,8 @@ import type { OperationTool } from './types';
  * which the loopback client refuses. Their operation ids `AssistantNative_<camel>` never occur in
  * `docs/api/openapi.json` (registry check). They are hand-written here, next to the generated
  * `OPERATION_TOOLS`, and included in the capability matrix and the `REGISTRY_VERSION` hash.
+ * Both act only on the signed-in user's own organization (`orgScope: 'own_organization'`, step
+ * AI-7a, ADR-0111): a report covers the caller's own organization, for platform staff too.
  */
 
 export const NATIVE_PATH_PREFIX = 'native:';
@@ -70,6 +72,7 @@ export const REPORT_GENERATE: OperationTool = {
   hasBody: false,
   requirement: { ...REPORT_REQUIREMENT, permissions: [...REPORT_REQUIREMENT.permissions] },
   platformOnly: false,
+  orgScope: 'own_organization',
   idempotency: null,
   rateClass: null,
   cursor: null,
@@ -124,6 +127,7 @@ export const REPORT_SEND_EMAIL: OperationTool = {
   hasBody: false,
   requirement: { ...REPORT_REQUIREMENT, permissions: [...REPORT_REQUIREMENT.permissions] },
   platformOnly: false,
+  orgScope: 'own_organization',
   idempotency: null,
   rateClass: null,
   cursor: null,

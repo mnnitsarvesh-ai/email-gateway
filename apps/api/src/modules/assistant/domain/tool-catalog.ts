@@ -1,5 +1,7 @@
 import {
   ALL_TOOLS,
+  ASSISTANT_FOREIGN_ORGANIZATION_CODE,
+  NOT_APPLICABLE_REASONS,
   findTool,
   isNativeTool,
   sanitizeText,
@@ -10,6 +12,7 @@ import {
   REPORT_SEND_EMAIL,
   toolNameOf,
 } from '@email-gateway/assistant';
+import { narrowForAssistant } from '../../../auth-contracts/assistant-origin';
 import { satisfiesRequirement } from '../../../auth-contracts/authorization';
 import type { Principal, UserPrincipal } from '../../../auth-contracts/principal';
 
@@ -18,6 +21,10 @@ import type { Principal, UserPrincipal } from '../../../auth-contracts/principal
  * api's own `satisfiesRequirement` (the predicate of `PermissionsGuard`), so a tool is offered
  * exactly when the guard would let the loopback call through on permissions; `platform:*`-only
  * tools are absent for customer users. The guard still runs on every loopback call.
+ *
+ * Step AI-7a D1/D2 (ADR-0111): the pre-filter evaluates the principal the loopback runs with,
+ * `narrowForAssistant(principal)` (no cross-organization permission), and offers nothing to a
+ * principal under a platform override (the assistant is blocked there).
  */
 
 /** A customer user's own organization or a platform operator (with or without an override). */
@@ -76,10 +83,15 @@ export function toolAvailability(
   if (!tool.enabled || !nativeSwitchedOn(tool, switches)) {
     return { available: false, reason: 'disabled' };
   }
+  // Step AI-7a D1: never under a platform override.
+  if (principal.kind === 'user' && principal.override !== undefined) {
+    return { available: false, reason: 'permission' };
+  }
   if (tool.platformOnly && !isPlatformUser(principal)) {
     return { available: false, reason: 'permission' };
   }
-  return satisfiesRequirement(principal, tool.requirement, PREFILTER_FLAGS).ok
+  // Step AI-7a D2: the same narrowed view the AuthGuard gives the loopback request.
+  return satisfiesRequirement(narrowForAssistant(principal), tool.requirement, PREFILTER_FLAGS).ok
     ? { available: true }
     : { available: false, reason: 'permission' };
 }
@@ -130,7 +142,59 @@ export function toolTitleOf(name: string): string {
   );
 }
 
-/** Public id of the scope's organization (the override target under a platform override). */
+/**
+ * Public id of the scope's organization (the override target under a platform override). Only
+ * for the assistant's administration routes (settings, provider key), which keep working under an
+ * override (step AI-7a AI7A-1); the chat paths use `ownOrganizationPublicId`.
+ */
 export function scopeOrganizationPublicId(principal: UserPrincipal): string {
   return principal.override?.targetOrganizationPublicId ?? principal.organizationPublicId;
+}
+
+/**
+ * The caller's own (home) organization, the only one the assistant's chat paths act on (step
+ * AI-7a I28). An override principal never reaches them (D1: guard, status gate, service checks),
+ * so one here is a programming error.
+ */
+export function ownOrganizationPublicId(principal: UserPrincipal): string {
+  if (principal.override !== undefined) {
+    throw new Error('assistant: a platform override principal reached an own-organization path');
+  }
+  return principal.organizationPublicId;
+}
+
+/** True for a not-applicable operation that crosses organizations (step AI-7a D3, D5). */
+export function isCrossOrganization(operation: Pick<NotApplicableOperation, 'reason'>): boolean {
+  return operation.reason === NOT_APPLICABLE_REASONS.crossOrganization;
+}
+
+export type OrganizationBinding =
+  | { ok: true; args: Record<string, unknown> }
+  | { ok: false; code: typeof ASSISTANT_FOREIGN_ORGANIZATION_CODE; params: string[] };
+
+/**
+ * Step AI-7a D5 (ADR-0111 decision 5): every `self_organization` parameter is the caller's own
+ * (home) organization, for every principal. Omitted → filled; supplied and equal (UUIDs compared
+ * case-insensitively) → kept; supplied and different (or not a string) → refused before any
+ * request (`assistant_foreign_organization`). Returns a new object; the input is unchanged.
+ */
+export function bindOwnOrganization(
+  tool: Pick<OperationTool, 'bind'>,
+  args: Readonly<Record<string, unknown>>,
+  principal: UserPrincipal,
+): OrganizationBinding {
+  const own = ownOrganizationPublicId(principal);
+  const out: Record<string, unknown> = { ...args };
+  const foreign: string[] = [];
+  for (const [param, binding] of Object.entries(tool.bind)) {
+    if (binding !== 'self_organization') continue;
+    const value = out[param];
+    if (value === undefined) out[param] = own;
+    else if (typeof value !== 'string' || value.toLowerCase() !== own.toLowerCase()) {
+      foreign.push(param);
+    }
+  }
+  return foreign.length > 0
+    ? { ok: false, code: ASSISTANT_FOREIGN_ORGANIZATION_CODE, params: foreign }
+    : { ok: true, args: out };
 }

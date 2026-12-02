@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
+import { narrowForAssistant } from '../../../auth-contracts/assistant-origin';
 import type { ApiKeyPrincipal, UserPrincipal } from '../../../auth-contracts/principal';
 import { scopeFromPrincipal } from '../../../auth-contracts/tenant-scope';
 import {
@@ -103,5 +104,20 @@ describe('assertCanManage / assertPlatform', () => {
     expect(() => assertPlatform(access(platformUser))).not.toThrow();
     expect(() => assertPlatform(access(member))).toThrow(ForbiddenException);
     expect(() => assertPlatform(access(apiKey))).toThrow(ForbiddenException);
+  });
+});
+
+describe('organizationAccessOf with an assistant-originated principal (step AI-7a D2)', () => {
+  it('scopes a narrowed platform user to the own organization', () => {
+    const narrowed = narrowForAssistant(platformUser);
+    const access = organizationAccessOf(narrowed, scopeFromPrincipal(narrowed));
+    expect(access.kind).toBe('scoped');
+    expect(access).toMatchObject({ scope: { organizationId: 1n, via: 'member' } });
+    expect(() => assertPlatform(access)).toThrow(ForbiddenException);
+    expect(() => assertCanManage(access)).toThrow(ForbiddenException);
+    // The same user without the marker keeps the catalog.
+    expect(organizationAccessOf(platformUser, scopeFromPrincipal(platformUser)).kind).toBe(
+      'platform',
+    );
   });
 });

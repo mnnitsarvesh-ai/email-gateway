@@ -51,7 +51,7 @@ import {
   type StoredPreconditions,
   type StoredRequest,
 } from '../domain/confirmation-binding';
-import { scopeOrganizationPublicId } from '../domain/tool-catalog';
+import { ownOrganizationPublicId } from '../domain/tool-catalog';
 import { ConfirmationsRepository } from '../repositories/confirmations.repository';
 import { AssistantLimitsService } from './assistant-limits.service';
 import { buildLoopbackRequest, LoopbackDispatcher, type LoopbackResult } from './loopback-client';
@@ -131,7 +131,13 @@ export interface ProposalPlan {
 export type ProposalOutcome =
   | {
       kind: 'denied';
-      decision: 'denied_budget' | 'denied_disabled' | 'denied_schema' | 'denied_guard';
+      decision:
+        | 'denied_budget'
+        | 'denied_disabled'
+        | 'denied_schema'
+        | 'denied_guard'
+        // Step AI-7a D1: a native write's preparation under a platform override.
+        | 'denied_permission';
       message: string;
       /** The refusing proposal guard (`denied_guard`, step AI-3 D3; step AI-R report guards). */
       guard?: GuardKind | ReportGuard;
@@ -507,7 +513,7 @@ export class ConfirmationProposer {
     const digest = actionDigest(
       digestInputOf({
         confirmationId,
-        organizationPublicId: scopeOrganizationPublicId(ctx.principal),
+        organizationPublicId: ownOrganizationPublicId(ctx.principal),
         userPublicId: ctx.principal.userPublicId,
         sessionFamilyId: ctx.principal.sessionId,
         overrideId: ctx.principal.override?.id ?? null,

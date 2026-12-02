@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
@@ -28,7 +29,7 @@ import { Client } from '../../auth/client-context.decorator';
 import type { ClientContext } from '../../auth/services/session.service';
 import { ApiListErrors, ApiListQuery } from '../../messages/api-docs';
 import {
-  ApiAssistantForbidden,
+  ApiAssistantChatForbidden,
   ApiAssistantGates,
   ApiAssistantResponse,
   ApiAssistantUnavailable,
@@ -60,6 +61,7 @@ import {
 } from '../dto/assistant.schemas';
 import { ConversationService } from '../services/conversation.service';
 import { userOf } from './assistant.controller';
+import { AssistantOwnOrganizationGuard } from '../assistant-own-organization.guard';
 
 const conversationId = new ZodValidationPipe(PublicIdSchema);
 
@@ -67,6 +69,7 @@ const conversationId = new ZodValidationPipe(PublicIdSchema);
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant/conversations', version: '1' })
 export class AssistantConversationsController {
   constructor(private readonly conversations: ConversationService) {}
@@ -79,15 +82,15 @@ export class AssistantConversationsController {
     description:
       'Your own conversations (never another user’s, also not for admins), newest activity ' +
       'first; filters `status` (`active`, `archived`) and `q` (title contains). Deleted ' +
-      'conversations are never listed. Under a platform override: the conversations you held ' +
-      'in the override’s target organization. v1 list (`assistant_conversations`). From the ' +
-      'read replica.' +
+      'conversations are never listed. Not available during a platform override (`403 ' +
+      'assistant_own_organization_only`). v1 list (`assistant_conversations`). From the read ' +
+      'replica.' +
       USER_ONLY_RULE,
   })
   @ApiListQuery(ConversationListQuerySchema, CONVERSATION_LIST_PARAMETERS)
   @ApiAssistantResponse(200, ConversationPageSchema, X.conversationPage, 'One page')
   @ApiListErrors()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   list(
     @CurrentPrincipal() principal: Principal,
@@ -107,9 +110,9 @@ export class AssistantConversationsController {
       'Needs the assistant available to your organization (`503 assistant_disabled`, `403 ' +
       'assistant_not_enabled`, `403 assistant_tenant_disabled`) and fewer than ' +
       'ASSISTANT_MAX_CONVERSATIONS_PER_USER conversations (`409 ' +
-      'assistant_conversation_limit` with `limit`; delete one first). Under a platform ' +
-      'override the conversation belongs to the override’s target organization and records ' +
-      'the override.' +
+      'assistant_conversation_limit` with `limit`; delete one first). The conversation belongs ' +
+      'to your own organization; not available during a platform override (`403 ' +
+      'assistant_own_organization_only`).' +
       USER_ONLY_RULE,
   })
   @ApiBody({
@@ -146,7 +149,7 @@ export class AssistantConversationsController {
   })
   @ApiAssistantResponse(200, ConversationSchema, X.conversation, 'The conversation')
   @ApiConversationNotFound()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   get(
     @CurrentPrincipal() principal: Principal,
@@ -172,7 +175,7 @@ export class AssistantConversationsController {
   })
   @ApiAssistantResponse(200, ConversationSchema, X.conversation, 'The updated conversation')
   @ApiConversationNotFound()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   update(
     @CurrentPrincipal() principal: Principal,
@@ -198,7 +201,7 @@ export class AssistantConversationsController {
   })
   @ApiResponse({ status: 204, description: 'Deleted and purged' })
   @ApiConversationNotFound()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   async remove(
     @CurrentPrincipal() principal: Principal,
@@ -214,6 +217,7 @@ export class AssistantConversationsController {
 @ApiTags('assistant')
 @ApiBearerAuth(ACCESS_TOKEN_SCHEME)
 @UserOnly()
+@UseGuards(AssistantOwnOrganizationGuard)
 @Controller({ path: 'assistant/conversations', version: '1' })
 export class AssistantMessagesController {
   constructor(private readonly conversations: ConversationService) {}
@@ -235,7 +239,7 @@ export class AssistantMessagesController {
   @ApiAssistantResponse(200, MessagePageSchema, X.messagePage, 'One page of messages')
   @ApiListErrors()
   @ApiConversationNotFound()
-  @ApiAssistantForbidden()
+  @ApiAssistantChatForbidden()
   @ApiAssistantUnavailable()
   list(
     @CurrentPrincipal() principal: Principal,

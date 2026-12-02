@@ -60,7 +60,7 @@ import {
 } from '../domain/confirmation-binding';
 import {
   nativeSwitchesOf,
-  scopeOrganizationPublicId,
+  ownOrganizationPublicId,
   toolAvailability,
 } from '../domain/tool-catalog';
 import { confirmationView } from '../domain/views';
@@ -87,6 +87,7 @@ import {
   ToolExecutorService,
 } from './tool-executor.service';
 import type { TurnRequest } from './turn-engine.service';
+import { assertNotOverride } from '../assistant-own-organization.guard';
 
 /** Why a confirm was refused (`assistant.confirmation_refused` metadata `reason`). */
 type RefusalReason =
@@ -165,8 +166,11 @@ export class ConfirmationService {
     scope: TenantScope,
     publicId: string,
   ): Promise<{ owner: Owner; row: ConfirmationWithRefs }> {
+    // Step AI-7a D1 (defence in depth; the route guard refuses first): never under an override,
+    // so only rows created without one (`platform_override_id` NULL) are found.
+    assertNotOverride(principal);
     const owner = ownerOf(principal, scope);
-    const row = await this.confirmations.findOwned(owner, principal.override?.id ?? null, publicId);
+    const row = await this.confirmations.findOwned(owner, null, publicId);
     if (!row) throw confirmationNotFound();
     return { owner, row };
   }
@@ -643,7 +647,7 @@ export class ConfirmationService {
   private digestInput(principal: UserPrincipal, row: ConfirmationWithRefs, stored: Stored) {
     return digestInputOf({
       confirmationId: row.publicId,
-      organizationPublicId: scopeOrganizationPublicId(principal),
+      organizationPublicId: ownOrganizationPublicId(principal),
       userPublicId: principal.userPublicId,
       sessionFamilyId: row.sessionFamilyId,
       overrideId: row.platformOverrideId,

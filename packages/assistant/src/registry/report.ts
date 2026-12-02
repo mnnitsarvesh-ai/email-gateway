@@ -31,6 +31,7 @@ const CONFIRM_CLASSES: readonly ToolConfirm[] = [
 export const CAPABILITY_REPORT_PREAMBLE: readonly string[] = [
   '## What chat can and cannot do',
   '',
+  '- **Own organization only.** Every chat tool acts only on the signed-in user’s own organization, for every role, platform staff and super administrators included: the assistant cannot see, list, compare or change another organization’s data, and an organization id other than the user’s own is refused before any request. The assistant is unavailable during a platform override (the portal pages keep working). Platform staff keep the platform-global reads listed below (dead-letter queue depth and the platform threat-intelligence catalogue, its sources and sync runs) and the platform catalogue writes; operations on other organizations are portal only (ADR-0111).',
   '- **Same permissions as the portal.** Every chat tool is one API operation (or one of the native report tools) run as the signed-in user, through the same authentication, permission, tenant-scope, rate-limit and audit pipeline as the portal. The assistant sees only the tools the user may call; a call outside them is refused by the server.',
   '- **Writes only after the user confirms them.** The model can only propose a change: every write shows a confirmation card with its impact and runs only when the user confirms it there. High-risk changes (and changes that weaken security or compliance controls) also need the user to re-authenticate in the card. Nothing is confirmed by typing in chat.',
   '- **Critical actions are portal only.** Operations classified `critical` (for example organization deletion, legal-hold release, record disposal, archive key rotation) are never chat tools; the chat links to the portal page.',
@@ -142,6 +143,11 @@ export function renderCapabilityReport(build: RegistryBuild): string {
   const operations = build.tools.length + build.notApplicable.length;
   const critical = build.notApplicable.filter((op) => op.risk === 'critical');
   const nativeEnabled = NATIVE_TOOLS.filter((tool) => tool.enabled);
+  const platformGlobal = build.tools.filter(
+    (tool) => tool.enabled && tool.orgScope === 'platform_global',
+  );
+  const statusCount = (status: OperationTool['status']): number =>
+    tools.filter((tool) => tool.status === status).length;
   const modules = [
     ...new Set([...tools.map((t) => t.module), ...build.notApplicable.map((op) => op.module)]),
   ].sort((a, b) => a.localeCompare(b, 'en'));
@@ -158,6 +164,8 @@ export function renderCapabilityReport(build: RegistryBuild): string {
     '',
     `- API operations: ${operations}; chat tools ${build.tools.length} from OpenAPI operations plus ${NATIVE_TOOLS.length} native tools; not applicable ${build.notApplicable.length}.`,
     ...toolLines(totals),
+    `- By status (chat tools incl. native): IMPLEMENTED ${statusCount('IMPLEMENTED')}, PARTIALLY_IMPLEMENTED ${statusCount('PARTIALLY_IMPLEMENTED')}, MISSING ${statusCount('MISSING')}; NOT_APPLICABLE ${build.notApplicable.length}.`,
+    `- Organization scope: ${totals.enabled - platformGlobal.length} enabled tools act on the own organization only; ${platformGlobal.length} platform-global tools (platform staff only, no organization data): ${platformGlobal.map((tool) => `\`${tool.name}\``).join(', ')}.`,
     `- Native assistant tools: ${NATIVE_TOOLS.length} (enabled ${nativeEnabled.length}): ${NATIVE_TOOLS.map((tool) => `\`${tool.name}\``).join(', ')}.`,
     `- Not applicable by reason: ${groupByReason(build.notApplicable)
       .map(([reason, ops]) => `${reason} ${ops.length}`)

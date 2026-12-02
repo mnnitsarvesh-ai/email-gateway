@@ -3,7 +3,11 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { Inject, Injectable, Logger, type OnModuleDestroy, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
-import { API_PREFIX, type OperationTool } from '@email-gateway/assistant';
+import {
+  API_PREFIX,
+  ASSISTANT_LOOPBACK_HEADER,
+  type OperationTool,
+} from '@email-gateway/assistant';
 import { API_CONFIG } from '../../../api-config.token';
 import {
   type AssistantConfig,
@@ -17,12 +21,15 @@ import { READ_PRIMARY_HEADER, readPrimaryToken } from './read-primary';
  * The loopback client of the assistant (step AI-1 D2, ADR-0091): a tool is executed by sending the
  * same HTTP request the portal would send to the api's own `/api/v1` pipeline (guards, RBAC,
  * tenant scope, MFA, rate limits, validation, masking, audit), with the turn request's own
- * credential. Nothing in the api trusts a header from here.
+ * credential. Nothing in the api trusts a header from here to grant anything.
  *
  * Headers are exactly: `authorization` (the incoming request's, verbatim), `x-correlation-id`
  * (`<turn correlation>.<seq>`), `x-eg-client-ip` + `x-eg-forwarder-token` (only when
  * API_TRUSTED_FORWARDER_TOKEN is set and the client IP is known), `accept: application/json`,
- * `user-agent: eg-assistant/1`, `x-eg-assistant-execution` (informational), for a confirmed
+ * `user-agent: eg-assistant/1`, `x-eg-assistant-loopback: 1` on every call (step AI-7a D2,
+ * ADR-0111: a restriction-only marker; the api's `AuthGuard` refuses the call under a platform
+ * override and otherwise removes the cross-organization permissions from the principal),
+ * `x-eg-assistant-execution` (informational), for a confirmed
  * write of an operation with `required`/`legacy` idempotency `idempotency-key` (the confirmation
  * public id, step AI-2 D2 step 13), for a precondition read of a confirmation (GET only)
  * `x-eg-assistant-read-primary` (a server token derived from AUTH_TOKEN_PEPPER; the route then
@@ -103,6 +110,8 @@ export function buildLoopbackHeaders(
     'x-correlation-id': call.correlationId,
     accept: 'application/json',
     'user-agent': LOOPBACK_USER_AGENT,
+    // Step AI-7a D2: always, including internal context reads (`executionId: null`).
+    [ASSISTANT_LOOPBACK_HEADER]: '1',
   };
   if (forwarderToken && call.clientIp) {
     headers['x-eg-client-ip'] = call.clientIp;

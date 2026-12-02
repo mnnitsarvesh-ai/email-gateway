@@ -18,12 +18,14 @@
  *   webhooks update (a rename is low; `url` escalates to high; `expectedRowVersion` injected),
  *   test (a low write: a `test` delivery is queued), delivery replay and range replay (medium,
  *   required idempotency), delete (high, `Idempotency-Key` = the confirmation id).
- * - As a platform `super_admin` through `DirectExecutor` + `DirectConfirmer` (the executor and
- *   the confirm service called directly, storing under a synthetic organization; a turn of a
- *   platform user would need the assistant enabled in the platform organization, which the suites
- *   never change), always naming an `it-*` organization: create (medium; with `initialAdmin`
- *   high), cancel a pending deletion, feature override / reset (selected-item precondition;
- *   `ai_assistant` is `denied_guard`), limit override / reset.
+ * - Step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md D3, D5, ADR-0111): as a platform
+ *   `super_admin` through `DirectExecutor` (the executor called directly, storing under a
+ *   synthetic organization; a turn of a platform user would need the assistant enabled in the
+ *   platform organization, which the suites never change), the organization catalog writes
+ *   (create, deletion cancel, feature and limit override / reset) are cross-organization and
+ *   `denied_not_applicable` (`assistant_foreign_organization`) with no request and no change, and
+ *   `organizations_update` naming another organization is refused (`denied_permission`, same
+ *   code) before any request. The routes themselves are proven by organizations.test.ts.
  *
  * The live webhook-worker (when the apps profile runs) is paused while the webhook writes run,
  * so the queued test and replay deliveries are never sent; endpoints are `.test` names.
@@ -34,13 +36,7 @@
 // @covers post /api/v1/assistant/confirmations/:confirmationId/confirm
 // @covers put /api/v1/notifications/preferences
 // @covers put /api/v1/notifications/settings
-// @covers post /api/v1/organizations
 // @covers put /api/v1/organizations/:id
-// @covers post /api/v1/organizations/:id/deletion/cancel
-// @covers put /api/v1/organizations/:id/features/:featureKey
-// @covers delete /api/v1/organizations/:id/features/:featureKey
-// @covers put /api/v1/organizations/:id/limits/:limitKey
-// @covers delete /api/v1/organizations/:id/limits/:limitKey
 // @covers put /api/v1/organizations/:id/settings
 // @covers put /api/v1/scan-settings/:engine
 // @covers delete /api/v1/scan-settings/:engine
@@ -55,7 +51,6 @@ import { PLANS } from '@email-gateway/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { IntegrationApp } from './support/app';
 import {
-  actionsByCorrelation,
   auditByCorrelation,
   call,
   type ChatWrite,
@@ -63,11 +58,9 @@ import {
   confirmationRow,
   createAssistantApp,
   credentialKeys,
-  type DirectAnswer,
   directPlatform,
   type DirectPlatform,
   enableAssistant,
-  executionRow,
   member,
   type Member,
   platformMember,
@@ -495,196 +488,117 @@ describe('webhooks through chat (5 writes)', () => {
   });
 });
 
-describe('platform organization tools through DirectExecutor + DirectConfirmer (8 writes)', () => {
+describe('step AI-7a: organization catalog writes of a platform user are not applicable (D3, D5)', () => {
   let platform: DirectPlatform;
   let target: FixtureOrganization;
 
-  /** A confirmed platform write: executed with this status; returns its audit actions. */
-  async function platformExecuted(answer: DirectAnswer, httpStatus: number): Promise<string[]> {
-    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-    expect(answer.body.confirmation).toMatchObject({
-      status: 'executed',
-      result: { httpStatus, error: null },
-    });
-    expect(answer.body.execution).toMatchObject({ status: 'succeeded', httpStatus });
-    const row = await executionRow(ctx, answer.body.execution.id as string);
-    return actionsByCorrelation(ctx, row.correlationId);
-  }
-
-  const featureRow = (key: string) =>
-    ctx.prisma.organizationFeature.findUniqueOrThrow({
-      where: { organizationId_featureKey: { organizationId: target.id, featureKey: key } },
-    });
-  const limitRow = (key: string) =>
-    ctx.prisma.organizationLimit.findUniqueOrThrow({
-      where: { organizationId_limitKey: { organizationId: target.id, limitKey: key } },
-    });
+  const FOREIGN_MESSAGE =
+    'The assistant works only with your own organization; it cannot read or change another organization.';
 
   beforeAll(async () => {
-    // Proposals of the platform user are stored under `org` (an it-* organization whose
-    // assistant is on); the writes name `target`, another it-* organization.
+    // Executions of the platform user are stored under `org` (an it-* organization whose
+    // assistant is on); the calls name `target`, another it-* organization.
     platform = await directPlatform(ctx, fx, org);
-    target = await fx.createOrganization();
+    target = await fx.createOrganization({ status: 'suspended' });
   });
 
-  it('organizations_create (medium): an it-* organization; with initialAdmin it is high', async () => {
+  it('create, deletion cancel and feature / limit override and reset: denied_not_applicable, nothing sent or changed', async () => {
     const slug = `it-chat-${uniqueSuffix()}`;
-    const pending = await platform.propose('organizations_create', {
-      body: {
-        name: `Chat created ${slug}`,
-        slug,
-        planCode: 'standard',
-        deploymentMode: 'saas',
-        dataRegion: 'ap-south-1',
-      },
+    const features = await ctx.prisma.organizationFeature.findMany({
+      where: { organizationId: target.id },
+      orderBy: { featureKey: 'asc' },
     });
-    expect(pending.confirmation).toMatchObject({ risk: 'medium', requiresReauth: false });
-    const answer = await platform.confirm(pending);
-    const actions = await platformExecuted(answer, 201);
-    const created = await ctx.prisma.organization.findUniqueOrThrow({ where: { slug } });
-    fx.trackOrganization(created.id);
-    expect(created.kind).toBe('customer');
-    expect(actions).toContain('organization.created');
-
-    const owned = `it-chat-${uniqueSuffix()}`;
-    const ownerEmail = `owner-${uniqueSuffix()}@example.test`;
-    const withAdmin = await platform.propose('organizations_create', {
-      body: {
-        name: `Chat created ${owned}`,
-        slug: owned,
-        planCode: 'standard',
-        deploymentMode: 'saas',
-        dataRegion: 'ap-south-1',
-        initialAdmin: { email: ownerEmail, displayName: 'Chat Owner' },
-      },
+    const limits = await ctx.prisma.organizationLimit.findMany({
+      where: { organizationId: target.id },
+      orderBy: { limitKey: 'asc' },
     });
-    expect(withAdmin.confirmation).toMatchObject({ risk: 'high', requiresReauth: true });
-    expect(withAdmin.confirmation.summary!.warnings).toContain(
-      'Invites an administrator with full access to the new organization.',
-    );
-    // The platform session's first high confirm without re-authentication: refused, nothing
-    // created; the confirmation stays pending.
-    const refused = await platform.confirm(withAdmin, { reauth: false });
-    expect(refused.status).toBe(401);
-    expect(refused.body.code).toBe('assistant_reauth_required');
-    expect(await ctx.prisma.organization.count({ where: { slug: owned } })).toBe(0);
-    await platformExecuted(await platform.confirm(withAdmin), 201);
-    const ownedRow = await ctx.prisma.organization.findUniqueOrThrow({ where: { slug: owned } });
-    fx.trackOrganization(ownedRow.id);
-    expect(
-      await ctx.prisma.user.findFirstOrThrow({
-        where: { organizationId: ownedRow.id, email: ownerEmail },
-      }),
-    ).toMatchObject({ status: 'invited' });
-  });
-
-  it('organization_configuration_override_feature / reset_feature (high, selected item)', async () => {
-    const before = await featureRow('dlp');
-    const override = await platform.propose('organization_configuration_override_feature', {
-      id: target.publicId,
-      featureKey: 'dlp',
-      body: { enabled: !before.enabled },
-    });
-    expect(override.confirmation).toMatchObject({ risk: 'high', requiresReauth: true });
-    const overridden = await platformExecuted(await platform.confirm(override), 200);
-    expect(overridden).toContain('organization.feature_overridden');
-    expect(await featureRow('dlp')).toMatchObject({ enabled: !before.enabled, source: 'override' });
-
-    const reset = await platform.propose('organization_configuration_reset_feature', {
-      id: target.publicId,
-      featureKey: 'dlp',
-    });
-    const resetActions = await platformExecuted(await platform.confirm(reset), 204);
-    expect(resetActions).toContain('organization.feature_reset');
-    expect(await featureRow('dlp')).toMatchObject({ enabled: before.enabled, source: 'plan' });
-  });
-
-  it('the assistant’s own feature is denied_guard (A3-4), before any request', async () => {
-    const before = await featureRow('ai_assistant');
     const recorder = recordLoopback(ctx);
     try {
       for (const [tool, args] of [
         [
-          'organization_configuration_override_feature',
-          { id: target.publicId, featureKey: 'ai_assistant', body: { enabled: true } },
+          'organizations_create',
+          {
+            body: {
+              name: `Chat created ${slug}`,
+              slug,
+              planCode: standard.code,
+              deploymentMode: 'saas',
+              dataRegion: 'ap-south-1',
+            },
+          },
         ],
+        ['organization_deletion_cancel', { id: target.publicId, body: { reason: 'Stays' } }],
         [
-          'organization_configuration_reset_feature',
-          { id: target.publicId, featureKey: 'ai_assistant' },
+          'organization_configuration_override_feature',
+          { id: target.publicId, featureKey: 'dlp', body: { enabled: true } },
         ],
+        ['organization_configuration_reset_feature', { id: target.publicId, featureKey: 'dlp' }],
+        [
+          'organization_configuration_override_limit',
+          { id: target.publicId, limitKey: 'max_users', body: { value: 7 } },
+        ],
+        ['organization_configuration_reset_limit', { id: target.publicId, limitKey: 'max_users' }],
       ] as const) {
         const outcome = await platform.executor.execute(tool, { ...args });
         expect(outcome, tool).toMatchObject({
-          decision: 'denied_guard',
+          decision: 'denied_not_applicable',
           status: 'refused',
+          errorCode: 'assistant_foreign_organization',
           confirmation: null,
+          denialMessage: FOREIGN_MESSAGE,
         });
         expect(outcome.envelope).toMatchObject({
           status: 'denied',
-          message:
-            'The assistant cannot turn itself on or off for an organization. Use the Organizations page in the portal.',
+          code: 'assistant_foreign_organization',
+          message: FOREIGN_MESSAGE,
         });
       }
     } finally {
       recorder.restore();
     }
     expect(recorder.calls).toEqual([]);
-    expect(await featureRow('ai_assistant')).toEqual(before);
-  });
-
-  it('organization_configuration_override_limit / reset_limit (high, selected item)', async () => {
-    const override = await platform.propose('organization_configuration_override_limit', {
-      id: target.publicId,
-      limitKey: 'max_users',
-      body: { value: 7 },
-    });
-    expect(override.confirmation.risk).toBe('high');
-    expect(await platformExecuted(await platform.confirm(override), 200)).toContain(
-      'organization.limit_overridden',
-    );
-    expect(await limitRow('max_users')).toMatchObject({ limitValue: 7n, source: 'override' });
-
-    const reset = await platform.propose('organization_configuration_reset_limit', {
-      id: target.publicId,
-      limitKey: 'max_users',
-    });
-    expect(await platformExecuted(await platform.confirm(reset), 204)).toContain(
-      'organization.limit_reset',
-    );
-    expect(await limitRow('max_users')).toMatchObject({
-      limitValue: BigInt(standard.limits.max_users),
-      source: 'plan',
-    });
-  });
-
-  it('organization_deletion_cancel (medium): a pending deletion of an it-* organization', async () => {
-    const doomed = await fx.createOrganization({ status: 'suspended' });
-    const requested = await call(
-      ctx,
-      platform.member.headers,
-      'post',
-      `/api/v1/organizations/${doomed.publicId}/deletion`,
-      { reason: 'Offboarding in the chat suite', confirmSlug: doomed.slug },
-    ).set(idem());
-    expect(requested.status, JSON.stringify(requested.body)).toBe(200);
-    expect(requested.body.state).toBe('pending_deletion');
-
-    const pending = await platform.propose('organization_deletion_cancel', {
-      id: doomed.publicId,
-      body: { reason: 'Customer stays' },
-    });
-    expect(pending.confirmation).toMatchObject({ risk: 'medium', requiresReauth: false });
-    const actions = await platformExecuted(await platform.confirm(pending), 200);
-    expect(actions).toContain('organization.deletion_cancelled');
+    expect(await ctx.prisma.organization.count({ where: { slug } })).toBe(0);
     expect(
-      await ctx.prisma.organization.findUniqueOrThrow({ where: { id: doomed.id } }),
-    ).toMatchObject({ status: 'suspended', deletionRequestedAt: null, deletedAt: null });
+      await ctx.prisma.organizationFeature.findMany({
+        where: { organizationId: target.id },
+        orderBy: { featureKey: 'asc' },
+      }),
+    ).toEqual(features);
+    expect(
+      await ctx.prisma.organizationLimit.findMany({
+        where: { organizationId: target.id },
+        orderBy: { limitKey: 'asc' },
+      }),
+    ).toEqual(limits);
+    expect(
+      await ctx.prisma.aiChatActionConfirmation.count({
+        where: { organizationId: org.id, userId: platform.member.user.id },
+      }),
+    ).toBe(0);
   });
 
-  it('a platform-only write without an organization id is denied_schema (no binding)', async () => {
-    const outcome = await platform.executor.execute('organization_deletion_cancel', {
-      body: { reason: 'No organization named' },
+  it('organizations_update naming another organization is refused before any request', async () => {
+    const before = await ctx.prisma.organization.findUniqueOrThrow({ where: { id: target.id } });
+    const recorder = recordLoopback(ctx);
+    let outcome;
+    try {
+      outcome = await platform.executor.execute('organizations_update', {
+        id: target.publicId,
+        body: { name: 'Renamed by the assistant' },
+      });
+    } finally {
+      recorder.restore();
+    }
+    expect(outcome).toMatchObject({
+      decision: 'denied_permission',
+      status: 'refused',
+      errorCode: 'assistant_foreign_organization',
+      confirmation: null,
+      denialMessage: FOREIGN_MESSAGE,
     });
-    expect(outcome).toMatchObject({ decision: 'denied_schema', status: 'refused' });
+    expect(recorder.calls).toEqual([]);
+    expect(
+      (await ctx.prisma.organization.findUniqueOrThrow({ where: { id: target.id } })).name,
+    ).toBe(before.name);
   });
 });

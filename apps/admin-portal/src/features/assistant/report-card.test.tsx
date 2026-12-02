@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiErrorJson, expectNoAxeViolations, mockApi, okJson, renderWithProviders } from '@/test';
 import { gateForPath } from '@/lib/navigation';
 import { safePortalHref } from './portal-routes';
@@ -16,7 +16,9 @@ import {
   REPORT_EXECUTION_ID,
   REPORT_HTML,
   REPORT_ID,
+  STATUS_AVAILABLE,
   reportDocument,
+  statusUnavailable,
 } from './test-data';
 
 /** jsdom cannot run axe inside frames; the frame's own content is checked by Playwright. */
@@ -310,6 +312,10 @@ describe('ReportCard', () => {
 });
 
 describe('ReportPage (/assistant/reports/<id>)', () => {
+  beforeEach(() => {
+    mockApi({ AssistantStatusController_get_v1: () => okJson(STATUS_AVAILABLE) });
+  });
+
   it('shows the report at full size with a way back to its conversation', async () => {
     mockApi({ AssistantReportsController_get_v1: () => okJson(reportDocument()) });
     const { container } = renderWithProviders(<ReportPage reportId={REPORT_ID} />, {
@@ -360,6 +366,26 @@ describe('ReportPage (/assistant/reports/<id>)', () => {
     ).toBeVisible();
     expect(screen.queryByTitle(REPORT_FRAME_TITLE)).toBeNull();
     expect(screen.getByRole('button', { name: 'Download HTML' })).toBeDisabled();
+    await expectNoAxeViolations(container, NO_FRAMES);
+  });
+
+  it('explains a platform override and requests no report (step AI-7a)', async () => {
+    const report = vi.fn(() => okJson(reportDocument()));
+    const status = vi.fn(() => okJson(statusUnavailable('platform_override')));
+    mockApi({
+      AssistantStatusController_get_v1: status,
+      AssistantReportsController_get_v1: report,
+    });
+    const { container } = renderWithProviders(<ReportPage reportId={REPORT_ID} />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'The AI assistant is not available during a platform override',
+      }),
+    ).toBeVisible();
+    expect(status).toHaveBeenCalled();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(report).not.toHaveBeenCalled();
+    expect(screen.queryByTitle(REPORT_FRAME_TITLE)).toBeNull();
     await expectNoAxeViolations(container, NO_FRAMES);
   });
 

@@ -241,6 +241,11 @@ export type AssistantStreamEventType = AssistantStreamEvent['type'];
 
 /** REST documents from the generated client. */
 export type AssistantStatus = SuccessBody<'AssistantStatusController_get_v1'>;
+/**
+ * Why the assistant is not available. Step AI-7a (D1, ADR-0111): `platform_override` while the
+ * session has an active platform override (the assistant works only with the caller's own
+ * organization); generated from the OpenAPI status reason enum.
+ */
 export type AssistantUnavailableReason = NonNullable<AssistantStatus['reason']>;
 export type AssistantSettings = SuccessBody<'AssistantSettingsController_get_v1'>;
 export type AssistantUsage = SuccessBody<'AssistantUsageController_get_v1'>;

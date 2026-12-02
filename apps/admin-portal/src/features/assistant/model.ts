@@ -15,6 +15,13 @@ export function unavailableExplanation(
   reason: AssistantUnavailableReason | undefined,
 ): UnavailableExplanation {
   switch (reason) {
+    case 'platform_override':
+      return {
+        title: 'The AI assistant is not available during a platform override',
+        description:
+          "The assistant works only with your own organization's data. End the override to use it; the portal pages keep working.",
+        settingsLink: false,
+      };
     case 'platform_disabled':
       return {
         title: 'The AI assistant is not enabled on this platform',
@@ -107,6 +114,10 @@ export function turnErrorText(code: string, fallback?: string): string {
     case 'assistant_not_enabled':
     case 'assistant_tenant_disabled':
       return 'The AI assistant is not available for your organization.';
+    case 'assistant_own_organization_only':
+      return "The AI assistant works only with your own organization's data and is not available during a platform override.";
+    case 'assistant_foreign_organization':
+      return 'The assistant works only with your own organization.';
     case 'assistant_turn_in_progress':
       return 'An answer is still running in this conversation. Wait for it or cancel it.';
     case 'rate_limited':

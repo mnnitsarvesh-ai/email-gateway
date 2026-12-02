@@ -231,15 +231,6 @@ const QUERY_ROW_VERSION: CasInjection = { in: 'query', field: 'expectedRowVersio
 
 /** I12: no change of the caller's own account, roles, status, MFA or sessions through chat. */
 const NOT_SELF: readonly ProposalGuard[] = [{ kind: 'not_self_user', arg: 'id' }];
-/** A3-4: the assistant cannot turn itself on or off. */
-const NOT_ASSISTANT_FEATURE: readonly ProposalGuard[] = [
-  {
-    kind: 'deny_values',
-    arg: 'featureKey',
-    values: ['ai_assistant'],
-    message: 'assistant_feature',
-  },
-];
 const ASSISTANT_CONFIGURE = ['assistant:configure'] as const;
 
 const user = (
@@ -293,20 +284,6 @@ const DESTINATION_DISPLAY = [
   'servers[].priority',
 ] as const;
 
-const feature = (): SinglePrecondition => ({
-  kind: 'single',
-  tool: 'organization_configuration_list_features',
-  params: { id: 'id' },
-  select: { array: 'data', field: 'key', arg: 'featureKey', required: false },
-  stateFields: ['enabled', 'config', 'source'],
-});
-const limit = (): SinglePrecondition => ({
-  kind: 'single',
-  tool: 'organization_configuration_list_limits',
-  params: { id: 'id' },
-  select: { array: 'data', field: 'key', arg: 'limitKey', required: false },
-  stateFields: ['value', 'source'],
-});
 const scanEngine = (): SinglePrecondition => ({
   kind: 'single',
   tool: 'scan_settings_list',
@@ -349,7 +326,6 @@ export const ESCALATION_WARNINGS = {
   smtpNetworks: 'Changes which networks may relay mail through the gateway.',
   smtpTls: 'Allows sessions without TLS on this connector.',
   webhookUrl: "Sends this webhook's event data to a new address.",
-  initialAdmin: 'Invites an administrator with full access to the new organization.',
   planCode: "Changes the plan, and with it the organization's features and limits.",
   mfaOff: 'Users of the organization will no longer have to use MFA.',
   notificationEmail: 'Organization notifications go to a new address.',
@@ -718,9 +694,10 @@ const mailFlow = (): SinglePrecondition =>
   );
 
 /**
- * The 168 enabled writes: the 31 of step AI-2 (design 29 D4), the 47 of step AI-3 (design 30
- * D6), the native report_send_email of step AI-R (design 31 D5), the 64 of step AI-4 (design
- * 32 D5) and the 25 of step AI-5 (design 33 D6). Field names checked against
+ * The writes of steps AI-2 to AI-5: the 31 of step AI-2 (design 29 D4), the 41 of step AI-3
+ * (design 30 D6), the native report_send_email of step AI-R (design 31 D5), the 60 of step AI-4
+ * (design 32 D5) and the 25 of step AI-5 (design 33 D6); step AI-7a (ADR-0111) removed the ten
+ * writes on other organizations (crossOrganization, portal only). Field names checked against
  * docs/api/openapi.json (request and response schemas; the
  * package tests resolve every state, row-version, display and select path).
  */
@@ -1002,7 +979,7 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
     },
   },
 
-  // ===== step AI-3 (47) =====
+  // ===== step AI-3 (41) =====
   // --- users (9) ---
   { operationId: 'UsersController_invite_v1', precondition: null },
   {
@@ -1189,18 +1166,8 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
     },
     inject: { in: 'body', field: 'expectedRowVersion', min: 0 },
   },
-  // --- organizations (8) ---
-  {
-    operationId: 'OrganizationsController_create_v1',
-    precondition: null,
-    escalate: [
-      {
-        when: { present: 'body.initialAdmin' },
-        risk: 'high',
-        warning: ESCALATION_WARNINGS.initialAdmin,
-      },
-    ],
-  },
+  // --- organizations (2; step AI-7a: the platform catalog writes on other organizations are
+  // crossOrganization, portal only) ---
   {
     operationId: 'OrganizationsController_update_v1',
     precondition: {
@@ -1214,28 +1181,6 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
       { when: { present: 'body.planCode' }, risk: 'high', warning: ESCALATION_WARNINGS.planCode },
     ],
   },
-  {
-    operationId: 'OrganizationDeletionController_cancel_v1',
-    precondition: {
-      kind: 'single',
-      tool: 'organization_deletion_get',
-      params: { id: 'id' },
-      stateFields: ['state', 'cancellable', 'requestedAt'],
-      displayFields: ['status', 'purgeAfter'],
-    },
-  },
-  {
-    operationId: 'OrganizationConfigurationController_overrideFeature_v1',
-    precondition: feature(),
-    guards: NOT_ASSISTANT_FEATURE,
-  },
-  {
-    operationId: 'OrganizationConfigurationController_resetFeature_v1',
-    precondition: feature(),
-    guards: NOT_ASSISTANT_FEATURE,
-  },
-  { operationId: 'OrganizationConfigurationController_overrideLimit_v1', precondition: limit() },
-  { operationId: 'OrganizationConfigurationController_resetLimit_v1', precondition: limit() },
   {
     operationId: 'OrganizationConfigurationController_updateSettings_v1',
     precondition: {
@@ -1327,7 +1272,7 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
     operationId: 'WebhookDeliveriesController_createReplay_v1',
     precondition: webhook(['status']),
   },
-  // ===== step AI-4 (64) =====
+  // ===== step AI-4 (60) =====
   // --- ATO accounts (6) ---
   {
     operationId: 'AtoAccountsController_update_v1',
@@ -1671,29 +1616,8 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
     precondition: riskProfile(),
     inject: BODY_PROFILE_VERSION,
   },
-  // --- platform operations (8; platform users without an override only) ---
-  { operationId: 'AttachmentRescansController_request_v1', precondition: null },
-  {
-    operationId: 'AttachmentRescansController_cancel_v1',
-    precondition: {
-      kind: 'single',
-      tool: 'attachment_rescans_get',
-      params: { jobId: 'jobId' },
-      stateFields: ['status'],
-      displayFields: [
-        'status',
-        'windowStart',
-        'windowEnd',
-        'organizationId',
-        'maxMessages',
-        'selectedCount',
-      ],
-    },
-  },
-  // The stats read is a queue summary without a stable state: the impact is from the arguments.
-  { operationId: 'DeadLettersController_replay_v1', precondition: null },
-  // A platform principal reads no tenant message without an override.
-  { operationId: 'ScanTrainingController_train_v1', precondition: null },
+  // --- platform threat catalogue (4; platform staff, platform-global: step AI-7a removed
+  // attachment rescans, dead-letter replay and scan training, which act on other organizations) ---
   { operationId: 'ThreatHashesController_add_v1', precondition: null },
   {
     operationId: 'ThreatHashesController_remove_v1',

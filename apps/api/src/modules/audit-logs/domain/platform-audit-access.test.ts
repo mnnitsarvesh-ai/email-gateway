@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { narrowForAssistant } from '../../../auth-contracts/assistant-origin';
 import type { ApiKeyPrincipal, UserPrincipal } from '../../../auth-contracts/principal';
 import { scopeFromPrincipal } from '../../../auth-contracts/tenant-scope';
 import { CodedForbiddenException } from '../../../http/coded-exception';
@@ -21,6 +22,14 @@ const platformUser = (overrides: Partial<UserPrincipal> = {}): UserPrincipal => 
 const check = (p: UserPrincipal | ApiKeyPrincipal) => platformAuditDenial(p, scopeFromPrincipal(p));
 
 describe('platform audit access (step 6.1 D7)', () => {
+  it('refuses assistant-originated requests (step AI-7a D2)', () => {
+    const p = narrowForAssistant(platformUser());
+    expect(check(p)).toBe('assistant');
+    expect(() => assertPlatformAuditAccess(p, scopeFromPrincipal(p))).toThrow(
+      CodedForbiddenException,
+    );
+  });
+
   it('allows an MFA session of a platform user with platform:operations and audit:read', () => {
     const p = platformUser();
     expect(check(p)).toBeNull();

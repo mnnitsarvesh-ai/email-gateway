@@ -35,11 +35,6 @@ describe('conditional risk escalation (design 30 D4)', () => {
     expect(table).toEqual([
       ['UsersController_update_v1', '↑ high when body.email', ESCALATION_WARNINGS.userEmail],
       [
-        'OrganizationsController_create_v1',
-        '↑ high when body.initialAdmin',
-        ESCALATION_WARNINGS.initialAdmin,
-      ],
-      [
         'OrganizationsController_update_v1',
         '↑ high when body.planCode',
         ESCALATION_WARNINGS.planCode,
@@ -72,7 +67,6 @@ describe('conditional risk escalation (design 30 D4)', () => {
       smtpNetworks: 'Changes which networks may relay mail through the gateway.',
       smtpTls: 'Allows sessions without TLS on this connector.',
       webhookUrl: "Sends this webhook's event data to a new address.",
-      initialAdmin: 'Invites an administrator with full access to the new organization.',
       planCode: "Changes the plan, and with it the organization's features and limits.",
       mfaOff: 'Users of the organization will no longer have to use MFA.',
       notificationEmail: 'Organization notifications go to a new address.',
@@ -108,10 +102,8 @@ describe('conditional risk escalation (design 30 D4)', () => {
     expect(
       risk('webhooks_update', { webhookId: id, body: { name: 'n', expectedRowVersion: 1 } }).risk,
     ).toBe('low');
-    expect(risk('organizations_create', { body: { initialAdmin: { email: 'a' } } }).risk).toBe(
-      'high',
-    );
-    expect(risk('organizations_create', { body: { name: 'n' } }).risk).toBe('medium');
+    // Step AI-7a: organizations_create is crossOrganization (portal only), no longer a tool.
+    expect(findTool('organizations_create')).toBeUndefined();
     expect(risk('organizations_update', { id, body: { name: 'n', planCode: 'p' } }).risk).toBe(
       'high',
     );

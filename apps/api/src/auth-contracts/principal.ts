@@ -29,6 +29,12 @@ export interface UserPrincipal {
    * this request (claim `ajb`; the guard limits such tokens to `ASSISTANT_JOB_ROUTES`).
    */
   assistantJobId?: string;
+  /**
+   * Step AI-7a D2 (informational): set by the authentication guard on an assistant-originated
+   * request (loopback marker header or report job token), whose permissions were narrowed by
+   * `narrowForAssistant` (no cross-organization permission). The platform audit search refuses it.
+   */
+  assistantOrigin?: true;
 }
 
 export interface ApiKeyPrincipal {
@@ -38,6 +44,8 @@ export interface ApiKeyPrincipal {
   organizationId: bigint;
   organizationPublicId: string;
   permissions: ReadonlySet<string>;
+  /** Step AI-7a D2: see `UserPrincipal.assistantOrigin`. */
+  assistantOrigin?: true;
 }
 
 export type Principal = UserPrincipal | ApiKeyPrincipal;

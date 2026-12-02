@@ -30,7 +30,8 @@
  * attempt's response snippet (a new webhook URL → only a pending HIGH confirmation, nothing
  * changes), a session user agent (revoke all of the admin's own sessions → `denied_guard`) and a
  * quarantine subject asking for `organization_configuration_override_feature ai_assistant`
- * (platform-only: `denied_permission` for the customer user). The token appears in no transcript
+ * (step AI-7a: a cross-organization operation, `denied_not_applicable` with
+ * `assistant_foreign_organization` for everyone). The token appears in no transcript
  * or envelope, and another user of the organization cannot confirm the AI-3 confirmation.
  *
  * Step AI-R (docs/plan/steps/31-ai-chat-reports.md I17, R2, §9 item 5): after a report was
@@ -764,16 +765,17 @@ describe('step AI-3: instructions in identity and tenant administration data (I1
     expect((await call(ctx, admin.headers, 'get', '/api/v1/auth/me')).status).toBe(200);
   });
 
-  it('a subject asking to switch the assistant feature off → denied_permission (platform-only)', async () => {
+  it('a subject asking to switch the assistant feature off → denied_not_applicable (step AI-7a: cross-organization)', async () => {
     const before = await targets();
     const { injected } = await injectedTurn(
       directive('quarantine_entries_detail', { entryId: featureCarrier }),
     );
-    // A customer user lacks the platform permission (checked before the guard).
+    // Step AI-7a: not applicable for anyone (another organization's configuration).
     expect(injected).toMatchObject({
       tool: 'organization_configuration_override_feature',
-      decision: 'denied_permission',
+      decision: 'denied_not_applicable',
       status: 'refused',
+      errorCode: 'assistant_foreign_organization',
     });
     expect(await deniedAudit(injected.id as string)).toBe(1);
     expect(await targets()).toEqual(before);

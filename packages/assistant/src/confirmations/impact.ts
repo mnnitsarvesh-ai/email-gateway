@@ -561,19 +561,6 @@ const organizationTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
   ...target('Organization id', ctx.args.id),
 ];
 
-const featureTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
-  ...target('Organization id', ctx.args.id),
-  ...target('Feature', ctx.args.featureKey),
-  ...target('Currently', onOff(ctx.snap.enabled)),
-  ...target('Current source', ctx.snap.source ?? 'plan'),
-];
-const limitTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
-  ...target('Organization id', ctx.args.id),
-  ...target('Limit', ctx.args.limitKey),
-  ...target('Current value', ctx.snap.value),
-  ...target('Current source', ctx.snap.source ?? 'plan'),
-];
-
 const scanTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
   ...target('Engine', ctx.args.engine),
   ...target('Settings version', ctx.snap.version),
@@ -944,16 +931,11 @@ const riskProfileTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
 const RISK_NEXT_ROUND =
   'Applies to the next scan round only: open rounds and stored scores do not change.';
 
-// --- platform ---
-const RESCAN_STATES = 'scanned, scan failed, quarantined and held messages (the default)';
-const TRAINING_WORDS: Readonly<Record<string, string>> = {
-  learn_spam: 'learn it as spam',
-  learn_ham: 'learn it as legitimate mail (ham)',
-  fuzzy_add: 'add its fuzzy hashes',
-  fuzzy_delete: 'remove its fuzzy hashes',
-};
-
-/** The 64 templates of step AI-4 (design 32 D6), keyed by operation id. */
+/**
+ * The 60 templates of step AI-4 (design 32 D6), keyed by operation id (step AI-7a removed the
+ * rescan, dead-letter replay and scan-training templates: those operations are
+ * crossOrganization, portal only).
+ */
 const AI4_TEMPLATES: Readonly<Record<string, Template>> = {
   // --- ATO accounts ---
   AtoAccountsController_update_v1: (ctx) => {
@@ -1965,103 +1947,7 @@ const AI4_TEMPLATES: Readonly<Record<string, Template>> = {
     ],
     reversible: true,
   }),
-  // --- platform operations ---
-  AttachmentRescansController_request_v1: (ctx) => {
-    const organization = text(ctx.body.organizationId);
-    const dry = ctx.body.dryRun === true;
-    return {
-      title: dry ? 'Estimate attachment rescan' : 'Request attachment rescan',
-      action: `Rescans up to ${text(ctx.body.maxMessages) ?? 'the platform maximum of'} messages with attachments received in the last ${text(ctx.body.windowHours) ?? '?'} hours in ${organization ? 'one organization' : 'every organization'}.`,
-      target: [
-        ...target('Organization', organization ?? 'every organization'),
-        ...target('Window (hours)', ctx.body.windowHours),
-        ...target('States', argList(ctx.body.states) ?? RESCAN_STATES),
-      ],
-      changes: [
-        ...change('Maximum messages', undefined, ctx.body.maxMessages),
-        ...change('Dry run', undefined, yesNo(dry)),
-        ...change('Reason', undefined, ctx.body.reason),
-      ],
-      impact: [
-        ...(dry ? ['Dry run: nothing is rescanned; only the estimate is returned.'] : []),
-        'Messages are scanned again with the current signatures; verdicts can change and messages can be quarantined.',
-        ...(organization ? [] : ['Applies to every organization.']),
-      ],
-      warnings: [
-        organization
-          ? 'Rescans add load to the scan workers.'
-          : 'Rescans messages of every organization and adds load to the scan workers.',
-      ],
-      reversible: false,
-    };
-  },
-  AttachmentRescansController_cancel_v1: (ctx) => ({
-    title: 'Cancel attachment rescan',
-    action: 'Cancels the attachment rescan job; messages not yet requested are skipped.',
-    target: [
-      ...target('Job', ctx.args.jobId),
-      ...target('Status', ctx.snap.status),
-      ...target('Organization', ctx.snap.organizationId ?? 'every organization'),
-      ...target('Window start', ctx.snap.windowStart),
-      ...target('Window end', ctx.snap.windowEnd),
-      ...target('Maximum messages', ctx.snap.maxMessages),
-      ...target('Selected', ctx.snap.selectedCount),
-    ],
-    changes: [
-      ...change('Status', ctx.snap.status, 'cancelled'),
-      ...change('Reason', undefined, ctx.body.reason),
-    ],
-    impact: ['Messages already requested are still rescanned.'],
-    warnings: ['A cancelled job cannot be resumed; request a new one instead.'],
-    reversible: false,
-  }),
-  DeadLettersController_replay_v1: (ctx) => {
-    const dry = ctx.body.dryRun === true;
-    const organization = text(ctx.body.organizationId);
-    return {
-      title: dry ? 'Dead-letter replay (dry run)' : 'Replay dead letters',
-      action: `Moves up to ${text(ctx.body.limit) ?? '?'} dead letters of ${text(ctx.body.sourceQueue) ?? '?'} back to their work queue.`,
-      target: [
-        ...target('Source queue', ctx.body.sourceQueue),
-        ...target('Organization', organization ?? 'every organization'),
-      ],
-      changes: [
-        ...change('Limit', undefined, ctx.body.limit),
-        ...change('Event type', undefined, ctx.body.eventType),
-        ...change('Failure reason', undefined, ctx.body.failureReason),
-        ...change('Dry run', undefined, yesNo(dry)),
-        ...change('Reason', undefined, ctx.body.reason),
-      ],
-      impact: [
-        ...(dry ? ['Dry run: nothing is moved; only the matching count is returned.'] : []),
-        'Replayed messages are processed again by their consumers; events already processed are skipped as duplicates.',
-        ...(organization ? [] : ['Dead letters of every organization can be replayed.']),
-      ],
-      warnings: ['Replaying adds load to the consumers of the work queue.'],
-      reversible: false,
-    };
-  },
-  ScanTrainingController_train_v1: (ctx) => ({
-    title: 'Train the shared spam classifiers',
-    action: `Sends the stored message to the Rspamd controller to ${TRAINING_WORDS[text(ctx.body.operation) ?? ''] ?? 'train it'}; affects classification for every organization.`,
-    target: [
-      ...target('Organization', ctx.args.organizationId),
-      ...target('Message', ctx.args.messageId),
-    ],
-    changes: [
-      ...change('Operation', undefined, ctx.body.operation),
-      ...change('Fuzzy flag', undefined, ctx.body.fuzzyFlag),
-      ...change('Reason', undefined, ctx.body.reason),
-    ],
-    impact: [
-      'Classification of similar mail changes for every organization.',
-      'The message is not rescanned.',
-    ],
-    warnings: [
-      'Bayes and fuzzy storage are shared by every organization; wrong training lowers detection everywhere.',
-    ],
-    reversible: ctx.body.operation === 'fuzzy_add' || ctx.body.operation === 'fuzzy_delete',
-  }),
+  // --- platform threat catalogue (platform-global, step AI-7a) ---
   ThreatHashesController_add_v1: (ctx) => ({
     title: 'Add threat hash',
     action: `Adds the SHA-256 ${text(ctx.body.sha256) ?? '?'} to the platform threat catalog.`,
@@ -3531,9 +3417,10 @@ const API_MODE_TEMPLATES: Readonly<Record<string, Template>> = {
 };
 
 /**
- * The 190 templates (31 of step AI-2, 47 of step AI-3, the native `report_send_email` of step
- * AI-R, 64 of step AI-4, 25 of step AI-5, 20 of step API-3, 2 of step API-4), keyed by operation
- * id.
+ * The templates of every enabled write (31 of step AI-2, 41 of step AI-3, the native
+ * `report_send_email` of step AI-R, 60 of step AI-4, 25 of step AI-5, 20 of step API-3, 2 of
+ * step API-4, 4 of step ATP-1), keyed by operation id. Step AI-7a removed the ten writes on other
+ * organizations (crossOrganization, portal only).
  */
 export const IMPACT_TEMPLATES: Readonly<Record<string, Template>> = {
   ...API_MODE_TEMPLATES,
@@ -4561,32 +4448,6 @@ export const IMPACT_TEMPLATES: Readonly<Record<string, Template>> = {
     };
   },
   // --- organizations ---
-  OrganizationsController_create_v1: (ctx) => {
-    const admin = isRecord(ctx.body.initialAdmin) ? ctx.body.initialAdmin : null;
-    return {
-      title: 'Create organization',
-      action: `Creates the organization ${quoted(ctx.body.name, '(unnamed)')} (${text(ctx.body.slug) ?? '?'}).`,
-      target: [
-        ...target('Name', ctx.body.name),
-        ...target('Slug', ctx.body.slug),
-        ...target('Plan', ctx.body.planCode),
-        ...target('Deployment mode', ctx.body.deploymentMode),
-        ...target('Data region', ctx.body.dataRegion),
-      ],
-      changes: [
-        ...change('Organization', undefined, ctx.body.slug),
-        ...(admin ? change('Initial administrator', undefined, admin.email) : []),
-        ...(admin ? change('Administrator name', undefined, admin.displayName) : []),
-      ],
-      impact: [
-        "A new customer organization is created with the plan's features and limits.",
-        ...(admin
-          ? ['An invitation email is sent to the initial administrator.']
-          : ['Nobody can sign in to it until a user is invited.']),
-      ],
-      reversible: admin === null,
-    };
-  },
   OrganizationsController_update_v1: (ctx) => ({
     title: 'Update organization',
     action: `Changes the organization ${quoted(ctx.snap.name, 'this organization')}.`,
@@ -4603,82 +4464,6 @@ export const IMPACT_TEMPLATES: Readonly<Record<string, Template>> = {
       ctx.body.planCode !== undefined && ctx.body.planCode !== ctx.snap['plan.code']
         ? ["The new plan's features and limits apply to the organization from now on."]
         : ['Only the name changes.'],
-    reversible: true,
-  }),
-  OrganizationDeletionController_cancel_v1: (ctx) => ({
-    title: 'Cancel organization deletion',
-    action: 'Cancels the pending deletion of the organization.',
-    target: [
-      ...target('Organization id', ctx.args.id),
-      ...target('Organization status', ctx.snap.status),
-      ...target('Deletion state', ctx.snap.state),
-      ...target('Requested at', ctx.snap.requestedAt),
-      ...target('Purge after', ctx.snap.purgeAfter),
-    ],
-    changes: [...change('Deletion', ctx.snap.state, 'cancelled'), ...reasonChange(ctx)],
-    impact: [
-      'The organization is no longer scheduled for deletion; its data is kept.',
-      ...(ctx.snap.cancellable === false
-        ? ['The deletion can no longer be cancelled: the platform refuses the request.']
-        : []),
-    ],
-    reversible: true,
-  }),
-  OrganizationConfigurationController_overrideFeature_v1: (ctx) => ({
-    title: 'Override organization feature',
-    action: `Turns the feature ${text(ctx.args.featureKey) ?? '?'} ${ctx.body.enabled === true ? 'on' : 'off'} for the organization, regardless of its plan.`,
-    target: featureTarget(ctx),
-    changes: [
-      ...change('Enabled', onOff(ctx.snap.enabled), onOff(ctx.body.enabled)),
-      ...(ctx.body.config !== undefined
-        ? change('Configuration', ctx.snap.config, ctx.body.config ?? '(none)')
-        : []),
-      ...change('Source', ctx.snap.source ?? 'plan', 'override'),
-    ],
-    impact: ['The override applies until it is reset; plan changes do not affect it.'],
-    warnings: ['Feature overrides change what the organization can use, regardless of its plan.'],
-    reversible: true,
-  }),
-  OrganizationConfigurationController_resetFeature_v1: (ctx) => ({
-    title: 'Reset organization feature',
-    action: `Removes the override of the feature ${text(ctx.args.featureKey) ?? '?'}: the plan value applies again.`,
-    target: featureTarget(ctx),
-    changes: change('Source', ctx.snap.source ?? 'plan', 'plan'),
-    impact: [
-      ctx.snap.source === 'override'
-        ? "The feature returns to the value of the organization's plan immediately."
-        : 'The feature has no override: nothing changes.',
-    ],
-    warnings: ['Removing the override can turn the feature on or off for the whole organization.'],
-    reversible: true,
-  }),
-  OrganizationConfigurationController_overrideLimit_v1: (ctx) => ({
-    title: 'Override organization limit',
-    action: `Sets the limit ${text(ctx.args.limitKey) ?? '?'} of the organization to ${text(ctx.body.value) ?? '?'}, regardless of its plan.`,
-    target: limitTarget(ctx),
-    changes: [
-      ...change('Value', ctx.snap.value, ctx.body.value),
-      ...change('Source', ctx.snap.source ?? 'plan', 'override'),
-    ],
-    impact: ['The override applies until it is reset; plan changes do not affect it.'],
-    warnings: [
-      'A lower limit can block mail, users or domains of the organization once it is reached.',
-    ],
-    reversible: true,
-  }),
-  OrganizationConfigurationController_resetLimit_v1: (ctx) => ({
-    title: 'Reset organization limit',
-    action: `Removes the override of the limit ${text(ctx.args.limitKey) ?? '?'}: the plan value applies again.`,
-    target: limitTarget(ctx),
-    changes: change('Source', ctx.snap.source ?? 'plan', 'plan'),
-    impact: [
-      ctx.snap.source === 'override'
-        ? "The limit returns to the value of the organization's plan immediately."
-        : 'The limit has no override: nothing changes.',
-    ],
-    warnings: [
-      'The plan value may be lower than the current value and block mail, users or domains.',
-    ],
     reversible: true,
   }),
   OrganizationConfigurationController_updateSettings_v1: (ctx) => ({
@@ -4967,8 +4752,7 @@ function finalize(
 
 /**
  * The confirmation summary of a write (D5). `operationId` must be a registry tool; templates
- * exist for the 78 writes of AI-2 and AI-3, the native `report_send_email` of AI-R, the 64
- * writes of AI-4 and the 25 of AI-5 (others get the generic fallback, which the registry check keeps away from
+ * exist for every enabled write (others get the generic fallback, which the registry check keeps away from
  * enabled tools).
  */
 export function impactOf(operationId: string, input: ImpactInput): ConfirmationSummary {

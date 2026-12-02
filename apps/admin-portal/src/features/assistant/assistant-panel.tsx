@@ -41,7 +41,7 @@ export function UnavailableReason({
 }) {
   if (access.statusError)
     return <ErrorState error={access.statusError} compact className={className} />;
-  const explanation = unavailableExplanation(access.status?.reason);
+  const explanation = unavailableExplanation(access.reason);
   return (
     <section
       aria-label="AI assistant unavailable"
@@ -272,8 +272,9 @@ export function isPanelShortcut(event: KeyboardEvent): boolean {
 
 /**
  * "Ask AI" in the app-shell header: visible to `assistant:use` holders when the assistant is
- * available; when it is not, only to `assistant:configure` holders (who see the reason). Hidden
- * on the full `/assistant` page.
+ * available; when it is not, only to `assistant:configure` holders (who see the reason), except
+ * during a platform override, when every `assistant:use` holder sees why (step AI-7a). Hidden on
+ * the full `/assistant` page.
  */
 export function AssistantLauncher() {
   const access = useAssistantAccess();
@@ -321,7 +322,7 @@ export function AssistantLauncher() {
         aria-label={unavailable ? 'Ask AI (unavailable)' : 'Ask AI'}
         title={
           unavailable
-            ? unavailableExplanation(access.status?.reason).title
+            ? unavailableExplanation(access.reason).title
             : 'Ask the AI assistant (Ctrl+J)'
         }
       >

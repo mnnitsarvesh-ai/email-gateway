@@ -21,6 +21,21 @@ const before = (
 ) => guardRefusal(s, { args, principalUserPublicId: SELF, read }, 'before_read');
 const after = (s: Pick<ConfirmationSpec, 'guards'>, args: Record<string, unknown>, read: unknown) =>
   guardRefusal(s, { args, principalUserPublicId: SELF, read }, 'after_read');
+/**
+ * The A3-4 feature guard of the former feature override/reset specs (step AI-7a made those
+ * writes crossOrganization, portal only); the `deny_values` kind and its message stay, so they
+ * are tested on this synthetic spec.
+ */
+const FEATURE_GUARD_SPEC: Pick<ConfirmationSpec, 'guards'> = {
+  guards: [
+    {
+      kind: 'deny_values',
+      arg: 'featureKey',
+      values: ['ai_assistant'],
+      message: 'assistant_feature',
+    },
+  ],
+};
 
 describe('proposal guards (design 30 D3)', () => {
   it('adds the executor decision denied_guard (last, as in the database enum)', () => {
@@ -68,8 +83,6 @@ describe('proposal guards (design 30 D3)', () => {
       UsersController_revokeSession_v1: 'guard: not self',
       RolesController_create_v1: 'guard: no change of assistant:configure',
       RolesController_update_v1: 'guard: no change of assistant:configure',
-      OrganizationConfigurationController_overrideFeature_v1: 'guard: featureKey ≠ ai_assistant',
-      OrganizationConfigurationController_resetFeature_v1: 'guard: featureKey ≠ ai_assistant',
       // step AI-4 D3 (I18)
       AtoResponsesController_approve_v1: 'guard: not requester; guard: canDecide = true',
       AtoResponsesController_reject_v1: 'guard: not requester; guard: canDecide = true',
@@ -110,8 +123,8 @@ describe('proposal guards (design 30 D3)', () => {
     ).toBe('not_self_user');
   });
 
-  it('deny_values: the assistant cannot change its own feature', () => {
-    const override = spec('OrganizationConfigurationController_overrideFeature_v1');
+  it('deny_values: refuses a listed value case-insensitively (synthetic spec)', () => {
+    const override = FEATURE_GUARD_SPEC;
     const args = { id: OTHER, featureKey: 'ai_assistant', body: { enabled: false } };
     expect(before(override, args)).toEqual({
       guard: 'deny_values',
@@ -119,10 +132,7 @@ describe('proposal guards (design 30 D3)', () => {
     });
     expect(before(override, { ...args, featureKey: 'AI_Assistant' })?.guard).toBe('deny_values');
     expect(before(override, { ...args, featureKey: 'dlp' })).toBeNull();
-    const reset = spec('OrganizationConfigurationController_resetFeature_v1');
-    expect(before(reset, { id: OTHER, featureKey: 'ai_assistant' })?.message).toBe(
-      GUARD_MESSAGES.assistant_feature,
-    );
+    expect(guardNote(FEATURE_GUARD_SPEC.guards![0]!)).toBe('guard: featureKey ≠ ai_assistant');
   });
 
   it('deny_permission_change without beforeField (roles_create) runs before the read', () => {
@@ -170,9 +180,7 @@ describe('proposal guards (design 30 D3)', () => {
     expect(guardMessageOf(spec('RolesController_update_v1'))).toBe(
       GUARD_MESSAGES.assistant_configure,
     );
-    expect(guardMessageOf(spec('OrganizationConfigurationController_overrideFeature_v1'))).toBe(
-      GUARD_MESSAGES.assistant_feature,
-    );
+    expect(guardMessageOf(FEATURE_GUARD_SPEC)).toBe(GUARD_MESSAGES.assistant_feature);
     // The derived message is the one the live refusal carried.
     for (const s of CONFIRMATION_SPECS.filter((c) => c.guards)) {
       for (const guard of s.guards!) {
@@ -201,7 +209,7 @@ describe('proposal guards (design 30 D3)', () => {
     const marker = 'VALUE-MARKER-1234';
     const refusals = [
       before(spec('UsersController_update_v1'), { id: SELF, body: { displayName: marker } }),
-      before(spec('OrganizationConfigurationController_overrideFeature_v1'), {
+      before(FEATURE_GUARD_SPEC, {
         id: marker,
         featureKey: 'ai_assistant',
         body: { enabled: true },

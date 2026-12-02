@@ -360,14 +360,6 @@ const AI3_READS: Record<string, unknown> = {
     status: 'active',
     plan: { code: 'business', name: 'Business' },
   },
-  organization_deletion_get: {
-    organizationId: ORGANIZATION,
-    status: 'pending_deletion',
-    state: 'pending_deletion',
-    requestedAt: '2026-11-18T10:00:00.000Z',
-    cancellable: true,
-    purgeAfter: '2026-12-18T10:00:00.000Z',
-  },
   organization_configuration_list_features: {
     organizationId: ORGANIZATION,
     data: [
@@ -511,38 +503,7 @@ const AI3_ARGS: Record<string, Record<string, unknown>> = {
     body: { optOut: [], quarantineDigestOptOut: true },
   },
   NotificationsController_putSettings_v1: { body: { settings: SETTINGS_ALERTS } },
-  OrganizationsController_create_v1: {
-    body: {
-      name: 'IT Example',
-      slug: 'it-example',
-      planCode: 'business',
-      deploymentMode: 'saas',
-      dataRegion: 'ap-south-1',
-    },
-  },
   OrganizationsController_update_v1: { id: ORGANIZATION, body: { name: 'Acme Testing' } },
-  OrganizationDeletionController_cancel_v1: {
-    id: ORGANIZATION,
-    body: { reason: 'Customer renewed the contract' },
-  },
-  OrganizationConfigurationController_overrideFeature_v1: {
-    id: ORGANIZATION,
-    featureKey: 'dlp',
-    body: { enabled: true },
-  },
-  OrganizationConfigurationController_resetFeature_v1: {
-    id: ORGANIZATION,
-    featureKey: 'webhooks',
-  },
-  OrganizationConfigurationController_overrideLimit_v1: {
-    id: ORGANIZATION,
-    limitKey: 'max_users',
-    body: { value: 100 },
-  },
-  OrganizationConfigurationController_resetLimit_v1: {
-    id: ORGANIZATION,
-    limitKey: 'max_domains',
-  },
   OrganizationConfigurationController_updateSettings_v1: {
     id: ORGANIZATION,
     body: { timezone: 'Asia/Kolkata', digestEnabled: false },
@@ -596,8 +557,6 @@ const PATTERN = ID(63);
 const DLP_POLICY = ID(64);
 const DLP_RULE = ID(65);
 const RISK_VERSION = ID(66);
-const RESCAN_JOB = ID(67);
-const TENANT = ID(68);
 const REQUESTER = ID(69);
 const HASH = 'ab'.repeat(32);
 const INDICATOR = '4242';
@@ -845,15 +804,6 @@ const AI4_READS: Record<string, unknown> = {
     profileVersion: 8,
     active: { source: 'tenant', versionId: ID(73), versionNo: 2 },
   },
-  attachment_rescans_get: {
-    jobId: RESCAN_JOB,
-    status: 'running',
-    organizationId: TENANT,
-    windowStart: '2026-11-24T00:00:00.000Z',
-    windowEnd: '2026-11-25T00:00:00.000Z',
-    maxMessages: 500,
-    selectedCount: 120,
-  },
   threat_hashes_list: {
     data: [
       { sha256: 'cd'.repeat(32), severity: 'low', family: null, source: 'feed', expiresAt: null },
@@ -1047,24 +997,6 @@ const AI4_ARGS: Record<string, Record<string, unknown>> = {
   RiskProfilesController_publish_v1: { versionId: RISK_VERSION, body: {} },
   RiskProfilesController_activate_v1: { versionId: RISK_VERSION },
   RiskProfilesController_reset_v1: {},
-  AttachmentRescansController_request_v1: {
-    body: {
-      windowHours: 24,
-      organizationId: TENANT,
-      maxMessages: 500,
-      reason: 'New signatures for a campaign',
-      dryRun: true,
-    },
-  },
-  AttachmentRescansController_cancel_v1: { jobId: RESCAN_JOB, body: { reason: 'Wrong window' } },
-  DeadLettersController_replay_v1: {
-    body: { sourceQueue: 'scan.attachment', limit: 50, dryRun: true, reason: 'Worker fixed' },
-  },
-  ScanTrainingController_train_v1: {
-    organizationId: TENANT,
-    messageId: MESSAGE,
-    body: { operation: 'fuzzy_add', fuzzyFlag: 'phishing', reason: 'Confirmed campaign' },
-  },
   ThreatHashesController_add_v1: {
     body: { sha256: HASH, severity: 'high', family: 'Test.Family', reason: 'Sandbox verdict' },
   },
@@ -1724,7 +1656,7 @@ describe('impact templates (D5)', () => {
       CONFIRMATION_SPECS.map((s) => s.operationId).sort(),
     );
     expect(Object.keys(ARGS).sort()).toEqual(Object.keys(IMPACT_TEMPLATES).sort());
-    expect(Object.keys(IMPACT_TEMPLATES)).toHaveLength(194);
+    expect(Object.keys(IMPACT_TEMPLATES)).toHaveLength(184);
     expect(hasImpactTemplate('LegalHoldsController_release_v1')).toBe(false);
   });
 
@@ -1932,8 +1864,8 @@ describe('impact templates of step AI-3 (design 30 D7)', () => {
     return impactOf(operationId, { ...input, ...patch });
   };
 
-  it('covers the 47 AI-3 writes', () => {
-    expect(AI3).toHaveLength(47);
+  it('covers the 41 AI-3 writes (step AI-7a removed the six on other organizations)', () => {
+    expect(AI3).toHaveLength(41);
     for (const operationId of AI3) expect(hasImpactTemplate(operationId), operationId).toBe(true);
   });
 
@@ -1953,8 +1885,14 @@ describe('impact templates of step AI-3 (design 30 D7)', () => {
       expect(JSON.stringify(summary), operationId).not.toContain(PLANTED);
     }
     // The planted values sit under credential keys of the reads (feature config, API key hash).
-    const pre = confirmationSpecOf('OrganizationConfigurationController_resetFeature_v1')!
-      .precondition as SinglePrecondition;
+    // (The feature read and select of the former feature override specs, step AI-7a.)
+    const pre: SinglePrecondition = {
+      kind: 'single',
+      tool: 'organization_configuration_list_features',
+      params: { id: 'id' },
+      select: { array: 'data', field: 'key', arg: 'featureKey', required: false },
+      stateFields: ['enabled', 'config', 'source'],
+    };
     const snapshot = buildSnapshot(
       targetOf(READS[pre.tool], pre, { id: ID(26), featureKey: 'webhooks' }),
       pre,
@@ -2098,52 +2036,22 @@ describe('impact templates of step AI-3 (design 30 D7)', () => {
       expect(summaryOf(operationId).reversible, operationId).toBe(false);
   });
 
-  it('platform organization templates name the organization', () => {
-    const create = summaryOf('OrganizationsController_create_v1');
-    expect(create.action).toBe('Creates the organization "IT Example" (it-example).');
-    expect(create.reversible).toBe(true);
-    const withAdmin = summaryOf('OrganizationsController_create_v1', {
-      args: {
-        body: {
-          ...(AI3_ARGS.OrganizationsController_create_v1!.body as object),
-          initialAdmin: { email: 'admin@it-example.test', displayName: 'First Admin' },
-        },
-      },
-    });
-    expect(withAdmin.reversible).toBe(false);
-    expect(withAdmin.changes.map((c) => c.label)).toContain('Initial administrator');
+  it('the organization update template names the organization', () => {
     expect(summaryOf('OrganizationsController_update_v1').target.slice(0, 3)).toEqual([
       { label: 'Organization', value: 'Acme Test' },
       { label: 'Slug', value: 'it-acme' },
       { label: 'Organization id', value: ID(26) },
     ]);
+    // Step AI-7a: the platform catalog writes on other organizations have no template.
     for (const operationId of [
+      'OrganizationsController_create_v1',
       'OrganizationDeletionController_cancel_v1',
       'OrganizationConfigurationController_overrideFeature_v1',
+      'OrganizationConfigurationController_resetFeature_v1',
       'OrganizationConfigurationController_overrideLimit_v1',
+      'OrganizationConfigurationController_resetLimit_v1',
     ])
-      expect(summaryOf(operationId).target[0], operationId).toEqual({
-        label: 'Organization id',
-        value: ID(26),
-      });
-  });
-
-  it('a feature or limit without a stored value (optional select) shows plan values', () => {
-    const pre = confirmationSpecOf('OrganizationConfigurationController_overrideLimit_v1')!
-      .precondition as SinglePrecondition;
-    const snapshot = buildSnapshot(
-      targetOf(READS[pre.tool], pre, { id: ID(26), limitKey: 'messages_per_day' }),
-      pre,
-    );
-    expect(snapshot).toEqual({ value: null, source: null });
-    const summary = impactOf('OrganizationConfigurationController_overrideLimit_v1', {
-      args: { id: ID(26), limitKey: 'messages_per_day', body: { value: 5000 } },
-      snapshot,
-    });
-    expect(summary.changes).toEqual([
-      { label: 'Value', before: null, after: '5000' },
-      { label: 'Source', before: 'plan', after: 'override' },
-    ]);
+      expect(hasImpactTemplate(operationId), operationId).toBe(false);
   });
 
   it('appends escalation warnings (deduplicated, capped at 5)', () => {
@@ -2212,8 +2120,8 @@ describe('impact templates of step AI-4 (design 32 D6)', () => {
     };
   };
 
-  it('covers the 64 AI-4 writes', () => {
-    expect(AI4).toHaveLength(64);
+  it('covers the 60 AI-4 writes (step AI-7a removed the four on other organizations)', () => {
+    expect(AI4).toHaveLength(60);
     expect(AI4.sort()).toEqual(
       CONFIRMATION_SPECS.filter((s) => s.operationId in AI4_WRITES_TESTED_BY)
         .map((s) => s.operationId)
@@ -2299,13 +2207,12 @@ describe('impact templates of step AI-4 (design 32 D6)', () => {
     });
   });
 
-  it('platform operations name every organization; dry runs say nothing changes', () => {
+  it('platform catalogue writes name every organization', () => {
     for (const operationId of [
       'ThreatHashesController_add_v1',
       'ThreatHashesController_remove_v1',
       'ThreatIndicatorsController_add_v1',
       'ThreatIndicatorsController_remove_v1',
-      'ScanTrainingController_train_v1',
     ]) {
       const summary = summaryOf(operationId);
       expect(summary.impact.join(' '), operationId).toContain('every organization');
@@ -2316,31 +2223,14 @@ describe('impact templates of step AI-4 (design 32 D6)', () => {
     expect(summaryOf('ThreatIndicatorsController_add_v1').impact[0]).toMatch(
       /^Applies to the next scan and click of every organization\./,
     );
-    const dry = summaryOf('AttachmentRescansController_request_v1');
-    expect(dry.title).toBe('Estimate attachment rescan');
-    expect(dry.impact[0]).toBe('Dry run: nothing is rescanned; only the estimate is returned.');
-    expect(dry.action).toBe(
-      'Rescans up to 500 messages with attachments received in the last 24 hours in one organization.',
-    );
-    const everywhere = summaryOf('AttachmentRescansController_request_v1', {
-      args: { body: { windowHours: 6, reason: 'Signature update' } },
-    });
-    expect(everywhere.action).toContain('in every organization');
-    expect(everywhere.impact).toContain('Applies to every organization.');
-    expect(everywhere.impact.join(' ')).not.toContain('Dry run');
-    expect(everywhere.warnings).toEqual([
-      'Rescans messages of every organization and adds load to the scan workers.',
-    ]);
-    const replay = summaryOf('DeadLettersController_replay_v1');
-    expect(replay.action).toBe(
-      'Moves up to 50 dead letters of scan.attachment back to their work queue.',
-    );
-    expect(replay.impact).toContain(
-      'Dry run: nothing is moved; only the matching count is returned.',
-    );
-    expect(replay.impact).toContain('Dead letters of every organization can be replayed.');
-    const training = summaryOf('ScanTrainingController_train_v1');
-    expect(training.action).toContain('affects classification for every organization');
+    // Step AI-7a: rescans, dead-letter replay and scan training have no template any more.
+    for (const operationId of [
+      'AttachmentRescansController_request_v1',
+      'AttachmentRescansController_cancel_v1',
+      'DeadLettersController_replay_v1',
+      'ScanTrainingController_train_v1',
+    ])
+      expect(hasImpactTemplate(operationId), operationId).toBe(false);
   });
 
   it('ATO response request: the approval line, restrictions, provider and mailbox-item notes', () => {
@@ -2547,8 +2437,6 @@ describe('impact templates of step AI-4 (design 32 D6)', () => {
       'BecExecutivesController_remove_v1',
       'DlpPoliciesController_remove_v1',
       'ThreatHashesController_remove_v1',
-      'DeadLettersController_replay_v1',
-      'AttachmentRescansController_request_v1',
     ])
       expect(reversible[id], id).toBe(false);
     for (const id of [

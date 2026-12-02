@@ -8,6 +8,9 @@
  *   tsx scripts/generate-registry.ts --check   regenerates in memory; exit 1 when any file is
  *                                              stale (the package `test` runs it)
  *
+ * The consistency check (src/registry/consistency.ts) also receives the organization fields of
+ * every operation's 2xx JSON response (step AI-7a D3 rule 3), computed in memory.
+ *
  * Inputs: ../../docs/api/openapi.json, src/registry/manifest.ts, the native tools
  * (src/registry/native.ts, step AI-R) and the portal's operation usage
  * (operation-id strings `<Name>Controller_<method>_v1` in ../../apps/admin-portal/src/features/**,
@@ -16,7 +19,12 @@
  */
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { buildRegistry, type OpenApiDocument, type RegistryBuild } from '../src/registry/build';
+import {
+  buildRegistry,
+  responseOrganizationFields,
+  type OpenApiDocument,
+  type RegistryBuild,
+} from '../src/registry/build';
 import { registryConsistencyIssues } from '../src/registry/consistency';
 import { NATIVE_TOOLS } from '../src/registry/native';
 import { renderMatrix, renderOperationsModule } from '../src/registry/render';
@@ -82,9 +90,12 @@ export async function generateOutputs(): Promise<GeneratedOutputs> {
   for (const item of Object.values(document.paths))
     for (const op of Object.values(item))
       if (op?.operationId) openApiOperationIds.add(op.operationId);
-  // Step AI-R D1: the native tools are checked together with the generated ones.
+  // Step AI-R D1: the native tools are checked together with the generated ones. Step AI-7a
+  // (D3 rule 3): the organization fields of every 2xx response, computed here in memory (never
+  // written to the generated module), prove the platform-global tools return no organization data.
   const issues = registryConsistencyIssues([...build.tools, ...NATIVE_TOOLS], {
     openApiOperationIds,
+    responseOrganizationFields: responseOrganizationFields(document),
   });
   if (issues.length > 0)
     throw new Error(`Assistant registry consistency check failed:\n- ${issues.join('\n- ')}`);

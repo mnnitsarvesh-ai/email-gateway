@@ -78,7 +78,7 @@ export const QUEUED_202_TOOLS: ReadonlySet<string> = new Set([
   'ato_providers_health_check',
   'ato_providers_backfill',
   'ato_account_mailbox_refresh',
-  'attachment_rescans_request',
+  // (step AI-7a: `attachment_rescans_request` is crossOrganization, no longer a tool)
   // earlier steps whose OpenAPI 202 is queued work (checked in step AI-4)
   'message_lifecycle_rescan',
   'users_resend_invitation',

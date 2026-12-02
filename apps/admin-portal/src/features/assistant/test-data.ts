@@ -3,6 +3,7 @@ import type {
   AssistantSettings,
   AssistantStatus,
   AssistantTools,
+  AssistantUnavailableReason,
   ConfirmationSummary,
   ConfirmationView,
   Conversation,
@@ -35,7 +36,7 @@ export const STATUS_AVAILABLE: AssistantStatus = {
   dataSharing: 'metadata',
 };
 
-export function statusUnavailable(reason: NonNullable<AssistantStatus['reason']>): AssistantStatus {
+export function statusUnavailable(reason: AssistantUnavailableReason): AssistantStatus {
   return { ...STATUS_AVAILABLE, available: false, reason };
 }
 

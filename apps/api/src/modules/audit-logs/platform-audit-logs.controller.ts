@@ -42,8 +42,8 @@ export class PlatformAuditLogsController {
   @ApiOperation({
     summary: 'Search any organization’s audit log (platform)',
     description:
-      'For users of the platform organization only (API keys, override sessions and customer ' +
-      'users are refused), in an MFA session. Exactly one target: `organizationId` (any ' +
+      'For users of the platform organization only (API keys, override sessions, customer ' +
+      'users and, step AI-7a, requests of the AI assistant are refused), in an MFA session. Exactly one target: `organizationId` (any ' +
       'organization, `404 organization_not_found` when unknown) or `scope=platform` (rows ' +
       'without an organization). ' +
       AUDIT_SEARCH_DESCRIPTION +
@@ -56,7 +56,7 @@ export class PlatformAuditLogsController {
   @ApiCodedError(
     403,
     ['forbidden', 'mfa_required', 'user_required'],
-    'Not a platform user, an API key, an override session, or no MFA',
+    'Not a platform user, an API key, an override session, an AI assistant request, or no MFA',
   )
   @ApiCodedError(404, [ORGANIZATION_NOT_FOUND_CODE], 'Unknown organization')
   search(

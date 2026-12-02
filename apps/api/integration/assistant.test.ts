@@ -857,6 +857,117 @@ describe('retention and organization purge (D7, D12, ADR-0094)', () => {
     ).toBe(0);
   });
 
+  it('clears pre-scope turn content of the given organizations only (step AI-7a R1)', async () => {
+    // The real candidate query and recursive CTE on MySQL. Organization kinds are never changed
+    // here (a second `platform` organization would confuse the services that look it up), so the
+    // repository is called with this suite's organization; the service's `kind = 'platform'`
+    // lookup is covered by the unit suite (pre-scope-history.test.ts).
+    const repo = ctx.get(ConversationsRepository);
+    const runner = ctx.get(TransactionRunner);
+    const conversationId = await newConversation(ctx, adminA, 'Pre-scope');
+    const oldTurn = await turn(
+      ctx,
+      adminA.headers,
+      conversationId,
+      directive('policy_management_list'),
+    );
+    expect(oldTurn.status).toBe(200);
+    const kept = await turn(ctx, adminA.headers, conversationId, '/text kept answer');
+    expect(kept.status).toBe(200);
+    const conversation = await ctx.prisma.aiChatConversation.findUniqueOrThrow({
+      where: { publicId: conversationId },
+    });
+    const oldRow = await ctx.prisma.aiChatTurn.update({
+      where: { publicId: oldTurn.body.turn.id as string },
+      data: { promptVersion: 'assistant-system/7' },
+    });
+    const keptRow = await ctx.prisma.aiChatTurn.findUniqueOrThrow({
+      where: { publicId: kept.body.turn.id as string },
+    });
+    const parent = await ctx.prisma.aiChatToolExecution.findFirstOrThrow({
+      where: { turnId: oldRow.id },
+    });
+    // Pre-scope history that read the organization catalog (only such turns are cleared).
+    await ctx.prisma.aiChatToolExecution.update({
+      where: { id: parent.id },
+      data: { nextCursor: 'it-cursor-1', operationId: 'OrganizationsController_list_v1' },
+    });
+    // Two generations of continuations (next pages): no turn of their own.
+    const child = await ctx.prisma.aiChatToolExecution.create({
+      data: {
+        organizationId: orgA.id,
+        userId: parent.userId,
+        conversationId: conversation.id,
+        parentExecutionId: parent.id,
+        seq: 900,
+        toolName: parent.toolName,
+        operationId: parent.operationId,
+        httpMethod: parent.httpMethod,
+        access: parent.access,
+        risk: parent.risk,
+        decision: 'allowed',
+        status: 'succeeded',
+        correlationId: `it-pre-scope-${randomUUID()}`,
+        resultCard: { kind: 'table', rows: [] },
+        nextCursor: 'it-cursor-2',
+      },
+    });
+    const grandchild = await ctx.prisma.aiChatToolExecution.create({
+      data: {
+        organizationId: orgA.id,
+        userId: parent.userId,
+        conversationId: conversation.id,
+        parentExecutionId: child.id,
+        seq: 901,
+        toolName: parent.toolName,
+        operationId: parent.operationId,
+        httpMethod: parent.httpMethod,
+        access: parent.access,
+        risk: parent.risk,
+        decision: 'allowed',
+        status: 'succeeded',
+        correlationId: `it-pre-scope-${randomUUID()}`,
+        resultCard: { kind: 'table', rows: [] },
+      },
+    });
+
+    const versions = ['assistant-system/7'];
+    const ops = ['OrganizationsController_list_v1'];
+    const due = await repo.preScopeTurnsWithContent([orgA.id], versions, ops, 100);
+    expect(due).toContainEqual({ id: oldRow.id, organizationId: orgA.id });
+    expect(due.map((row) => row.id)).not.toContain(keptRow.id);
+    // Never another organization's turns.
+    expect(await repo.preScopeTurnsWithContent([999_999_999n], versions, ops, 100)).toEqual([]);
+
+    const ours = due.filter((row) => row.id === oldRow.id).map((row) => row.id);
+    const cleared = await runner.run((tx) => repo.purgeTurnContent(orgA.id, ours, tx));
+    expect(cleared).toBe(3);
+
+    const after = await ctx.prisma.aiChatTurn.findUniqueOrThrow({ where: { id: oldRow.id } });
+    expect(after.providerTranscript).toBeNull();
+    expect(after.status).toBe('completed');
+    const messages = await ctx.prisma.aiChatMessage.findMany({ where: { turnId: oldRow.id } });
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.every((m) => m.content === null)).toBe(true);
+    for (const id of [parent.id, child.id, grandchild.id]) {
+      const row = await ctx.prisma.aiChatToolExecution.findUniqueOrThrow({ where: { id } });
+      expect(row).toMatchObject({ resultCard: null, resultRefs: null, nextCursor: null });
+      expect(row.decision).toBe('allowed');
+    }
+    // The newer turn and the conversation keep their content.
+    const keptAfter = await ctx.prisma.aiChatTurn.findUniqueOrThrow({ where: { id: keptRow.id } });
+    expect(keptAfter.providerTranscript).not.toBeNull();
+    const keptMessages = await ctx.prisma.aiChatMessage.findMany({ where: { turnId: keptRow.id } });
+    expect(keptMessages.every((m) => m.content !== null)).toBe(true);
+    const conversationAfter = await ctx.prisma.aiChatConversation.findUniqueOrThrow({
+      where: { id: conversation.id },
+    });
+    expect(conversationAfter).toMatchObject({ contentPurgedAt: null, title: 'Pre-scope' });
+    // Nothing left to clear for that turn.
+    const again = await repo.preScopeTurnsWithContent([orgA.id], versions, ops, 100);
+    expect(again.map((row) => row.id)).not.toContain(oldRow.id);
+  });
+
   it('purges a conversation again after it is used past a purge; a lowered retention reschedules', async () => {
     const { org, role } = await organization();
     const admin = await member(ctx, fx, org, [role]);

@@ -1336,7 +1336,7 @@ export interface paths {
     };
     /**
      * Get an assistant confirmation
-     * @description One of your own write proposals: tool, risk, status, the server-authored summary (`assistant-confirmation/1`) the confirmation card shows, `actionDigest`, expiry and, after confirm, the result. Never the token (it exists only in the answer of the turn that proposed it). A `pending` confirmation past `expiresAt` shows as `expired`. A confirmation belongs to the user, organization (and platform override) and sign-in session that the assistant proposed it in; another user’s or organization’s answers `404`. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description One of your own write proposals: tool, risk, status, the server-authored summary (`assistant-confirmation/1`) the confirmation card shows, `actionDigest`, expiry and, after confirm, the result. Never the token (it exists only in the answer of the turn that proposed it). A `pending` confirmation past `expiresAt` shows as `expired`. A confirmation belongs to the user, organization and sign-in session that the assistant proposed it in; another user’s or organization’s answers `404`. Not available during a platform override (`403 assistant_own_organization_only`). Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     get: operations['AssistantConfirmationsController_get_v1'];
     put?: never;
@@ -1358,7 +1358,7 @@ export interface paths {
     put?: never;
     /**
      * Cancel an action the assistant proposed
-     * @description Cancels one of your own pending proposals from the same sign-in session (no token needed, so it also works after a page reload); nothing runs. Idempotent: an already cancelled confirmation answers unchanged; any other state answers `409 assistant_confirmation_not_pending` with `status`. The assistant learns about it at the start of its next turn. Rate class `sensitive`. A confirmation belongs to the user, organization (and platform override) and sign-in session that the assistant proposed it in; another user’s or organization’s answers `404`. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description Cancels one of your own pending proposals from the same sign-in session (no token needed, so it also works after a page reload); nothing runs. Idempotent: an already cancelled confirmation answers unchanged; any other state answers `409 assistant_confirmation_not_pending` with `status`. The assistant learns about it at the start of its next turn. Rate class `sensitive`. A confirmation belongs to the user, organization and sign-in session that the assistant proposed it in; another user’s or organization’s answers `404`. Not available during a platform override (`403 assistant_own_organization_only`). Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     post: operations['AssistantConfirmationsController_cancel_v1'];
     delete?: never;
@@ -1378,7 +1378,7 @@ export interface paths {
     put?: never;
     /**
      * Confirm an action the assistant proposed
-     * @description Runs the stored request of a pending proposal, exactly as the card showed it, through the api’s own pipeline with YOUR credential (permissions, tenant, MFA, rate limits, validation, CAS, approvals and audit apply as in the portal) with `Idempotency-Key` = the confirmation id where the operation takes one. Send the single-use `token` of the `confirmation.required` event (or the turn’s `confirmations[]`) and the `actionDigest` the card showed; high-risk actions also need `reauth` (`password`, and `totpCode` with MFA) unless this session re-authenticated an assistant confirmation within ASSISTANT_REAUTH_WINDOW_SECONDS. Checks in order: own confirmation (`404`), same sign-in session (`403 assistant_confirmation_session_mismatch`), still pending (`409 assistant_confirmation_not_pending` with `status`), not expired (`410 assistant_confirmation_expired`), the token (`403 assistant_confirmation_token_invalid`; the fifth wrong token cancels the confirmation), the digest (`409 assistant_confirmation_digest_mismatch`), the tool still enabled (`409 assistant_confirmation_tool_changed`; also when the effective risk recomputed from the stored arguments differs from the stored one) and permitted (`403 forbidden`), the proposal guards (`403 assistant_action_not_allowed`: no change to your own account, roles, status, MFA or sessions, nor to the assistant’s own enablement or who may configure it, through chat), the assistant available, re-authentication (`401 assistant_reauth_required`, `401 assistant_reauth_failed` with `reason`; failures count toward the login lockout), no turn running in the conversation (`409 assistant_turn_in_progress`), then the target is read again and any change since the proposal refuses (`409 assistant_confirmation_state_changed`) and the proposal guards that need the target are evaluated on it again (`403 assistant_action_not_allowed`). A write the operation itself refuses is a `200` with `confirmation.status = failed` and the execution’s error card; `202` approval answers are `executed`. The assistant learns the outcome at the start of its next turn. Rate class `sensitive`. A confirmation belongs to the user, organization (and platform override) and sign-in session that the assistant proposed it in; another user’s or organization’s answers `404`. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description Runs the stored request of a pending proposal, exactly as the card showed it, through the api’s own pipeline with YOUR credential (permissions, tenant, MFA, rate limits, validation, CAS, approvals and audit apply as in the portal) with `Idempotency-Key` = the confirmation id where the operation takes one. Send the single-use `token` of the `confirmation.required` event (or the turn’s `confirmations[]`) and the `actionDigest` the card showed; high-risk actions also need `reauth` (`password`, and `totpCode` with MFA) unless this session re-authenticated an assistant confirmation within ASSISTANT_REAUTH_WINDOW_SECONDS. Checks in order: own confirmation (`404`), same sign-in session (`403 assistant_confirmation_session_mismatch`), still pending (`409 assistant_confirmation_not_pending` with `status`), not expired (`410 assistant_confirmation_expired`), the token (`403 assistant_confirmation_token_invalid`; the fifth wrong token cancels the confirmation), the digest (`409 assistant_confirmation_digest_mismatch`), the tool still enabled (`409 assistant_confirmation_tool_changed`; also when the effective risk recomputed from the stored arguments differs from the stored one) and permitted (`403 forbidden`), the proposal guards (`403 assistant_action_not_allowed`: no change to your own account, roles, status, MFA or sessions, nor to the assistant’s own enablement or who may configure it, through chat), the assistant available, re-authentication (`401 assistant_reauth_required`, `401 assistant_reauth_failed` with `reason`; failures count toward the login lockout), no turn running in the conversation (`409 assistant_turn_in_progress`), then the target is read again and any change since the proposal refuses (`409 assistant_confirmation_state_changed`) and the proposal guards that need the target are evaluated on it again (`403 assistant_action_not_allowed`). A write the operation itself refuses is a `200` with `confirmation.status = failed` and the execution’s error card; `202` approval answers are `executed`. The assistant learns the outcome at the start of its next turn. Rate class `sensitive`. A confirmation belongs to the user, organization and sign-in session that the assistant proposed it in; another user’s or organization’s answers `404`. Not available during a platform override (`403 assistant_own_organization_only`). Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     post: operations['AssistantConfirmationsController_confirm_v1'];
     delete?: never;
@@ -1396,13 +1396,13 @@ export interface paths {
     };
     /**
      * List your assistant conversations
-     * @description Your own conversations (never another user’s, also not for admins), newest activity first; filters `status` (`active`, `archived`) and `q` (title contains). Deleted conversations are never listed. Under a platform override: the conversations you held in the override’s target organization. v1 list (`assistant_conversations`). From the read replica. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description Your own conversations (never another user’s, also not for admins), newest activity first; filters `status` (`active`, `archived`) and `q` (title contains). Deleted conversations are never listed. Not available during a platform override (`403 assistant_own_organization_only`). v1 list (`assistant_conversations`). From the read replica. Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     get: operations['AssistantConversationsController_list_v1'];
     put?: never;
     /**
      * Start an assistant conversation
-     * @description A new, empty conversation (optional `title`; otherwise the first message names it). Needs the assistant available to your organization (`503 assistant_disabled`, `403 assistant_not_enabled`, `403 assistant_tenant_disabled`) and fewer than ASSISTANT_MAX_CONVERSATIONS_PER_USER conversations (`409 assistant_conversation_limit` with `limit`; delete one first). Under a platform override the conversation belongs to the override’s target organization and records the override. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description A new, empty conversation (optional `title`; otherwise the first message names it). Needs the assistant available to your organization (`503 assistant_disabled`, `403 assistant_not_enabled`, `403 assistant_tenant_disabled`) and fewer than ASSISTANT_MAX_CONVERSATIONS_PER_USER conversations (`409 assistant_conversation_limit` with `limit`; delete one first). The conversation belongs to your own organization; not available during a platform override (`403 assistant_own_organization_only`). Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     post: operations['AssistantConversationsController_create_v1'];
     delete?: never;
@@ -1552,7 +1552,7 @@ export interface paths {
     };
     /**
      * Get an assistant report
-     * @description One of your own security reports generated in chat (`report_generate`): its metadata (`assistant-report-view/1`: status, period, sections, omitted sections with their reasons, summary figures, size, SHA-256, template version) with its emails (newest first, at most 20; the address is null after the content purge) and, while the report is `available`, the stored HTML. The HTML is a self-contained, inert document (no script, no link, no external resource) and is served only inside this JSON: show it in a sandboxed iframe (`srcdoc`, `sandbox=""`). `html` is null for `pending`, `failed` and `purged` reports (purged with the conversation content: still `200`, so the card can show the state). A report belongs to the user, organization (and platform override) that generated it; any other report answers `404 assistant_report_not_found`. `Cache-Control: no-store`. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description One of your own security reports generated in chat (`report_generate`): its metadata (`assistant-report-view/1`: status, period, sections, omitted sections with their reasons, summary figures, size, SHA-256, template version) with its emails (newest first, at most 20; the address is null after the content purge) and, while the report is `available`, the stored HTML. The HTML is a self-contained, inert document (no script, no link, no external resource) and is served only inside this JSON: show it in a sandboxed iframe (`srcdoc`, `sandbox=""`). `html` is null for `pending`, `failed` and `purged` reports (purged with the conversation content: still `200`, so the card can show the state). A report belongs to the user and organization that generated it; any other report answers `404 assistant_report_not_found`. Not available during a platform override (`403 assistant_own_organization_only`). `Cache-Control: no-store`. Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     get: operations['AssistantReportsController_get_v1'];
     put?: never;
@@ -1660,7 +1660,7 @@ export interface paths {
     };
     /**
      * Get the AI assistant status
-     * @description Whether the AI assistant can answer for you now and, if not, why: `platform_disabled` (ASSISTANT_ENABLED off), `feature_disabled` (organization feature `ai_assistant` off), `tenant_disabled` (your organization has not enabled it with the external-processing acknowledgement), `provider_unavailable` (the provider breaker is open) or `budget_exhausted` (the daily token budget of your organization or of the platform is used up; step AI-6: also your own daily budget). Also the configured provider and model, the message limit, the turns per minute and today’s token use (UTC day); step AI-6: whose provider key the next turn uses (`keySource`), whether the platform’s secondary provider is in use (`fallbackActive`) and the `dataSharing` level. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description Whether the AI assistant can answer for you now and, if not, why: `platform_override` (step AI-7a: you act under a platform override; the assistant works only with your own organization’s data and is not available during a platform override, every other chat route answers `403 assistant_own_organization_only`; checked first), `platform_disabled` (ASSISTANT_ENABLED off), `feature_disabled` (organization feature `ai_assistant` off), `tenant_disabled` (your organization has not enabled it with the external-processing acknowledgement), `provider_unavailable` (the provider breaker is open) or `budget_exhausted` (the daily token budget of your organization or of the platform is used up; step AI-6: also your own daily budget). Also the configured provider and model, the message limit, the turns per minute and today’s token use (UTC day); step AI-6: whose provider key the next turn uses (`keySource`), whether the platform’s secondary provider is in use (`fallbackActive`) and the `dataSharing` level. Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     get: operations['AssistantStatusController_get_v1'];
     put?: never;
@@ -1680,7 +1680,7 @@ export interface paths {
     };
     /**
      * List your AI assistant tools
-     * @description The tools the assistant may use for you: every enabled tool of the registry (one existing `/api/v1` operation each) whose permission requirement you hold, the `platform:*` tools for platform operators only. `name`, `module`, `title`, `access` and `risk`, with the `registryVersion`. In AI-1 every tool is a read. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     * @description The tools the assistant may use for you: every enabled tool of the registry (one existing `/api/v1` operation each) whose permission requirement you hold without the cross-organization permissions (step AI-7a: the assistant works only with your own organization), the reviewed platform-global tools for platform operators only. `name`, `module`, `title`, `access` and `risk`, with the `registryVersion`. Not available during a platform override (`403 assistant_own_organization_only`). Users only (API keys `403 user_required`); the tenant always comes from your session.
      */
     get: operations['AssistantToolsController_list_v1'];
     put?: never;
@@ -5324,7 +5324,7 @@ export interface paths {
     };
     /**
      * Search any organization’s audit log (platform)
-     * @description For users of the platform organization only (API keys, override sessions and customer users are refused), in an MFA session. Exactly one target: `organizationId` (any organization, `404 organization_not_found` when unknown) or `scope=platform` (rows without an organization). Window `[from, to)` default the last 7 days, at most `API_AUDIT_MAX_RANGE_DAYS`. Keyset `(createdAt, id)` in the `sort` direction (`-createdAt` default), read from the replica. Filters: `action` (exact) or `actionPrefix`, `resourceType`, `resourceId`, `actorType`, `actorId`. With `resourceType` and `resourceId` together (a resource’s history, e.g. `resourceType=message&resourceId=<message id>`) the search reads the resource index in keyset order: pages are exact, and other filters scan at most `API_LIST_SCAN_BUDGET_ROWS` of the resource’s entries. With any other filter a page scans at most `API_LIST_SCAN_BUDGET_ROWS` entries and may be short (even empty) while `nextCursor` is non-null: follow `nextCursor` until it is null. Cursors are signed and bound to the caller, filters, sort and first window (`400 cursor_invalid` otherwise). The first page of each search is audited as `platform.audit_searched` in the searched organization’s trail (platform rows for `scope=platform`).
+     * @description For users of the platform organization only (API keys, override sessions, customer users and, step AI-7a, requests of the AI assistant are refused), in an MFA session. Exactly one target: `organizationId` (any organization, `404 organization_not_found` when unknown) or `scope=platform` (rows without an organization). Window `[from, to)` default the last 7 days, at most `API_AUDIT_MAX_RANGE_DAYS`. Keyset `(createdAt, id)` in the `sort` direction (`-createdAt` default), read from the replica. Filters: `action` (exact) or `actionPrefix`, `resourceType`, `resourceId`, `actorType`, `actorId`. With `resourceType` and `resourceId` together (a resource’s history, e.g. `resourceType=message&resourceId=<message id>`) the search reads the resource index in keyset order: pages are exact, and other filters scan at most `API_LIST_SCAN_BUDGET_ROWS` of the resource’s entries. With any other filter a page scans at most `API_LIST_SCAN_BUDGET_ROWS` entries and may be short (even empty) while `nextCursor` is non-null: follow `nextCursor` until it is null. Cursors are signed and bound to the caller, filters, sort and first window (`400 cursor_invalid` otherwise). The first page of each search is audited as `platform.audit_searched` in the searched organization’s trail (platform rows for `scope=platform`).
      */
     get: operations['PlatformAuditLogsController_search_v1'];
     put?: never;
@@ -27613,7 +27613,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -27626,7 +27626,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -27637,7 +27641,7 @@ export interface operations {
           };
         };
       };
-      /** @description Unknown confirmation, one of another user, organization or platform override, or one of a deleted conversation */
+      /** @description Unknown confirmation, one of another user or organization, or one of a deleted conversation */
       404: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -27854,7 +27858,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), another sign-in session (`assistant_confirmation_session_mismatch`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), another sign-in session (`assistant_confirmation_session_mismatch`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -27871,7 +27875,8 @@ export interface operations {
               | 'forbidden'
               | 'user_required'
               | 'mfa_enrollment_required'
-              | 'assistant_confirmation_session_mismatch';
+              | 'assistant_confirmation_session_mismatch'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -27882,7 +27887,7 @@ export interface operations {
           };
         };
       };
-      /** @description Unknown confirmation, one of another user, organization or platform override, or one of a deleted conversation */
+      /** @description Unknown confirmation, one of another user or organization, or one of a deleted conversation */
       404: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -28320,7 +28325,7 @@ export interface operations {
               /** Format: date-time */
               createdAt: string;
               /**
-               * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_needs_organization`: a platform user without an override; `report_recipient_not_allowed`: a report email to an address outside the organization)
+               * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_recipient_not_allowed`: a report email to an address outside the organization; `report_needs_organization` is no longer produced since step AI-7a, reports always cover your own organization, and appears only on older rows)
                * @enum {string}
                */
               decision:
@@ -28333,7 +28338,7 @@ export interface operations {
                 | 'denied_ref'
                 | 'denied_budget'
                 | 'denied_guard';
-              /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing) */
+              /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing); step AI-7a: `assistant_foreign_organization` (an argument or forced binding named another organization: `denied_permission` or `denied_not_applicable`, no request made) and `assistant_own_organization_only` (`denied_permission`: the session acts under a platform override) */
               errorCode: string | null;
               hasMore: boolean;
               httpStatus: number | null;
@@ -28404,7 +28409,7 @@ export interface operations {
           };
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`), the organization turned the assistant off (`assistant_tenant_disabled`), another sign-in session (`assistant_confirmation_session_mismatch`), a wrong token (`assistant_confirmation_token_invalid`) or a proposal guard refused the change (`assistant_action_not_allowed`, the confirmation fails) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`), the organization turned the assistant off (`assistant_tenant_disabled`), another sign-in session (`assistant_confirmation_session_mismatch`), a wrong token (`assistant_confirmation_token_invalid`) or a proposal guard refused the change (`assistant_action_not_allowed`, the confirmation fails), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -28425,7 +28430,8 @@ export interface operations {
               | 'assistant_tenant_disabled'
               | 'assistant_confirmation_session_mismatch'
               | 'assistant_confirmation_token_invalid'
-              | 'assistant_action_not_allowed';
+              | 'assistant_action_not_allowed'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -28436,7 +28442,7 @@ export interface operations {
           };
         };
       };
-      /** @description Unknown confirmation, one of another user, organization or platform override, or one of a deleted conversation */
+      /** @description Unknown confirmation, one of another user or organization, or one of a deleted conversation */
       404: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -28679,7 +28685,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -28692,7 +28698,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -28838,7 +28848,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the organization turned the assistant off (`assistant_tenant_disabled`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the organization turned the assistant off (`assistant_tenant_disabled`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -28856,7 +28866,8 @@ export interface operations {
               | 'user_required'
               | 'mfa_enrollment_required'
               | 'assistant_not_enabled'
-              | 'assistant_tenant_disabled';
+              | 'assistant_tenant_disabled'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -29024,7 +29035,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -29037,7 +29048,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -29179,7 +29194,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -29192,7 +29207,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -29367,7 +29386,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -29380,7 +29399,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -29709,7 +29732,7 @@ export interface operations {
                 /** Format: date-time */
                 createdAt: string;
                 /**
-                 * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_needs_organization`: a platform user without an override; `report_recipient_not_allowed`: a report email to an address outside the organization)
+                 * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_recipient_not_allowed`: a report email to an address outside the organization; `report_needs_organization` is no longer produced since step AI-7a, reports always cover your own organization, and appears only on older rows)
                  * @enum {string}
                  */
                 decision:
@@ -29722,7 +29745,7 @@ export interface operations {
                   | 'denied_ref'
                   | 'denied_budget'
                   | 'denied_guard';
-                /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing) */
+                /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing); step AI-7a: `assistant_foreign_organization` (an argument or forced binding named another organization: `denied_permission` or `denied_not_applicable`, no request made) and `assistant_own_organization_only` (`denied_permission`: the session acts under a platform override) */
                 errorCode: string | null;
                 hasMore: boolean;
                 httpStatus: number | null;
@@ -29824,7 +29847,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -29837,7 +29860,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -30253,7 +30280,7 @@ export interface operations {
               /** Format: date-time */
               createdAt: string;
               /**
-               * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_needs_organization`: a platform user without an override; `report_recipient_not_allowed`: a report email to an address outside the organization)
+               * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_recipient_not_allowed`: a report email to an address outside the organization; `report_needs_organization` is no longer produced since step AI-7a, reports always cover your own organization, and appears only on older rows)
                * @enum {string}
                */
               decision:
@@ -30266,7 +30293,7 @@ export interface operations {
                 | 'denied_ref'
                 | 'denied_budget'
                 | 'denied_guard';
-              /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing) */
+              /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing); step AI-7a: `assistant_foreign_organization` (an argument or forced binding named another organization: `denied_permission` or `denied_not_applicable`, no request made) and `assistant_own_organization_only` (`denied_permission`: the session acts under a platform override) */
               errorCode: string | null;
               hasMore: boolean;
               httpStatus: number | null;
@@ -30366,7 +30393,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the organization turned the assistant off (`assistant_tenant_disabled`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the organization turned the assistant off (`assistant_tenant_disabled`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -30384,7 +30411,8 @@ export interface operations {
               | 'user_required'
               | 'mfa_enrollment_required'
               | 'assistant_not_enabled'
-              | 'assistant_tenant_disabled';
+              | 'assistant_tenant_disabled'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -30765,7 +30793,7 @@ export interface operations {
             /** Format: date-time */
             createdAt: string;
             /**
-             * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_needs_organization`: a platform user without an override; `report_recipient_not_allowed`: a report email to an address outside the organization)
+             * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_recipient_not_allowed`: a report email to an address outside the organization; `report_needs_organization` is no longer produced since step AI-7a, reports always cover your own organization, and appears only on older rows)
              * @enum {string}
              */
             decision:
@@ -30778,7 +30806,7 @@ export interface operations {
               | 'denied_ref'
               | 'denied_budget'
               | 'denied_guard';
-            /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing) */
+            /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing); step AI-7a: `assistant_foreign_organization` (an argument or forced binding named another organization: `denied_permission` or `denied_not_applicable`, no request made) and `assistant_own_organization_only` (`denied_permission`: the session acts under a platform override) */
             errorCode: string | null;
             hasMore: boolean;
             httpStatus: number | null;
@@ -30836,7 +30864,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -30849,7 +30877,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -31164,7 +31196,7 @@ export interface operations {
             /** Format: date-time */
             createdAt: string;
             /**
-             * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_needs_organization`: a platform user without an override; `report_recipient_not_allowed`: a report email to an address outside the organization)
+             * @description The executor decision; `denied_guard`: a proposal guard refused the write (not allowed in chat, e.g. a change to your own account) or a report rule refused the call (`report_recipient_not_allowed`: a report email to an address outside the organization; `report_needs_organization` is no longer produced since step AI-7a, reports always cover your own organization, and appears only on older rows)
              * @enum {string}
              */
             decision:
@@ -31177,7 +31209,7 @@ export interface operations {
               | 'denied_ref'
               | 'denied_budget'
               | 'denied_guard';
-            /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing) */
+            /** @description The API error code of a failed call, or the executor decision of a refused one. The native report tools (step AI-R) add `assistant_report_not_found` (404), `assistant_report_purged` (410), `assistant_report_too_large` (413), `assistant_report_generation_limit` and `assistant_report_email_limit` (429, refused `denied_budget`), `assistant_report_storage_failed` (502) and `assistant_report_sources_unavailable` (503); step AI-6: `assistant_report_not_ready` (409, `report_send_email` on a report still being generated in the background) and `assistant_unknown_placeholder` (`denied_schema`: tool arguments name a placeholder unknown in this conversation, `pseudonymized` data sharing); step AI-7a: `assistant_foreign_organization` (an argument or forced binding named another organization: `denied_permission` or `denied_not_applicable`, no request made) and `assistant_own_organization_only` (`denied_permission`: the session acts under a platform override) */
             errorCode: string | null;
             hasMore: boolean;
             httpStatus: number | null;
@@ -31235,7 +31267,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the organization turned the assistant off (`assistant_tenant_disabled`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the organization feature `ai_assistant` is off (`assistant_not_enabled`) or the organization turned the assistant off (`assistant_tenant_disabled`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -31253,7 +31285,8 @@ export interface operations {
               | 'user_required'
               | 'mfa_enrollment_required'
               | 'assistant_not_enabled'
-              | 'assistant_tenant_disabled';
+              | 'assistant_tenant_disabled'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -31460,7 +31493,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -31473,7 +31506,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -31639,7 +31676,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -31652,7 +31689,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -31901,7 +31942,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -31914,7 +31955,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -31925,7 +31970,7 @@ export interface operations {
           };
         };
       };
-      /** @description Unknown report, or one of another user, organization or platform override */
+      /** @description Unknown report, or one of another user or organization */
       404: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -32088,7 +32133,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -32101,7 +32146,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -33323,6 +33372,7 @@ export interface operations {
              * @enum {string}
              */
             reason?:
+              | 'platform_override'
               | 'platform_disabled'
               | 'feature_disabled'
               | 'tenant_disabled'
@@ -33474,7 +33524,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -33487,7 +33537,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -33604,7 +33658,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];
@@ -33617,7 +33671,11 @@ export interface operations {
         content: {
           'application/json': {
             /** @enum {string} */
-            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
             correlationId?: string;
             error: string;
             message: string;
@@ -89563,7 +89621,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Not a platform user, an API key, an override session, or no MFA */
+      /** @description Not a platform user, an API key, an override session, an AI assistant request, or no MFA */
       403: {
         headers: {
           'RateLimit-Limit': components['headers']['RateLimit-Limit'];

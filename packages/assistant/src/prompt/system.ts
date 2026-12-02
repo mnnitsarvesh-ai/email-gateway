@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { sanitizeText } from '../results/sanitize';
 
 /**
- * The versioned system prompt `assistant-system/7` (design 28 D7, D10; step AI-2 D9: writes are
+ * The versioned system prompt `assistant-system/8` (design 28 D7, D10; step AI-2 D9: writes are
  * proposals confirmed in a card; step AI-3 D11: rule 12, no self-service of authority, no
  * credentials, re-authentication for identity changes, the assistant's own settings; step AI-R
  * D10: rule 13, reports through `report_generate` and `report_send_email`; step AI-4 D12: rule
@@ -12,16 +12,19 @@ import { sanitizeText } from '../results/sanitize';
  * message content in DLP pattern tests; step AI-5 D11: rule 15, compliance and integrations:
  * portal-only content, disposal, hold release and key rotation, re-authentication for weakening
  * compliance changes, the provider wizard with server-filled impact tokens, no secrets in chat;
- * step AI-6 D9: rule 13 gains background reports, rule 16 pseudonymization placeholders).
- * `prompts/assistant-system-1.md` to `assistant-system-6.md` stay in the package because stored
+ * step AI-6 D9: rule 13 gains background reports, rule 16 pseudonymization placeholders; step
+ * AI-7a D4, ADR-0111: the `# Scope` section limits the assistant to the signed-in user's own
+ * organization for every role, platform operators and super administrators included, and rule
+ * 14 lists what platform operators can still read).
+ * `prompts/assistant-system-1.md` to `assistant-system-7.md` stay in the package because stored
  * turns reference their `prompt_version`. Layout, stable first for
  * prompt caching: the prompt text, then the catalogue index (stable per permission set and
  * registry version), then the volatile context block (organization, user, roles, current time,
  * time zone, registry version).
  */
 
-export const PROMPT_VERSION = 'assistant-system/7';
-export const PROMPT_FILE = 'assistant-system-7.md';
+export const PROMPT_VERSION = 'assistant-system/8';
+export const PROMPT_FILE = 'assistant-system-8.md';
 const PACKAGE_DIR = join(__dirname, '..', '..');
 
 export interface PromptTemplate {
