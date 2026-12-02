@@ -92,7 +92,9 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
         [{ id: 3n, organization_id: 42n, object_key: null }],
       ],
     );
-    const { s3, listed, deleted } = s3Double([KEY(2)]);
+    const PDF = (n: number) => KEY(n).replace(/\.html$/, '.pdf');
+    // Report 1 has a cached PDF (step AI-7b); report 2 has neither object.
+    const { s3, listed, deleted } = s3Double([KEY(2), PDF(2)]);
     const counts = await new AssistantTenantDataRepository(writer, s3).purgeOrganization(SCOPE, 2);
     expect(counts).toEqual({
       ai_chat_report_deliveries: 2,
@@ -112,9 +114,10 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
       reportObjects: 2,
     });
     // Only keys of the organization's report prefix; every version of a key is deleted (the
-    // mail bucket is versioned); a missing object (no version) counts as deleted.
-    expect(listed).toEqual([KEY(1), KEY(2)]);
-    expect(deleted).toEqual([`${KEY(1)}@v2`, `${KEY(1)}@v1`]);
+    // mail bucket is versioned); a missing object (no version) counts as deleted. Step AI-7b D5:
+    // the derived PDF key of each report first, then its HTML key.
+    expect(listed).toEqual([PDF(1), KEY(1), PDF(2), KEY(2)]);
+    expect(deleted).toEqual([`${PDF(1)}@v2`, `${PDF(1)}@v1`, `${KEY(1)}@v2`, `${KEY(1)}@v1`]);
     expect(statements.map((s) => tableOf(s.sql))).toEqual([
       'ai_chat_report_deliveries',
       'ai_chat_report_deliveries',

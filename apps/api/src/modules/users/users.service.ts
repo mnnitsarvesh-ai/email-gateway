@@ -569,6 +569,8 @@ export class UsersService {
       if (!(await this.users.softDelete(tx, scope, user.id, now))) {
         throw new NotFoundException('User not found');
       }
+      // Step AI-7b D10.1: the user's gateway sign-in accounts leave ATO monitoring.
+      await this.users.retireAtoAccounts(tx, scope, user.id, now);
       await this.users.consumeTokens(
         tx,
         scope,

@@ -1612,6 +1612,32 @@ export type AssistantTenantKeyProviderId = (typeof ASSISTANT_TENANT_KEY_PROVIDER
 /** Provider endpoint: https (http only in APP_ENV local/ci, checked in validateAssistantConfig). */
 const assistantEndpoint = z.url({ protocol: /^https?$/ });
 
+/**
+ * Step AI-7b (D4, §4.6): the renderer base URL, `http(s)://host[:port]` without credentials,
+ * path (other than `/`), query or fragment; normalized without the trailing slash.
+ */
+const reportRenderUrl = z
+  .string()
+  .refine((value) => {
+    if (value === '') return true;
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname !== '' &&
+        url.username === '' &&
+        url.password === '' &&
+        url.pathname === '/' &&
+        url.search === '' &&
+        url.hash === '' &&
+        !/[?#]/.test(value)
+      );
+    } catch {
+      return false;
+    }
+  }, 'must be empty or http(s)://host[:port] without path, query or credentials')
+  .transform((value) => (value === '' ? '' : new URL(value).origin));
+
 /** Model and deployment ids (`ai_chat_turns.model` is VARCHAR(64)). */
 const ASSISTANT_MODEL_ID = /^[A-Za-z0-9._:-]{1,64}$/;
 
@@ -1867,6 +1893,30 @@ export const assistantConfigShape = {
    * confirmation card can state it (same key, bounds and default as the archive-worker).
    */
   ARCHIVE_EXPORT_TTL_HOURS: int(1, 8_760).default(168),
+  /**
+   * AI-7b (D3 step 2, ADR-0112): switch of `GET /assistant/reports/{id}/pdf`; the PDF is offered
+   * only when this is true AND REPORT_RENDER_URL is set (else `503 assistant_report_pdf_disabled`).
+   */
+  ASSISTANT_REPORT_PDF_ENABLED: bool.default(true),
+  /**
+   * AI-7b (D4): base URL of the internal `report-renderer` (`http(s)://host[:port]`, no path,
+   * query or credentials); empty = PDF off. The api boots without the renderer running.
+   */
+  REPORT_RENDER_URL: reportRenderUrl.default(''),
+  /**
+   * AI-7b (D1, D4): bearer token of the renderer (≥ 32 characters, `_FILE` accepted, never
+   * logged); required when REPORT_RENDER_URL is set.
+   */
+  REPORT_RENDER_TOKEN: z
+    .string()
+    .min(32, 'must be at least 32 characters')
+    .max(1024, 'must be at most 1024 characters')
+    .regex(/^[\x21-\x7e]+$/, 'must be printable ASCII without spaces')
+    .optional(),
+  /** AI-7b (D4): one renderer call (above the renderer's own 30 s job deadline). */
+  REPORT_RENDER_TIMEOUT_MS: int(5000, 120_000).default(35_000),
+  /** AI-7b (D2, D4): size bound of a rendered or cached PDF (`413 assistant_report_pdf_too_large`). */
+  ASSISTANT_REPORT_PDF_MAX_BYTES: int(1_048_576, 52_428_800).default(20_971_520),
 };
 
 export type AssistantConfigKeys = {
@@ -1884,7 +1934,8 @@ export type AssistantConfigKeys = {
  * assistant is enabled, names its model for anthropic/openai and has the credentials of its
  * provider; tenant keys need the encryption key (and a different previous key); the synchronous
  * report window fits in REPORTS_MAX_RANGE_DAYS; the report job consumer needs
- * RABBITMQ_ASSISTANT_URL. Messages name the key, never the value.
+ * RABBITMQ_ASSISTANT_URL. Step AI-7b (§4.6): a set REPORT_RENDER_URL needs REPORT_RENDER_TOKEN.
+ * Messages name the key, never the value.
  */
 export function validateAssistantConfig(
   cfg: Pick<
@@ -1902,7 +1953,9 @@ export function validateAssistantConfig(
     | 'ASSISTANT_TENANT_KEYS_ENABLED'
     | 'ASSISTANT_REPORT_SYNC_MAX_HOURS'
     | 'ASSISTANT_REPORT_JOBS_CONSUMER'
+    | 'REPORT_RENDER_URL'
   > & {
+    REPORT_RENDER_TOKEN?: string | undefined;
     ASSISTANT_FALLBACK_MODEL?: string | undefined;
     ASSISTANT_TENANT_KEY_ENCRYPTION_KEY?: string | undefined;
     ASSISTANT_TENANT_KEY_ENCRYPTION_KEY_PREVIOUS?: string | undefined;
@@ -2061,6 +2114,10 @@ function validateAssistantHardeningConfig(
   }
   if (cfg.ASSISTANT_REPORT_JOBS_CONSUMER && cfg.RABBITMQ_ASSISTANT_URL === undefined) {
     refuse('RABBITMQ_ASSISTANT_URL', 'is required when ASSISTANT_REPORT_JOBS_CONSUMER=true');
+  }
+  // Step AI-7b (§4.6): the renderer needs its token.
+  if (cfg.REPORT_RENDER_URL !== '' && cfg.REPORT_RENDER_TOKEN === undefined) {
+    refuse('REPORT_RENDER_TOKEN', 'is required when REPORT_RENDER_URL is set');
   }
 }
 

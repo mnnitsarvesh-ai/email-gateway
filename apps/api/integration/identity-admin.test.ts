@@ -30,7 +30,9 @@
 // @covers put /api/v1/users/:id/roles
 // ---- end of route coverage ----
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { IncidentStores } from '../src/modules/incidents/incident-stores';
 import { createIntegrationApp, type IntegrationApp } from './support/app';
+import { deleteAtoRows } from './support/ato';
 import {
   createFixtures,
   type FixtureOrganization,
@@ -487,6 +489,37 @@ describe('profile, deletion and MFA reset', () => {
         return (list.body.data as Array<{ id: string }>).map((u) => u.id);
       }, POLL)
       .not.toContain(user.publicId);
+  });
+
+  it('step AI-7b D10.1: DELETE retires the user’s gateway ATO accounts only, in the same transaction', async () => {
+    const { org, token } = await orgWithAdmin();
+    fx.registerCleanup(() => deleteAtoRows(ctx.prisma, [org.id]), { rerunOnConflict: true });
+    const user = await fx.createUser(org, { roles: ['read_only_user'] });
+    const other = await fx.createUser(org, { roles: ['read_only_user'] });
+    const ensure = (subject: Parameters<IncidentStores['ato']['ensureAccount']>[1]['subject']) =>
+      ctx.prisma.$transaction((tx) =>
+        ctx.get(IncidentStores).ato.ensureAccount(tx, {
+          organizationId: org.id,
+          subject,
+          at: new Date(),
+        }),
+      );
+    const own = await ensure({ kind: 'gateway_user', userId: user.id });
+    const others = await ensure({ kind: 'gateway_user', userId: other.id });
+    const mailbox = await ensure({
+      kind: 'mailbox',
+      address: `${uniqueSuffix()}@it-ato.example.test`,
+    });
+    await ctx.http.delete(`/api/v1/users/${user.publicId}`).set(bearer(token)).expect(204);
+    const status = async (id: bigint) =>
+      (await ctx.prisma.atoAccount.findUniqueOrThrow({ where: { id } })).status;
+    expect(await status(own.id)).toBe('retired');
+    expect(await status(others.id)).toBe('active');
+    expect(await status(mailbox.id)).toBe('active');
+    // The incidents and history are untouched (none were created); the row keeps its risk data.
+    const row = await ctx.prisma.atoAccount.findUniqueOrThrow({ where: { id: own.id } });
+    expect(row.userId).toBe(user.id);
+    expect(row.updatedAt.getTime()).toBeGreaterThanOrEqual(own.updatedAt.getTime());
   });
 
   it('resets MFA with an MFA session only, revoking the target sessions', async () => {

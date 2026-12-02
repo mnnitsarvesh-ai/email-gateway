@@ -685,7 +685,8 @@ function atoSection(
       `Account takeover figures cover the ${periodLabel({ from: o.from, to: o.to, range: o.range }).toLowerCase()} ending ${fmtUtc(o.to)} (the overview supports 24 hours, 7 days and 30 days).`,
     );
   if (accounts) {
-    const rows = accounts.data.slice(0, BAR_MAX);
+    // Step AI-7b D10: retired accounts (and rows without a status) are never listed.
+    const rows = accounts.data.filter((a) => a.status === 'active').slice(0, BAR_MAX);
     const name = (a: (typeof rows)[number]) =>
       a.address
         ? dataText(a.address, DATA_CAPS.address)

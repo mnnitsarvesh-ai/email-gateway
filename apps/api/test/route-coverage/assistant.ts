@@ -15,8 +15,10 @@
  * operations: the stubbed refusal/validation/view suite `assistant-hardening.e2e.test.ts`, the
  * admin/feedback/search/audit integration suite (`assistant-admin.test.ts`), the tenant-key routes
  * in the provider-fallback suite, and the assistant tenant-isolation suite (another
- * organization's feedback, search, admin and audit rows and provider key: 404 or empty). Consumed
- * by the route inventory (`route-coverage/index.ts`).
+ * organization's feedback, search, admin and audit rows and provider key: 404 or empty). Step
+ * AI-7b (docs/plan/steps/41-assistant-report-pdf.md §4.2, §8) adds the report PDF, covered by the
+ * stubbed e2e suite and the PDF integration suite (contract-faithful renderer test server, another
+ * user or organization 404). Consumed by the route inventory (`route-coverage/index.ts`).
  */
 import type { RouteCoverage } from './insights';
 
@@ -28,6 +30,7 @@ const REPORTS_INT = 'apps/api/integration/assistant-reports.test.ts';
 const HARDENING_E2E = 'apps/api/test/assistant-hardening.e2e.test.ts';
 const ADMIN_INT = 'apps/api/integration/assistant-admin.test.ts';
 const FALLBACK_INT = 'apps/api/integration/assistant-provider-fallback.test.ts';
+const REPORT_PDF_INT = 'apps/api/integration/assistant-report-pdf.test.ts';
 
 const hardening = (route: string, integration: string, cursor?: 'v1'): RouteCoverage => ({
   ...entry(route, cursor),
@@ -44,7 +47,8 @@ const entry = (route: string, cursor?: 'v1'): RouteCoverage => ({
 });
 
 /**
- * The routes of `NEW_IN_AI_1`, `NEW_IN_AI_2`, `NEW_IN_AI_R` and `NEW_IN_AI_6` (route inventory),
+ * The routes of `NEW_IN_AI_1`, `NEW_IN_AI_2`, `NEW_IN_AI_R`, `NEW_IN_AI_6` and `NEW_IN_AI_7B`
+ * (route inventory),
  * in §4.1 order.
  */
 export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
@@ -78,6 +82,13 @@ export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
   },
   // Step AI-R §4.1 (`NEW_IN_AI_R`).
   { ...entry('get /api/v1/assistant/reports/:reportId'), integration: REPORTS_INT },
+  // Step AI-7b §4.2 (`NEW_IN_AI_7B`): the report PDF; its suite also proves the 404 of another
+  // user's and another organization's report.
+  {
+    ...entry('get /api/v1/assistant/reports/:reportId/pdf'),
+    integration: REPORT_PDF_INT,
+    crossTenant: REPORT_PDF_INT,
+  },
   // Step AI-6 §4.1 (`NEW_IN_AI_6`, contracts §35.6).
   hardening('put /api/v1/assistant/settings/provider-key', FALLBACK_INT),
   hardening('delete /api/v1/assistant/settings/provider-key', FALLBACK_INT),

@@ -550,3 +550,11 @@ data:
   TI_RSPAMD_MAP_MAX_ENTRIES: '200000'
   # TEST-ONLY keys (TI_ALLOW_HTTP_SOURCES, TI_FETCH_TEST_*, URL_FETCH_CA_FILE) are never set: the
   # intel-worker refuses them outside APP_ENV local/ci.
+  # Assistant report PDF (step AI-7b §4.6, docs/deployment/report-renderer.md): read by the api and
+  # api-assistant (the PDF route is an assistant route, served by api-assistant). The bearer token
+  # is the Secret email-gateway-report-render-token (REPORT_RENDER_TOKEN_FILE), never here. The
+  # renderer itself does not read this ConfigMap (it carries keys the renderer refuses).
+  ASSISTANT_REPORT_PDF_ENABLED: 'true'
+  REPORT_RENDER_URL: http://report-renderer:3095
+  REPORT_RENDER_TIMEOUT_MS: '35000'
+  ASSISTANT_REPORT_PDF_MAX_BYTES: '20971520'

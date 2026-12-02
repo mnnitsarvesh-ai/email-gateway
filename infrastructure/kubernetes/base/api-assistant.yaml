@@ -203,6 +203,10 @@ spec:
                 name: PROVIDER_ROUTE_TOKEN_KEY_FILE,
                 value: /var/run/secrets/provider-route-token-key/key,
               }
+            # Assistant report PDF (step AI-7b D4, docs/deployment/report-renderer.md): the bearer
+            # token of the report-renderer (Secret email-gateway-report-render-token, shared with
+            # the renderer only). REPORT_RENDER_URL and the PDF switches are in the ConfigMap.
+            - { name: REPORT_RENDER_TOKEN_FILE, value: /var/run/secrets/report-render/token }
             # Trusted client-IP forwarder (step 7.1 P5, ADR-0060): the secret shared with the
             # admin portal BFF only (its own Secret, mounted in api and admin-portal only). With
             # it, X-EG-Client-IP from the portal becomes the request's client IP. Rotation:
@@ -363,6 +367,7 @@ spec:
                 mountPath: /var/run/secrets/api-trusted-forwarder,
                 readOnly: true,
               }
+            - { name: report-render, mountPath: /var/run/secrets/report-render, readOnly: true }
             - {
                 name: provider-credential-key,
                 mountPath: /var/run/secrets/provider-credential-key,
@@ -447,6 +452,11 @@ spec:
         - name: api-trusted-forwarder
           secret:
             secretName: email-gateway-api-trusted-forwarder
+            items: [{ key: token, path: token }]
+        # Step AI-7b: the renderer's bearer token (api, api-assistant and report-renderer only).
+        - name: report-render
+          secret:
+            secretName: email-gateway-report-render-token
             items: [{ key: token, path: token }]
         # Step 8.2: the credential key (the api encrypts only), the impact-token key (api only)
         # and the route-token key (api and delivery-worker).
@@ -581,8 +591,8 @@ spec:
 # Ingress from the ingress controller (the api-assistant Ingress), the admin portal BFF
 # (API_ASSISTANT_INTERNAL_URL) and Prometheus (/metrics), all on the http port 3000 (the kubelet's
 # probes are not subject to policies). Egress: the MySQL writer and reader, Redis, RabbitMQ
-# (eg-assistant), cluster DNS, OTLP and the api pods (loopback tool calls through the api Service,
-# port 80 -> 3000). HTTPS to the LLM providers and S3 is NOT in the base: the component
+# (eg-assistant), cluster DNS, OTLP, the api pods (loopback tool calls through the api Service,
+# port 80 -> 3000) and the report-renderer on 3095 (step AI-7b, Download PDF). HTTPS to the LLM providers and S3 is NOT in the base: the component
 # components/assistant-llm-egress adds it as ipBlocks of the configured endpoints only (no
 # 0.0.0.0/0), so the pod fails closed (readiness checks S3) until an environment sets its ranges.
 # The CIDRs are the managed services' subnets: replace per environment.
@@ -639,3 +649,8 @@ spec:
         - podSelector:
             matchLabels: { app.kubernetes.io/name: api }
       ports: [{ protocol: TCP, port: 3000 }]
+    # Step AI-7b D1: the report-renderer (Download PDF; Service port 3095 = pod port).
+    - to:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: report-renderer }
+      ports: [{ protocol: TCP, port: 3095 }]

@@ -3,18 +3,20 @@
 import {
   AlertTriangleIcon,
   DownloadIcon,
+  FileDownIcon,
   FileXIcon,
   Loader2Icon,
   Maximize2Icon,
   RefreshCwIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { DateTime } from '@/components/domain/date-time';
 import { ToneBadge } from '@/components/domain/tone-badge';
 import { LoadingState } from '@/components/states/loading-state';
 import { Button } from '@/components/ui/button';
-import type { ApiError } from '@/lib/api/errors';
+import { api, unwrap } from '@/lib/api/client';
+import { ApiError } from '@/lib/api/errors';
 import { useApiQuery } from '@/lib/api/hooks';
 import type { Tone } from '@/lib/design/tokens';
 import { cn } from '@/lib/utils';
@@ -25,6 +27,7 @@ import type {
   ReportDelivery,
   ReportDocument,
   ReportOmissionReason,
+  ReportView,
 } from './types';
 
 /**
@@ -87,19 +90,25 @@ export function utcMinute(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toISOString().slice(0, 16).replace('T', ' ');
 }
 
-/** `security-report-<YYYY-MM-DD>.html` (the UTC date the report was generated). */
-export function reportFileName(generatedAt: string | null | undefined): string {
+/**
+ * `security-report-<YYYY-MM-DD>.<extension>` (the UTC date the report was generated); one helper
+ * for the HTML and the PDF name (step AI-7b D7).
+ */
+export function reportFileName(
+  generatedAt: string | null | undefined,
+  extension: 'html' | 'pdf' = 'html',
+): string {
   const date = generatedAt ? new Date(generatedAt) : null;
   const day = date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : 'download';
-  return `security-report-${day}.html`;
+  return `security-report-${day}.${extension}`;
 }
 
 /**
- * Saves the report HTML as a local file on the user's request: a Blob URL on a temporary anchor
- * with `download`, revoked right after the click (the HTML never becomes a navigable page).
+ * Saves a Blob as a local file on the user's request: a Blob URL on a temporary anchor with
+ * `download`, revoked right after the click (the content never becomes a navigable page).
  */
-export function downloadReportHtml(html: string, fileName: string): void {
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName;
@@ -108,6 +117,193 @@ export function downloadReportHtml(html: string, fileName: string): void {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Saves the report HTML as a local file (the HTML of the loaded report document). */
+export function downloadReportHtml(html: string, fileName: string): void {
+  saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), fileName);
+}
+
+/** Step AI-7b (D7): texts of the Download PDF button and its errors. */
+export const PDF_UNAVAILABLE_TEXT = 'PDF download is not available';
+export const PDF_PREPARING_TEXT = 'Preparing PDF…';
+export const PDF_BUSY_TEXT = 'The PDF service is busy. Try again in a few seconds.';
+export const PDF_DOWN_TEXT = 'PDF download is not available right now.';
+export const PDF_NOT_READY_TEXT = 'The report is not ready yet.';
+export const PDF_TOO_LARGE_TEXT = 'This report is too large for a PDF. Download the HTML instead.';
+
+const PDF_FILE_NAME = /^[A-Za-z0-9._-]+\.pdf$/;
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+
+/**
+ * `true` when the report view offers the PDF (D6: `pdf.available`). A document of an older api
+ * without the `pdf` field counts as unavailable.
+ */
+export function isPdfAvailable(report: ReportView | undefined): boolean {
+  const pdf = (report as { pdf?: { available?: unknown } } | undefined)?.pdf;
+  return report?.status === 'available' && pdf?.available === true;
+}
+
+/** The file name the api names in `Content-Disposition` when it is a plain `*.pdf` name. */
+export function pdfFileNameFrom(disposition: string | null, fallbackName: string): string {
+  const match = disposition?.match(/filename="?([^";]+)"?/i);
+  const name = match?.[1]?.trim();
+  return name && PDF_FILE_NAME.test(name) ? name : fallbackName;
+}
+
+function isBlobLike(value: unknown): value is Blob {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Blob).slice === 'function' &&
+    typeof (value as Blob).type === 'string' &&
+    typeof (value as Blob).size === 'number'
+  );
+}
+
+function invalidPdf(requestId: string | null): ApiError {
+  return new ApiError({
+    status: 200,
+    code: 'assistant_report_pdf_invalid',
+    message: 'The response was not a PDF',
+    requestId,
+    operationId: 'AssistantReportsController_pdf_v1',
+  });
+}
+
+/**
+ * Downloads the report PDF (D7): `GET /assistant/reports/{reportId}/pdf` through the BFF as a
+ * Blob, checked to be `application/pdf` starting with `%PDF-`, then saved through a temporary
+ * Blob URL. Never the browser print dialog and never a navigation to the route (an error would replace
+ * the page). Throws an ApiError (status, code, message, request id) on failure.
+ */
+export async function downloadReportPdf(reportId: string, fallbackName: string): Promise<void> {
+  let disposition: string | null = null;
+  let requestId: string | null = null;
+  const blob = await unwrap(
+    api
+      .GET('/api/v1/assistant/reports/{reportId}/pdf', {
+        params: { path: { reportId } },
+        parseAs: 'blob',
+      })
+      .then((result) => {
+        disposition = result.response.headers.get('content-disposition');
+        requestId = result.response.headers.get('x-request-id');
+        return result;
+      }),
+    'AssistantReportsController_pdf_v1',
+  );
+  // Duck-typed: the fetch implementation's Blob need not be the window's Blob class.
+  if (!isBlobLike(blob)) throw invalidPdf(requestId);
+  const type = blob.type.split(';')[0]?.trim().toLowerCase();
+  if (type !== 'application/pdf' || blob.size < PDF_MAGIC.length) throw invalidPdf(requestId);
+  const head = new Uint8Array(await blob.slice(0, PDF_MAGIC.length).arrayBuffer());
+  if (!PDF_MAGIC.every((byte, index) => head[index] === byte)) throw invalidPdf(requestId);
+  saveBlob(blob, pdfFileNameFrom(disposition, fallbackName));
+}
+
+/** The text of a failed PDF download (D7). */
+export function reportPdfErrorText(error: ApiError): string {
+  const requestId = error.requestId ? ` Request ID: ${error.requestId}` : '';
+  switch (error.status) {
+    case 404:
+      return NOT_FOUND_TEXT;
+    case 409:
+      return PDF_NOT_READY_TEXT;
+    case 410:
+      return PURGED_TEXT;
+    case 413:
+      return PDF_TOO_LARGE_TEXT;
+    case 503:
+      return error.code === 'assistant_report_pdf_busy' ? PDF_BUSY_TEXT : PDF_DOWN_TEXT + requestId;
+    case 502:
+    case 504:
+      return PDF_DOWN_TEXT + requestId;
+    default:
+      return `The PDF could not be downloaded: ${error.message} (${error.code}).${requestId}`;
+  }
+}
+
+/** State of one report's PDF download: running flag, last error, and the start action. */
+export function useReportPdfDownload(reportId: string, fallbackName: string) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const start = useCallback(async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await downloadReportPdf(reportId, fallbackName);
+    } catch (caught) {
+      if (mounted.current)
+        setError(
+          caught instanceof ApiError
+            ? caught
+            : new ApiError({ status: 0, code: 'error', message: 'The PDF could not be saved' }),
+        );
+    } finally {
+      if (mounted.current) setPending(false);
+    }
+  }, [reportId, fallbackName]);
+  return { pending, error, start };
+}
+
+/**
+ * The Download PDF button (D7), placed right after Download HTML in the "Report actions" group.
+ * Enabled only when the report is available and the view offers the PDF; while the PDF is
+ * prepared it shows a spinner and is disabled.
+ */
+export function ReportPdfButton({
+  available,
+  pending,
+  onDownload,
+}: {
+  available: boolean;
+  pending: boolean;
+  onDownload: () => void;
+}) {
+  const descriptionId = useId();
+  const described = !available && !pending;
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={!available || pending}
+        aria-describedby={described ? descriptionId : undefined}
+        title={described ? PDF_UNAVAILABLE_TEXT : undefined}
+        onClick={onDownload}
+      >
+        {pending ? (
+          <Loader2Icon className="animate-spin" aria-hidden />
+        ) : (
+          <FileDownIcon aria-hidden />
+        )}
+        {pending ? PDF_PREPARING_TEXT : 'Download PDF'}
+      </Button>
+      {described ? (
+        <span id={descriptionId} className="sr-only">
+          {PDF_UNAVAILABLE_TEXT}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** The inline error of a failed PDF download, under the report actions. */
+export function ReportPdfError({ error }: { error: ApiError | null }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="text-xs text-destructive">
+      {reportPdfErrorText(error)}
+    </p>
+  );
 }
 
 /** Step AI-6 (D5): how often a background report is polled. */
@@ -202,7 +398,10 @@ function useFirstVisible<T extends Element>() {
 
 /**
  * The sandboxed frame of the report HTML. `sandbox=""` (every restriction on), the HTML only as
- * `srcdoc`, no referrer; 560 px high (420 px below `md`) in the card, the viewport on the page.
+ * `srcdoc`, no referrer; the card's full content width and 600 px high (460 px below `md`) in the
+ * card, the viewport on the page. Step AI-7b (D9): not `loading="lazy"` (the card already defers
+ * loading the document until it is visible); callers key it by `${reportId}:${sha256}` so a
+ * changed document remounts the frame scrolled to its top.
  */
 export function ReportFrame({
   html,
@@ -219,11 +418,10 @@ export function ReportFrame({
       srcDoc={html}
       title={REPORT_FRAME_TITLE}
       referrerPolicy="no-referrer"
-      loading="lazy"
       className={cn(
-        'block w-full rounded-md border bg-white',
+        'block w-full min-w-0 rounded-md border bg-white',
         variant === 'card'
-          ? 'h-[420px] md:h-[560px]'
+          ? 'h-[460px] md:h-[600px]'
           : 'h-[calc(100dvh-16rem)] min-h-[420px] md:h-[calc(100dvh-13rem)]',
         className,
       )}
@@ -479,6 +677,10 @@ export function ReportCard({ card, onNavigate }: { card: AssistantCard; onNaviga
   const report = card.report;
   const [ref, visible] = useFirstVisible<HTMLElement>();
   const query = useReportDocument(report?.reportId ?? '', visible && Boolean(report));
+  const pdf = useReportPdfDownload(
+    report?.reportId ?? '',
+    reportFileName(query.data?.report.createdAt ?? report?.generatedAt, 'pdf'),
+  );
   if (!report) return null;
   const data = query.data;
   const html = data?.report.status === 'available' ? data.html : null;
@@ -491,6 +693,7 @@ export function ReportCard({ card, onNavigate }: { card: AssistantCard; onNaviga
       ? report.omitted
       : data.report.omitted.map((entry) => ({ ...entry, code: entry.code ?? null }));
   const generatedAt = report.generatedAt || data?.report.createdAt || null;
+  const pdfAvailable = html !== null && isPdfAvailable(data?.report);
   const fullSize = safePortalHref(`/assistant/reports/${report.reportId.toLowerCase()}`);
   return (
     <section
@@ -526,7 +729,9 @@ export function ReportCard({ card, onNavigate }: { card: AssistantCard; onNaviga
           onRetry={() => void query.refetch()}
         />
       )}
-      {html !== null ? <ReportFrame html={html} /> : null}
+      {html !== null ? (
+        <ReportFrame key={`${report.reportId}:${data?.report.sha256 ?? ''}`} html={html} />
+      ) : null}
       <div role="group" aria-label="Report actions" className="flex flex-wrap items-center gap-2">
         {fullSize ? (
           <Button asChild variant="outline" size="sm">
@@ -548,7 +753,13 @@ export function ReportCard({ card, onNavigate }: { card: AssistantCard; onNaviga
           <DownloadIcon aria-hidden />
           Download HTML
         </Button>
+        <ReportPdfButton
+          available={pdfAvailable}
+          pending={pdf.pending}
+          onDownload={() => void pdf.start()}
+        />
       </div>
+      <ReportPdfError error={pdf.error} />
       {data ? (
         <ReportDeliveries
           deliveries={data.report.deliveries}

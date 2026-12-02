@@ -127,6 +127,104 @@ describe('reads over rows written by the stores', () => {
     }
   });
 
+  it('status filter (step AI-7b D10.3): active hides retired accounts and gone users; short pages continue', async () => {
+    const t2 = await seed.tenant();
+    const orgId = t2.org.id;
+    const gateway = (userId: bigint, riskScore: number) =>
+      seed
+        .tx((tx) =>
+          seed.stores.ato.ensureAccount(tx, {
+            organizationId: orgId,
+            subject: { kind: 'gateway_user', userId },
+            at: new Date(),
+          }),
+        )
+        .then((a) =>
+          ctx.prisma.atoAccount.update({
+            where: { id: a.id },
+            data: { riskScore, riskLevel: 'critical', riskUpdatedAt: new Date() },
+          }),
+        );
+    const deletedUser = await fx.createUser(t2.org, { roles: [] });
+    await ctx.prisma.user.update({
+      where: { id: deletedUser.id },
+      data: { deletedAt: new Date() },
+    });
+    const missing = await gateway(9_000_000_000_000n + BigInt(Date.now() % 1_000_000), 99);
+    const deleted = await gateway(deletedUser.id, 98);
+    const live = await gateway(t2.auditor.id, 97);
+    const retired = await seed.mailbox(orgId);
+    await ctx.prisma.atoAccount.update({
+      where: { id: retired.id },
+      data: { status: 'retired', riskScore: 96 },
+    });
+    const ids = (r: { body: unknown }) =>
+      ((r.body as { data?: Array<{ id: string }> }).data ?? []).map((a) => a.id);
+    const list = (query: string) => get(`${BASE}/accounts?${query}`, t2.analystAuth);
+    const seeded = [missing.publicId, deleted.publicId, live.publicId, retired.publicId];
+
+    // Unfiltered: unchanged (retired accounts and accounts of gone users included).
+    const all = await eventually(
+      () => list('limit=100'),
+      (r) => seeded.every((id) => ids(r).includes(id)),
+    );
+    expect(ids(all)).toEqual(expect.arrayContaining(seeded));
+    // active: no retired account, no account of a missing or soft-deleted user.
+    const active = await list('limit=100&status=active');
+    expect(active.status).toBe(200);
+    expect(ids(active)).toContain(live.publicId);
+    for (const gone of [missing, deleted, retired])
+      expect(ids(active)).not.toContain(gone.publicId);
+    expect(
+      (active.body.data as Array<{ status: string }>).every((a) => a.status === 'active'),
+    ).toBe(true);
+    // retired: only retired accounts.
+    const onlyRetired = await list('limit=100&status=retired');
+    expect(ids(onlyRetired)).toEqual([retired.publicId]);
+    // Orphans are excluded in the query: although the two gone users' accounts rank highest, the
+    // first page of one already holds the live account; the cursor walk never returns an orphan.
+    const first = await list('limit=1&kind=gateway_user&status=active');
+    expect(first.status).toBe(200);
+    expect(ids(first)).toEqual([live.publicId]);
+    const seen: string[] = [...ids(first)];
+    let cursor: string | null = first.body.nextCursor as string | null;
+    for (let page = 0; cursor !== null && page < 20; page += 1) {
+      const next = await list(
+        `limit=1&kind=gateway_user&status=active&cursor=${encodeURIComponent(cursor)}`,
+      );
+      expect(next.status).toBe(200);
+      seen.push(...ids(next));
+      cursor = next.body.nextCursor as string | null;
+    }
+    expect(cursor).toBeNull();
+    expect(seen).toContain(live.publicId);
+    expect(seen).not.toContain(missing.publicId);
+    expect(seen).not.toContain(deleted.publicId);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect((await list('status=deleted')).status).toBe(400);
+
+    // The report case (review finding): more orphans than a page, all outranking live accounts.
+    // A `sort=-riskScore&limit=10&status=active` page (the report source's read) is filled with
+    // the live accounts and never with an orphan.
+    const orphans = [];
+    for (let i = 0; i < 10; i += 1)
+      orphans.push(
+        await gateway(9_100_000_000_000n + BigInt(Date.now() % 1_000_000) * 16n + BigInt(i), 100),
+      );
+    const lives = [live];
+    for (let i = 0; i < 2; i += 1) {
+      const user = await fx.createUser(t2.org, { roles: [] });
+      lives.push(await gateway(user.id, 95 - i));
+    }
+    const top = await eventually(
+      () => list('sort=-riskScore&limit=10&status=active'),
+      (r) => lives.every((a) => ids(r).includes(a.publicId)),
+    );
+    expect(top.status).toBe(200);
+    expect(ids(top).slice(0, 3)).toEqual(lives.map((a) => a.publicId));
+    for (const orphan of orphans) expect(ids(top)).not.toContain(orphan.publicId);
+  });
+
   it('signals, auth events (audited), activity and score history', async () => {
     const id = compromised.account.publicId;
     const signals = await eventually(

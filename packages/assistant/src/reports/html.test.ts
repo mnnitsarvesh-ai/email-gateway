@@ -145,8 +145,18 @@ describe('renderReportHtml (design D4)', () => {
     expect(REPORT_CSP).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src data:");
     expect(REPORT_STYLE).not.toMatch(/url\(|@import|expression|javascript/i);
     expect(REPORT_STYLE).toContain('html{background:#ffffff');
-    expect(REPORT_STYLE).toContain('@media (max-width:720px)');
+    expect(REPORT_STYLE).toContain('@media (max-width:960px)');
     expect(REPORT_STYLE).toContain('@media print');
+    // Template assistant-report/2 (step AI-7b D8): rows, cards, charts kept whole; headers repeat.
+    expect(REPORT_STYLE).not.toContain('@media (max-width:720px)');
+    for (const rule of [
+      'html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}',
+      '.card,.chart-card,figure,tr,.legend{break-inside:avoid}',
+      'thead{display:table-header-group}',
+      'h1,h2,h3,caption,figcaption{break-after:avoid}',
+      '.table-wrap{overflow:visible}',
+    ])
+      expect(REPORT_STYLE).toContain(rule);
     expect(html).toContain('<h1>Security report</h1><p class="org">Example Test Org</p>');
     expect(html).toContain('Period: Last 7 days');
     expect(html).toContain('Generated Nov 23, 2026 09:00 UTC');

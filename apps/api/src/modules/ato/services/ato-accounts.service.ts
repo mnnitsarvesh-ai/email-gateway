@@ -81,6 +81,12 @@ import { AtoAccessService, parsePublicId } from './ato-access.service';
 
 const DAY = 86_400_000;
 
+/**
+ * Step AI-7b D10.3: most orphaned gateway-user ids excluded in the `status=active` query (orphans
+ * are transient: the ato-worker retires them, `DELETE /users/{id}` retires on soft delete).
+ */
+export const ATO_GONE_USER_IDS_MAX = 1000;
+
 type TrustedContextView = AccountDetailView['trustedContexts'][number];
 
 /**
@@ -161,8 +167,20 @@ export class AtoAccountsService {
       protected: f.protected?.values?.[0],
       domainId,
       q,
+      statuses: f.status?.values,
+      goneUserIds: undefined as readonly bigint[] | undefined,
     };
+    // Step AI-7b D10.3: exactly `status=active` also leaves out `gateway_user` accounts of missing
+    // or soft-deleted users. They are excluded in the query (so orphans never take the page's
+    // slots); `complete` is false only for an organization with more than
+    // ATO_GONE_USER_IDS_MAX orphaned users, whose remainder is dropped after the page decision.
+    const liveOnly = filters.statuses?.length === 1 && filters.statuses[0] === 'active';
+    if (liveOnly) {
+      const gone = await this.reads.goneGatewayUserIds(scope, ATO_GONE_USER_IDS_MAX);
+      filters.goneUserIds = gone.ids;
+    }
     const residual =
+      filters.statuses !== undefined ||
       filters.kinds !== undefined ||
       filters.levels !== undefined ||
       filters.hasActiveIncident !== undefined ||
@@ -200,6 +218,10 @@ export class AtoAccountsService {
       rows = fetched.slice(0, decision.rows);
       next = decision.next;
     }
+    // Step AI-7b D10.3: safety net for orphans beyond the excluded set (or a user deleted between
+    // the two reads): dropped after the page decision (the cursor stays the key of the last row
+    // read; only then may the page be shorter than `limit`).
+    if (liveOnly) rows = rows.filter((row) => !row.userGone);
     return {
       data: rows.map(accountSummary),
       nextCursor:

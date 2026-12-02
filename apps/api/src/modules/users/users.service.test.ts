@@ -95,6 +95,7 @@ function setup(target: UserRecord | null = userRecord()) {
     updateProfile: vi.fn(() => Promise.resolve('updated')),
     setStatus: vi.fn(() => Promise.resolve()),
     softDelete: vi.fn(() => Promise.resolve(true)),
+    retireAtoAccounts: vi.fn(() => Promise.resolve(1)),
     resetMfa: vi.fn(() => Promise.resolve()),
     consumeTokens: vi.fn(() => Promise.resolve(1)),
     organizationName: vi.fn(() => Promise.resolve('Acme')),
@@ -395,6 +396,30 @@ describe('status, roles and deletion', () => {
     expect(t.users.softDelete).toHaveBeenCalled();
     expect(t.events).toEqual(['tx:begin', 'tx:commit', 'sessions:revoked', 'cache:user']);
   });
+
+  it('retires the user’s gateway ATO accounts in the same transaction (step AI-7b D10.1)', async () => {
+    await t.service.remove(admin, scope, TARGET_ID, client);
+    expect(t.users.retireAtoAccounts).toHaveBeenCalledTimes(1);
+    const [tx, retireScope, userId, at] = t.users.retireAtoAccounts.mock.calls[0] as unknown as [
+      unknown,
+      unknown,
+      bigint,
+      Date,
+    ];
+    const [softTx, , softUserId, softAt] = t.users.softDelete.mock.calls[0] as unknown as [
+      unknown,
+      unknown,
+      bigint,
+      Date,
+    ];
+    expect(tx).toBe(softTx);
+    expect(retireScope).toBe(scope);
+    expect(userId).toBe(softUserId);
+    expect(at).toBe(softAt);
+    expect(t.users.softDelete.mock.invocationCallOrder[0]!).toBeLessThan(
+      t.users.retireAtoAccounts.mock.invocationCallOrder[0]!,
+    );
+  });
 });
 
 describe('profile and MFA', () => {
@@ -493,6 +518,7 @@ describe('target-side no escalation and the platform override (D8, D9)', () => {
     expect(t.users.updateProfile).not.toHaveBeenCalled();
     expect(t.users.setStatus).not.toHaveBeenCalled();
     expect(t.users.softDelete).not.toHaveBeenCalled();
+    expect(t.users.retireAtoAccounts).not.toHaveBeenCalled();
     expect(t.users.resetMfa).not.toHaveBeenCalled();
     expect(t.users.replaceRoles).not.toHaveBeenCalled();
     expect(t.invitations.createToken).not.toHaveBeenCalled();

@@ -47,7 +47,11 @@ import { ReportJobsRepository } from '../repositories/report-jobs.repository';
 import { ReportsRepository } from '../repositories/reports.repository';
 import { UsageRepository } from '../repositories/usage.repository';
 import { AssistantMetrics } from './assistant-metrics';
-import { isReportKeyOf, ReportObjectStore } from './reports/report-object-store';
+import {
+  deleteReportObjects,
+  isReportKeyOf,
+  ReportObjectStore,
+} from './reports/report-object-store';
 import { ReportsService } from './reports/reports.service';
 
 export interface RetentionResult {
@@ -334,7 +338,8 @@ export class AssistantRetentionService implements OnApplicationBootstrap, OnModu
     for (const row of await this.reports.pendingBefore(before, batch)) {
       try {
         if (row.objectKey !== null && isReportKeyOf(row.objectKey, row.organizationId)) {
-          await this.store.delete(row.organizationId, row.objectKey);
+          // Step AI-7b D5: the derived PDF key (if any) first, from the key before it is cleared.
+          await deleteReportObjects(this.store, row.organizationId, row.objectKey);
         }
       } catch (err) {
         this.logger.warn({

@@ -632,6 +632,8 @@ export const AccountListQuerySchema = defineListQuery({
     protected: { type: 'bool' },
     domainId: { type: 'publicId' },
     q: { type: 'string', maxLength: 320 },
+    // Step AI-7b D10.3: `active` also hides gateway-user accounts of missing or deleted users.
+    status: { type: 'enum', values: ['active', 'retired'], maxValues: 2 },
   },
   sorts: ['-riskScore', '-lastSignalAt', 'address'],
   defaultSort: '-riskScore',

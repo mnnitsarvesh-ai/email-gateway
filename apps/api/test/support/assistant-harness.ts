@@ -226,7 +226,7 @@ export function createAssistantHarness(
   const deliveriesRepo = world.reportWorld.deliveriesDouble();
   const directoryRepo = world.reportWorld.directoryDouble();
   const store = world.reportWorld.storeDouble();
-  const reports = new ReportsService(reportsRepo, deliveriesRepo, store);
+  const reports = new ReportsService(reportsRepo, deliveriesRepo, store, undefined, c);
   const generator = new ReportGeneratorService(c, reportsRepo, store, loopback, audit, metrics);
   const delivery = new ReportDeliveryService(
     c,

@@ -35,6 +35,11 @@ export interface AccountRow extends AtoAccount {
   domainPublicId: string | null;
   displayName: string | null;
   activeIncident: { publicId: string; severity: string; status: string } | null;
+  /**
+   * Step AI-7b D10.3: a `gateway_user` account whose user no longer exists or is soft-deleted
+   * (dropped from `status=active` listings; never part of a view).
+   */
+  userGone: boolean;
   override: {
     publicId: string;
     verdict: 'benign' | 'compromised';
@@ -55,6 +60,14 @@ export interface AccountFilters {
   domainId?: bigint | undefined;
   /** Lower-cased address prefix (≥ 2 characters). */
   q?: string | undefined;
+  /** Step AI-7b D10.3: account statuses. */
+  statuses?: readonly AtoAccount['status'][] | undefined;
+  /**
+   * Step AI-7b D10.3: leave out `gateway_user` accounts without a user id or whose user id is
+   * listed here (missing or soft-deleted users, from {@link AtoReadRepository.goneGatewayUserIds}),
+   * in the query, so a page is filled with accounts of live users.
+   */
+  goneUserIds?: readonly bigint[] | undefined;
 }
 
 export type AccountSort = '-riskScore' | '-lastSignalAt' | 'address';
@@ -184,6 +197,18 @@ export class AtoReadRepository {
       ...(filters.protected !== undefined && { protected: filters.protected }),
       ...(filters.domainId !== undefined && { domainId: filters.domainId }),
       ...(filters.q !== undefined && { address: { startsWith: filters.q } }),
+      ...(filters.statuses && { status: { in: [...filters.statuses] } }),
+      ...(filters.goneUserIds && {
+        NOT: {
+          kind: 'gateway_user' as const,
+          OR: [
+            { userId: null },
+            ...(filters.goneUserIds.length > 0
+              ? [{ userId: { in: [...filters.goneUserIds] } }]
+              : []),
+          ],
+        },
+      }),
       // Rows without the sort column are not part of that ordering (documented).
       ...(sort === '-lastSignalAt' && { lastSignalAt: { not: null } }),
       ...(sort === 'address' && filters.q === undefined && { address: { not: null } }),
@@ -238,6 +263,33 @@ export class AtoReadRepository {
           ? row.lastSignalAt!
           : row.address!;
     return { value, id: row.id };
+  }
+
+  /**
+   * Step AI-7b D10.3: the user ids of the organization's `active` `gateway_user` accounts whose
+   * user no longer exists or is soft-deleted (orphans the ato-worker has not retired yet), at most
+   * `max`. `complete` is false when there are more (the caller then still drops the rest after the
+   * page decision). One index-backed anti-join on the replica (or the given client).
+   */
+  async goneGatewayUserIds(
+    scope: TenantScope,
+    max: number,
+    db?: Db,
+  ): Promise<{ ids: bigint[]; complete: boolean }> {
+    const org = scope.organizationId;
+    const rows = await this.db(db).$queryRaw<{ userId: bigint }[]>`
+      SELECT DISTINCT a.user_id AS userId
+        FROM ato_accounts a
+        LEFT JOIN users u ON u.id = a.user_id AND u.organization_id = a.organization_id
+       WHERE a.organization_id = ${org}
+         AND a.kind = 'gateway_user'
+         AND a.status = 'active'
+         AND a.user_id IS NOT NULL
+         AND (u.id IS NULL OR u.deleted_at IS NOT NULL)
+       ORDER BY a.user_id
+       LIMIT ${max + 1}`;
+    const ids = rows.map((r) => BigInt(r.userId));
+    return { ids: ids.slice(0, max), complete: ids.length <= max };
   }
 
   /**
@@ -340,7 +392,7 @@ export class AtoReadRepository {
         ? []
         : client.user.findMany({
             where: { organizationId: org, id: { in: userIds } },
-            select: { id: true, organizationId: true, displayName: true },
+            select: { id: true, organizationId: true, displayName: true, deletedAt: true },
           }),
       connectorIds.length === 0
         ? []
@@ -374,8 +426,10 @@ export class AtoReadRepository {
     return rows.map((r) => {
       const incident = incidents.find((i) => i.id === r.activeIncidentId);
       const override = overrides.find((o) => o.id === r.overrideId);
+      const user = r.kind === 'gateway_user' ? users.find((u) => u.id === r.userId) : undefined;
       return {
         ...r,
+        userGone: r.kind === 'gateway_user' && (user === undefined || user.deletedAt !== null),
         domainPublicId: domains.find((d) => d.id === r.domainId)?.publicId ?? null,
         displayName:
           r.kind === 'gateway_user'

@@ -201,6 +201,20 @@ export class ReportsRepository {
   }
 
   /**
+   * Step AI-7b D2 (I35): the current status, object key and SHA-256 of one report, read on the
+   * writer after a PDF was cached (the report may have been purged meanwhile).
+   */
+  objectState(
+    organizationId: bigint,
+    id: bigint,
+  ): Promise<Pick<ReportRow, 'status' | 'objectKey' | 'sha256'> | null> {
+    return this.writer.aiChatReport.findFirst({
+      where: { organizationId, id },
+      select: { status: true, objectKey: true, sha256: true },
+    });
+  }
+
+  /**
    * D5 step 1: a report of the owner in THIS conversation, by public id (any status: purged and
    * oversize are refused by the caller with their own codes), or the latest one that is
    * `available` or still being generated (step AI-6 D5: a newer `queued`/`pending` report is

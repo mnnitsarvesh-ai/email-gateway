@@ -53,6 +53,12 @@ export const ASSISTANT_ERROR_CODES = {
   searchTimeout: 'assistant_search_timeout',
   adminConversationNotFound: 'assistant_admin_conversation_not_found',
   reportNotReady: 'assistant_report_not_ready',
+  // Step AI-7b §4.2 (contracts §42): `GET /assistant/reports/{reportId}/pdf`.
+  reportPurged: 'assistant_report_purged',
+  reportPdfDisabled: 'assistant_report_pdf_disabled',
+  reportPdfBusy: 'assistant_report_pdf_busy',
+  reportPdfUnavailable: 'assistant_report_pdf_unavailable',
+  reportPdfTooLarge: 'assistant_report_pdf_too_large',
 } as const;
 
 /**
@@ -421,3 +427,49 @@ export const assistantSearchTimeout = (): CodedHttpException =>
 
 export const assistantAdminConversationNotFound = (): CodedHttpException =>
   err(HttpStatus.NOT_FOUND, C.adminConversationNotFound, 'Conversation not found');
+
+// ---- step AI-7b (contracts §42): the report PDF -----------------------------------------------
+
+/** The report's content was purged (`GET …/pdf`; the JSON route answers `200` with the state). */
+export const assistantReportPurged = (): CodedHttpException =>
+  err(HttpStatus.GONE, C.reportPurged, 'The report was deleted with the conversation content');
+
+/** The report is `pending`, `queued` or `failed` (no stored HTML to render). */
+export const assistantReportNotReady = (): CodedHttpException =>
+  err(HttpStatus.CONFLICT, C.reportNotReady, 'The report is not ready yet');
+
+/** ASSISTANT_REPORT_PDF_ENABLED=false or no REPORT_RENDER_URL. */
+export const assistantReportPdfDisabled = (): CodedHttpException =>
+  err(
+    HttpStatus.SERVICE_UNAVAILABLE,
+    C.reportPdfDisabled,
+    'PDF download is not offered on this platform',
+  );
+
+/** The per-process render cap or the renderer's queue is full. */
+export const assistantReportPdfBusy = (retryAfterSeconds: number): CodedHttpException =>
+  new RetryableCodedException(
+    HttpStatus.SERVICE_UNAVAILABLE,
+    C.reportPdfBusy,
+    'The PDF service is busy; retry in a few seconds',
+    {},
+    retryAfterSeconds,
+  );
+
+/** The renderer is unreachable, failed or broke its contract, or the HTML is unreadable. */
+export const assistantReportPdfUnavailable = (retryAfterSeconds: number): CodedHttpException =>
+  new RetryableCodedException(
+    HttpStatus.SERVICE_UNAVAILABLE,
+    C.reportPdfUnavailable,
+    'The PDF of this report cannot be produced right now',
+    {},
+    retryAfterSeconds,
+  );
+
+/** The PDF would exceed the renderer's or the api's byte or page caps. */
+export const assistantReportPdfTooLarge = (): CodedHttpException =>
+  err(
+    HttpStatus.PAYLOAD_TOO_LARGE,
+    C.reportPdfTooLarge,
+    'This report is too large for a PDF; download the HTML instead',
+  );

@@ -104,7 +104,7 @@ describe('report source plan (design D2 step 4)', () => {
       reports_url_clicks: { from: w.from, to: w.to, granularity: 'day' },
       quarantine_tools_summary: { from: w.from, to: w.to },
       ato_overview_overview: { range: '7d' },
-      ato_accounts_list: { sort: '-riskScore', limit: '10' },
+      ato_accounts_list: { sort: '-riskScore', limit: '10', status: 'active' },
       api_mode_overview: {},
     });
   });

@@ -1185,7 +1185,7 @@ describe('route security (e2e, dependencies stubbed)', () => {
     expect(route.cursor).toBeNull();
   });
 
-  it('the step AI-1, AI-2, AI-R and AI-6 assistant routes: exact permissions, users only, MFA only for the tenant key, classes, no keys, no secrets, v1 cursors (§4.1)', () => {
+  it('the step AI-1, AI-2, AI-R, AI-6 and AI-7b assistant routes: exact permissions, users only, MFA only for the tenant key, classes, no keys, no secrets, v1 cursors (§4.1)', () => {
     type Flags = { cls?: string; cursor?: boolean; mfa?: boolean };
     const USE = 'assistant:use';
     const CONFIGURE = 'assistant:configure';
@@ -1211,6 +1211,8 @@ describe('route security (e2e, dependencies stubbed)', () => {
       'post /api/v1/assistant/confirmations/:confirmationId/cancel': [USE, { cls: 'sensitive' }],
       // Step AI-R §4.1.
       'get /api/v1/assistant/reports/:reportId': [USE],
+      // Step AI-7b §4.2: the report PDF (a cache miss renders it).
+      'get /api/v1/assistant/reports/:reportId/pdf': [USE, { cls: 'expensive' }],
       // Step AI-6 §4.1 (contracts §35.6): the tenant key needs an MFA session (D7).
       'put /api/v1/assistant/settings/provider-key': [CONFIGURE, { cls: 'sensitive', mfa: true }],
       'delete /api/v1/assistant/settings/provider-key': [

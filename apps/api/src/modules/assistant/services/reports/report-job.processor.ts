@@ -37,7 +37,7 @@ import {
 import { ReportsRepository } from '../../repositories/reports.repository';
 import { AssistantAvailabilityService } from '../assistant-availability.service';
 import { AssistantMetrics } from '../assistant-metrics';
-import { isReportKeyOf, ReportObjectStore } from './report-object-store';
+import { deleteReportObjects, isReportKeyOf, ReportObjectStore } from './report-object-store';
 import { type ComposedReport, ReportGeneratorService } from './report-generator.service';
 
 /** A composition failure that the queue retries (while attempts remain and before expiry). */
@@ -448,7 +448,8 @@ export class ReportJobProcessor {
 
   private async deleteObject(organizationId: bigint, key: string): Promise<void> {
     if (!isReportKeyOf(key, organizationId)) return;
-    await this.store.delete(organizationId, key).catch((error: unknown) =>
+    // Step AI-7b D5: the derived PDF key too (harmless when absent), before the HTML.
+    await deleteReportObjects(this.store, organizationId, key).catch((error: unknown) =>
       this.logger.warn({
         message: 'Assistant report object of a purged job left to the retention job',
         code: (error as { name?: unknown }).name ?? 'error',

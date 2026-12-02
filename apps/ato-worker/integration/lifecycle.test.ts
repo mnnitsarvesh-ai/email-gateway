@@ -387,6 +387,53 @@ describe('maintenance jobs', () => {
     expect(await fx.prisma.atoAccount.count({ where: { id: account.id } })).toBe(0);
   });
 
+  it('retirement (step AI-7b D10.2): accounts of soft-deleted users are retired; live users stay', async () => {
+    const org = await fx.organization('retire-soft');
+    await configure(h, org.id);
+    const live = await fx.user(org.id, 'live', org.domain);
+    const gone = await fx.user(org.id, 'gone', org.domain);
+    const held = await fx.user(org.id, 'held', org.domain);
+    for (const user of [live, gone, held]) {
+      clock.advance(MIN);
+      await deliver(
+        h,
+        await fx.login({
+          organizationId: org.id,
+          userId: user.id,
+          email: user.email,
+          outcome: 'failure',
+          ip: ips.pune(),
+          at: clock.now(),
+        }),
+      );
+    }
+    const liveAccount = (await accountOf(fx, org.id, 'gateway_user', live.id))!;
+    const goneAccount = (await accountOf(fx, org.id, 'gateway_user', gone.id))!;
+    const heldAccount = (await accountOf(fx, org.id, 'gateway_user', held.id))!;
+    // Soft deletes (the api's DELETE /users/{id}); `held` keeps a (synthetic) active incident
+    // reference, so its retired account is kept and its new status is observable.
+    await fx.prisma.user.updateMany({
+      where: { organizationId: org.id, id: { in: [gone.id, held.id] } },
+      data: { deletedAt: clock.now() },
+    });
+    await fx.prisma.atoAccount.update({
+      where: { id: heldAccount.id },
+      data: { activeIncidentId: 999_999_999_999n },
+    });
+    await h.comps.maintenance.retirement();
+    expect(await fx.prisma.atoAccount.count({ where: { id: goneAccount.id } })).toBe(0);
+    expect(
+      (await fx.prisma.atoAccount.findUniqueOrThrow({ where: { id: heldAccount.id } })).status,
+    ).toBe('retired');
+    expect(
+      (await fx.prisma.atoAccount.findUniqueOrThrow({ where: { id: liveAccount.id } })).status,
+    ).toBe('active');
+    await fx.prisma.atoAccount.update({
+      where: { id: heldAccount.id },
+      data: { activeIncidentId: null },
+    });
+  });
+
   it('breach importer: only active tenant domains, counts only, one audit row; T4 on the next event', async () => {
     const org = await fx.organization('breach');
     await configure(h, org.id);

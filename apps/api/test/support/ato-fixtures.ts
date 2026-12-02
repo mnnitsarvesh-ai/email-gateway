@@ -134,6 +134,10 @@ export class AtoWorld {
     }
   >();
   users: Array<{ id: bigint; publicId: string; organizationId: bigint; active: boolean }> = [];
+  /** Step AI-7b: users soft-deleted (their gateway accounts are `userGone`). */
+  deletedUserIds = new Set<bigint>();
+  /** Step AI-7b: caps the gone-user set of `goneGatewayUserIds` (exercises the safety net). */
+  goneUserIdsCap: number | null = null;
   featureOff = new Set<bigint>();
   capabilities: { value: unknown; updatedAt: Date } | null = null;
   messages: IncidentMessageRow[] = [];
@@ -404,6 +408,11 @@ export class AtoWorld {
     const o = this.overrides.find((x) => x.id === a.overrideId);
     return {
       ...a,
+      userGone:
+        a.kind === 'gateway_user' &&
+        (a.userId === null ||
+          this.deletedUserIds.has(a.userId) ||
+          !this.users.some((u) => u.id === a.userId && u.organizationId === a.organizationId)),
       domainPublicId: null,
       displayName: null,
       activeIncident:
@@ -470,6 +479,13 @@ class FakeAtoReads extends AtoReadRepository {
       )
       .filter((a) => filters.protected === undefined || a.protected === filters.protected)
       .filter((a) => filters.q === undefined || (a.address ?? '').startsWith(filters.q))
+      .filter((a) => !filters.statuses || filters.statuses.includes(a.status))
+      .filter(
+        (a) =>
+          !filters.goneUserIds ||
+          a.kind !== 'gateway_user' ||
+          (a.userId !== null && !filters.goneUserIds.includes(a.userId)),
+      )
       .filter((a) => sort !== '-lastSignalAt' || a.lastSignalAt !== null)
       .filter((a) => sort !== 'address' || a.address !== null)
       .sort((x, y) => {
@@ -491,6 +507,26 @@ class FakeAtoReads extends AtoReadRepository {
           : String(k.value).localeCompare(String(key.value));
     if (sort === 'address') return cmp > 0 || (cmp === 0 && a.id > key.id);
     return cmp < 0 || (cmp === 0 && a.id < key.id);
+  }
+
+  /** Gone gateway users of the organization's active accounts (`world.goneUserIdsCap` caps it). */
+  override goneGatewayUserIds(scope: TenantScope, max: number) {
+    const cap = Math.min(max, this.w.goneUserIdsCap ?? max);
+    const ids = [
+      ...new Set(
+        this.w.accounts
+          .filter(
+            (a) =>
+              a.organizationId === own(scope) &&
+              a.kind === 'gateway_user' &&
+              a.status === 'active' &&
+              a.userId !== null,
+          )
+          .filter((a) => this.w.accountRow(a).userGone)
+          .map((a) => a.userId!),
+      ),
+    ].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+    return Promise.resolve({ ids: ids.slice(0, cap), complete: ids.length <= cap });
   }
 
   override accountBoundary(): Promise<AccountKey | null> {

@@ -49,3 +49,12 @@ Step AI-7a ([design note 40](../../plan/steps/40-assistant-own-org-scope.md) D6;
 - **Reports for platform users are own-organization reports (AI7A-7).** `report_generate` by a platform user without an override builds a report of the user's own (platform) organization, like any user's. The guard `report_needs_organization` ("Reports are built for one organization; start a platform override first") is no longer produced; the code stays for stored rows and its text becomes "Reports cover your own organization only." Under an override `report_generate` is refused `denied_permission` with `error_code` `assistant_own_organization_only` (defence in depth; the chat routes refuse first).
 - **Report rows and the header.** New `ai_chat_reports` rows store `platform_override_id = NULL`; the report header and the context block always name the caller's own organization (the "Organization under platform override" label is gone). `GET /assistant/reports/{reportId}` answers `403 assistant_own_organization_only` under an override.
 - **Recipient rule.** Unchanged (own address, active users of the own organization, addresses of its verified domains), without the "under a platform override the operator's own address" clause, which no longer applies.
+
+## Amendment AI-7b (2026-12-02)
+
+Step AI-7b ([design note 41](../../plan/steps/41-assistant-report-pdf.md) D1–D9; [ADR-0112](0112-assistant-report-pdf-isolated-renderer.md); contracts §42):
+
+- **A PDF of the same report (decision 2).** Besides the JSON route, `GET /assistant/reports/{reportId}/pdf` answers the report as `application/pdf` (`Content-Disposition: attachment`), rendered by the isolated `report-renderer` from the byte-identical stored HTML (SHA-256 verified by the api and the renderer). The HTML itself is still served only inside JSON. Same access rule, audit `assistant.report_pdf_downloaded`.
+- **A second object per report (decision 3).** The PDF is cached at `org/<organizationId>/assistant/report/<yyyy>/<mm>/<dd>/<reportPublicId>.pdf` (derived from the HTML key; validity in object metadata; no column). Every deletion of the HTML object deletes the PDF key first.
+- **Template `assistant-report/2`.** Print rules (no split cards, chart cards or table rows; repeated table headers) and a single chart column below 960 px of document width; count axes with integer ticks. Stored v1 reports are unchanged.
+- **Report view.** Gains `pdf: { available: boolean }`.

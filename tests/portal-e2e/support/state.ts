@@ -45,6 +45,9 @@ export const USER_KEYS = [
   // Step AI-5: a compliance officer of delta with MFA (retention, eDiscovery and legal holds in
   // chat; seed/assistant.ts prepareAssistantCompliance).
   'deltaCompliance',
+  // Step AI-7b: a delta organization admin for assistant-report-pdf.spec.ts only (its report
+  // turns use their own per-user turn window, not deltaAdmin's).
+  'deltaReporter',
   'epsilonAdmin',
   // Step API-1: the API-mode tenant zeta (seed/api-mode.ts): an organization admin (mode changes,
   // feeds) and a read-only user (no write control).

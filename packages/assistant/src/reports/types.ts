@@ -6,7 +6,7 @@
  * data string; colors are palette indexes or verdict keys, never data.
  */
 
-export const REPORT_TEMPLATE_VERSION = 'assistant-report/1';
+export const REPORT_TEMPLATE_VERSION = 'assistant-report/2';
 
 /** The report sections in render order (design D3). */
 export const REPORT_SECTIONS = [

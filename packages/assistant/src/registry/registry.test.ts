@@ -1472,7 +1472,7 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     'ApiModeSettingsController_get_v1',
   ];
 
-  it('AI-7a totals: 513 operations, 399 operation tools (399 enabled), 401 enabled tools (217 reads, 184 writes), 114 not applicable, MISSING 0', () => {
+  it('AI-7b totals: 514 operations, 399 operation tools (399 enabled), 401 enabled tools (217 reads, 184 writes), 115 not applicable, MISSING 0', () => {
     const count = (pred: (t: OperationTool) => boolean) => OPERATION_TOOLS.filter(pred).length;
     const enabled = ALL_TOOLS.filter((t) => t.enabled);
     // 464 after API-2 plus the 19 operations of step API-3 (7 enabled reads, 11 new writes —
@@ -1481,11 +1481,12 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     // the 25 of step ATP-1 (design note 39 §5: 8 enabled reads, 4 confirmed tenant writes, 13
     // platform writes portal only). Step AI-7a (design note 40 D3, ADR-0111) adds no operation:
     // 14 cross-organization operations (4 reads, 10 writes) become not applicable and the 3
-    // own-account reads become tools (410 − 14 + 3 = 399; 103 + 14 − 3 = 114).
-    expect(operations).toHaveLength(513);
+    // own-account reads become tools (410 − 14 + 3 = 399; 103 + 14 − 3 = 114). Step AI-7b
+    // (design note 41 D3) adds the report PDF route, an assistant route: not applicable (115).
+    expect(operations).toHaveLength(514);
     expect(OPERATION_TOOLS).toHaveLength(399);
     expect(NATIVE_TOOLS).toHaveLength(2);
-    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(114);
+    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(115);
     expect(count((t) => t.enabled)).toBe(399);
     expect(enabled).toHaveLength(401);
     expect(enabled.filter((t) => t.access === 'read')).toHaveLength(217);

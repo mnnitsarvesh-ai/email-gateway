@@ -2440,6 +2440,104 @@ describe('loadApiConfig: AI assistant hardening (step AI-6 §4.3)', () => {
   });
 });
 
+describe('loadApiConfig: AI assistant report PDF (step AI-7b §4.6)', () => {
+  // Synthetic, deliberately not secret-shaped placeholder token (≥ 32 characters).
+  const TOKEN = 'placeholder-render-token-MARKER-0123456789';
+
+  it('has the documented defaults (switch on, no renderer: PDF off) and boots without one', () => {
+    const cfg = loadApiConfig(valid);
+    expect(cfg).toMatchObject({
+      ASSISTANT_REPORT_PDF_ENABLED: true,
+      REPORT_RENDER_URL: '',
+      REPORT_RENDER_TIMEOUT_MS: 35_000,
+      ASSISTANT_REPORT_PDF_MAX_BYTES: 20_971_520,
+    });
+    expect(cfg.REPORT_RENDER_TOKEN).toBeUndefined();
+    expect(
+      loadApiConfig({ ...valid, REPORT_RENDER_URL: '', REPORT_RENDER_TOKEN: '' }),
+    ).toMatchObject({ REPORT_RENDER_URL: '' });
+  });
+
+  it('accepts http(s)://host[:port] (normalized without the trailing slash) with a token', () => {
+    for (const [url, origin] of [
+      ['http://127.0.0.1:3095', 'http://127.0.0.1:3095'],
+      ['http://report-renderer:3095/', 'http://report-renderer:3095'],
+      ['https://renderer.internal.example', 'https://renderer.internal.example'],
+    ] as const) {
+      const cfg = loadApiConfig({ ...valid, REPORT_RENDER_URL: url, REPORT_RENDER_TOKEN: TOKEN });
+      expect(cfg.REPORT_RENDER_URL).toBe(origin);
+      expect(cfg.REPORT_RENDER_TOKEN).toBe(TOKEN);
+    }
+  });
+
+  it.each([
+    'ftp://renderer:3095',
+    'http://renderer:3095/v1',
+    'http://renderer:3095/?x=1',
+    'http://renderer:3095/#a',
+    'http://user:pw@renderer:3095',
+    'renderer:3095',
+    'not a url',
+  ])('refuses REPORT_RENDER_URL=%s naming the key', (url) => {
+    expect(rejection({ ...valid, REPORT_RENDER_URL: url, REPORT_RENDER_TOKEN: TOKEN })).toContain(
+      'REPORT_RENDER_URL',
+    );
+  });
+
+  it('needs a token of ≥ 32 printable characters when the URL is set; never echoes it', () => {
+    const missing = rejection({ ...valid, REPORT_RENDER_URL: 'http://127.0.0.1:3095' });
+    expect(missing).toContain('REPORT_RENDER_TOKEN');
+    expect(missing).toContain('required when REPORT_RENDER_URL is set');
+    const short = rejection({
+      ...valid,
+      REPORT_RENDER_URL: 'http://127.0.0.1:3095',
+      REPORT_RENDER_TOKEN: 'short-MARKER',
+    });
+    expect(short).toContain('REPORT_RENDER_TOKEN');
+    expect(short).not.toContain('MARKER');
+    expect(
+      rejection({ ...valid, REPORT_RENDER_TOKEN: 'with space MARKER 0123456789012345678901' }),
+    ).not.toContain('MARKER');
+  });
+
+  it('reads the token from REPORT_RENDER_TOKEN_FILE', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eg-render-token-'));
+    try {
+      const file = join(dir, 'token');
+      writeFileSync(file, `${TOKEN}\n`);
+      const cfg = loadApiConfig({
+        ...valid,
+        REPORT_RENDER_URL: 'http://127.0.0.1:3095',
+        REPORT_RENDER_TOKEN_FILE: file,
+      });
+      expect(cfg.REPORT_RENDER_TOKEN).toBe(TOKEN);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts the bounded keys at their bounds and refuses beyond', () => {
+    const bounds: Record<string, [number, number]> = {
+      REPORT_RENDER_TIMEOUT_MS: [5000, 120_000],
+      ASSISTANT_REPORT_PDF_MAX_BYTES: [1_048_576, 52_428_800],
+    };
+    for (const [key, [min, max]] of Object.entries(bounds)) {
+      for (const value of [min, max]) {
+        const cfg = loadApiConfig({ ...valid, [key]: String(value) });
+        expect(cfg[key as keyof typeof cfg], `${key}=${value}`).toBe(value);
+      }
+      expect(rejection({ ...valid, [key]: String(min - 1) })).toContain(key);
+      expect(rejection({ ...valid, [key]: String(max + 1) })).toContain(key);
+    }
+    expect(loadApiConfig({ ...valid, ASSISTANT_REPORT_PDF_ENABLED: 'false' })).toMatchObject({
+      ASSISTANT_REPORT_PDF_ENABLED: false,
+    });
+    expect(rejection({ ...valid, ASSISTANT_REPORT_PDF_ENABLED: 'yes' })).toContain(
+      'ASSISTANT_REPORT_PDF_ENABLED',
+    );
+  });
+});
+
 describe('loadApiConfig: API-mode protection (step API-1 D16)', () => {
   it('defaults: 1200 callbacks per minute and IP, notify unavailable, no mailbox apps', () => {
     const cfg = loadApiConfig(valid);

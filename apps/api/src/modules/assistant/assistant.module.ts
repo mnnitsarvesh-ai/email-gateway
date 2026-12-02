@@ -53,6 +53,8 @@ import { ReportGeneratorService } from './services/reports/report-generator.serv
 import { ReportJobConsumer } from './services/reports/report-job.consumer';
 import { ReportJobProcessor } from './services/reports/report-job.processor';
 import { ReportObjectStore } from './services/reports/report-object-store';
+import { ReportPdfService } from './services/reports/report-pdf.service';
+import { ReportRenderClient } from './services/reports/report-render.client';
 import { ReportsService } from './services/reports/reports.service';
 import { TenantKeyService } from './services/tenant-key.service';
 import { ToolExecutorService } from './services/tool-executor.service';
@@ -87,6 +89,11 @@ import { TurnEngineService } from './services/turn-engine.service';
  * job through the outbox; `ReportJobConsumer` (only with ASSISTANT_REPORT_JOBS_CONSUMER=true)
  * composes it with a GET-only job token of the user's session (`TokenService`,
  * `AccessTokenPrincipalResolver` of `AuthModule`).
+ *
+ * Step AI-7b (docs/plan/steps/41-assistant-report-pdf.md; ADR-0112) adds `GET
+ * /assistant/reports/{reportId}/pdf`: `ReportPdfService` renders the stored report HTML through
+ * the isolated `report-renderer` (`ReportRenderClient`, contract `report-render/1`) and caches
+ * the PDF next to the HTML in the mail bucket.
  */
 @Module({
   imports: [AuthModule],
@@ -118,6 +125,9 @@ import { TurnEngineService } from './services/turn-engine.service';
     RecipientDirectoryRepository,
     ReportObjectStore,
     ReportsService,
+    // Step AI-7b (ADR-0112): the report PDF through the isolated report-renderer.
+    ReportRenderClient,
+    ReportPdfService,
     ReportGeneratorService,
     ReportDeliveryService,
     NativeToolsService,

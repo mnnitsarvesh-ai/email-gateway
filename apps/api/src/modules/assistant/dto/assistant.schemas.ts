@@ -823,6 +823,16 @@ export const ReportViewSchema = z
       'The background job of a report generated asynchronously (step AI-6); null otherwise. ' +
         'Poll every 5 s while `queued`/`running`',
     ),
+    pdf: z
+      .object({
+        available: z
+          .boolean()
+          .describe(
+            'True when `GET /assistant/reports/{reportId}/pdf` can produce the PDF: the PDF is ' +
+              'offered on this platform and the report is `available`',
+          ),
+      })
+      .describe('The PDF download of the report (step AI-7b)'),
   })
   .describe('assistant-report-view/1: metadata of a report; the HTML is never stored in MySQL');
 export type ReportView = z.output<typeof ReportViewSchema>;
@@ -1283,7 +1293,7 @@ export const ASSISTANT_EXAMPLES = {
       figures: reportFigures,
       sizeBytes: 182_344,
       sha256: 'fedcba9876543210'.repeat(4),
-      templateVersion: 'assistant-report/1',
+      templateVersion: 'assistant-report/2',
       createdAt: '2026-11-20T10:00:02.000Z',
       deliveries: [
         {
@@ -1297,6 +1307,7 @@ export const ASSISTANT_EXAMPLES = {
         },
       ],
       job: null,
+      pdf: { available: true },
     },
     html: EXAMPLE_REPORT_HTML,
   } satisfies ReportResultView,
@@ -1317,6 +1328,7 @@ export const ASSISTANT_EXAMPLES = {
       createdAt: '2026-11-20T10:00:02.000Z',
       deliveries: [],
       job: null,
+      pdf: { available: false },
     },
     html: null,
   } satisfies ReportResultView,

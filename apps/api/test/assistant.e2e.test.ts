@@ -15,7 +15,9 @@
  * whose sample and pattern never reach a stored or audited row; step AI-5 (docs/plan/steps/
  * 33-ai-chat-compliance-integrations.md §9 item 2): a retention shortening through the fake
  * provider's retention plan (high, re-authentication) and a mail-flow apply whose impact token
- * the server takes from a fresh preview (the model's value ignored). Synthetic data only.
+ * the server takes from a fresh preview (the model's value ignored); step AI-7b (docs/plan/steps/
+ * 41-assistant-report-pdf.md §4.2, §8): the report PDF route over HTTP with a renderer client
+ * double (binary headers, `pdf.available`, refusals). Synthetic data only.
  */
 // @covers get /api/v1/assistant/status
 // @covers get /api/v1/assistant/settings
@@ -36,9 +38,11 @@
 // @covers post /api/v1/assistant/confirmations/:confirmationId/confirm
 // @covers post /api/v1/assistant/confirmations/:confirmationId/cancel
 // @covers get /api/v1/assistant/reports/:reportId
+// @covers get /api/v1/assistant/reports/:reportId/pdf
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ASSISTANT_EXAMPLES } from '../src/modules/assistant/dto/assistant.schemas';
+import { ReportRenderClient } from '../src/modules/assistant/services/reports/report-render.client';
 import {
   AI5_ESCALATION_WARNINGS,
   findTool,
@@ -79,16 +83,37 @@ function parseStream(text: string): Array<[string, Record<string, unknown>]> {
     });
 }
 
+/** A minimal PDF the renderer client double answers (step AI-7b; synthetic). */
+const PDF_BYTES = Buffer.from('%PDF-1.7\n%e2e\n%%EOF\n', 'latin1');
+
 describe('assistant routes (e2e, dependencies stubbed)', () => {
   let api: StubbedApiApp;
+  const renderer = {
+    calls: 0,
+    render() {
+      renderer.calls += 1;
+      return Promise.resolve({ bytes: PDF_BYTES, pages: 1, renderer: 'report-render/1' as const });
+    },
+  };
   const world = new AssistantWorld();
   const audit = new RecordingAssistantAudit();
   const loopback = new FakeLoopback();
 
   beforeAll(async () => {
     api = await createStubbedApiApp(
-      { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'fake' },
-      { override: (b) => overrideAssistant(b, world, audit, loopback) },
+      {
+        ASSISTANT_ENABLED: 'true',
+        ASSISTANT_PROVIDER: 'fake',
+        // Step AI-7b: PDF on; the renderer is the client double below (never contacted).
+        REPORT_RENDER_URL: 'http://127.0.0.1:9',
+        REPORT_RENDER_TOKEN: 'placeholder-render-token-0123456789abcdef',
+      },
+      {
+        override: (b) =>
+          overrideAssistant(b, world, audit, loopback)
+            .overrideProvider(ReportRenderClient)
+            .useValue(renderer),
+      },
     );
   });
 
@@ -156,6 +181,7 @@ describe('assistant routes (e2e, dependencies stubbed)', () => {
       ],
       ['post', `${BASE}/confirmations/${randomUUID()}/cancel`, USE],
       ['get', `${BASE}/reports/${randomUUID()}`, USE],
+      ['get', `${BASE}/reports/${randomUUID()}/pdf`, USE],
     ];
     for (const [method, path, permission, body] of routes) {
       const key = api.http()[method](path).set(api.principals.apiKeyHeaders);
@@ -652,6 +678,75 @@ describe('assistant routes (e2e, dependencies stubbed)', () => {
       expect(foreign.body.code).toBe('assistant_report_not_found');
       const bad = await send('get', `${BASE}/reports/not-a-uuid`, undefined, REPORTERS);
       expect(bad.status).toBe(400);
+    });
+
+    it('step AI-7b: GET …/pdf answers the PDF as an attachment; pdf.available; refusals', async () => {
+      const id = await newConversation();
+      const res = await turnOf(id, 'generate a security report');
+      const reportId = res.body.executions[0].card.report.reportId as string;
+      const view = await send('get', `${BASE}/reports/${reportId}`, undefined, REPORTERS);
+      expect(view.body.report.pdf).toEqual({ available: true });
+      renderer.calls = 0;
+      const pdf = await api
+        .http()
+        .get(`${BASE}/reports/${reportId}/pdf`)
+        .set(await as(REPORTERS))
+        .buffer(true)
+        .parse((response, done) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (c: Buffer) => chunks.push(c));
+          response.on('end', () => done(null, Buffer.concat(chunks)));
+        });
+      expect(pdf.status).toBe(200);
+      expect(pdf.headers['content-type']).toBe('application/pdf');
+      const created = world.reportWorld.reports[0]!.createdAt.toISOString().slice(0, 10);
+      expect(pdf.headers['content-disposition']).toBe(
+        `attachment; filename="security-report-${created}.pdf"`,
+      );
+      expect(pdf.headers['content-length']).toBe(String(PDF_BYTES.length));
+      expect(pdf.headers['cache-control']).toBe('no-store');
+      expect(pdf.headers['x-content-type-options']).toBe('nosniff');
+      expect(pdf.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
+      expect((pdf.body as Buffer).equals(PDF_BYTES)).toBe(true);
+      expect(renderer.calls).toBe(1);
+      expect(audit.entries.filter((e) => e.action === 'assistant.report_pdf_downloaded')).toEqual([
+        expect.objectContaining({
+          resourceType: 'assistant_report',
+          resourceId: reportId,
+          metadata: expect.objectContaining({ cached: false, pageCount: 1 }),
+        }),
+      ]);
+      // The cached copy is served without the renderer.
+      const again = await send('get', `${BASE}/reports/${reportId}/pdf`, undefined, REPORTERS);
+      expect(again.status).toBe(200);
+      expect(renderer.calls).toBe(1);
+
+      const bad = await send('get', `${BASE}/reports/not-a-uuid/pdf`, undefined, REPORTERS);
+      expect(bad.status).toBe(400);
+      const unknown = await send(
+        'get',
+        `${BASE}/reports/${randomUUID()}/pdf`,
+        undefined,
+        REPORTERS,
+      );
+      expect(unknown.status).toBe(404);
+      expect(unknown.body.code).toBe('assistant_report_not_found');
+      const report = world.reportWorld.reports[0]!;
+      report.status = 'failed';
+      const notReady = await send('get', `${BASE}/reports/${reportId}/pdf`, undefined, REPORTERS);
+      expect(notReady.status).toBe(409);
+      expect(notReady.body.code).toBe('assistant_report_not_ready');
+      expect(
+        (await send('get', `${BASE}/reports/${reportId}`, undefined, REPORTERS)).body.report.pdf,
+      ).toEqual({ available: false });
+      report.status = 'purged';
+      const purged = await send('get', `${BASE}/reports/${reportId}/pdf`, undefined, REPORTERS);
+      expect(purged.status).toBe(410);
+      expect(purged.body.code).toBe('assistant_report_purged');
+      report.status = 'available';
+      report.userId = 999n;
+      const foreign = await send('get', `${BASE}/reports/${reportId}/pdf`, undefined, REPORTERS);
+      expect(foreign.status).toBe(404);
     });
 
     it('send this report to my email: medium confirmation, confirm → delivery queued with its outbox event', async () => {

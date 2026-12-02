@@ -276,6 +276,27 @@ export class UsersRepository {
     return result.count === 1;
   }
 
+  /**
+   * Step AI-7b D10.1: retires the user's `gateway_user` account-takeover accounts at deletion
+   * (`status = 'retired'`; incidents and history are not touched). Returns how many changed.
+   */
+  async retireAtoAccounts(
+    tx: Client,
+    scope: TenantScope,
+    userId: bigint,
+    now: Date,
+  ): Promise<number> {
+    const result = await tx.atoAccount.updateMany({
+      where: tenantWhere(scope, {
+        kind: 'gateway_user' as const,
+        userId,
+        status: 'active' as const,
+      }),
+      data: { status: 'retired', updatedAt: now },
+    });
+    return result.count;
+  }
+
   /** Clears MFA (secret, replay step) and deletes the recovery codes (D7 admin reset). */
   async resetMfa(tx: Client, scope: TenantScope, userId: bigint): Promise<void> {
     await tx.user.updateMany({

@@ -3,7 +3,7 @@
 // (or the API and its OpenAPI snapshot), then run the command again.
 import type { NotApplicableOperation, OperationTool } from './types';
 
-export const REGISTRY_VERSION = 'ec463cf2c57bc437';
+export const REGISTRY_VERSION = '5600b9c434d63379';
 
 export const OPERATION_TOOLS: readonly OperationTool[] = [
   {
@@ -4019,7 +4019,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     module: 'ato',
     summary: 'List monitored accounts',
     description:
-      'Mailboxes, gateway users and SMTP connectors monitored for account takeover, with their risk score and level, active incident and override. Filters: `kind` and `level` (lists), `minScore`, `hasActiveIncident`, `protected`, `domainId`, `q` (address prefix, at least 2 characters). Sorts: `-riskScore`…',
+      'Mailboxes, gateway users and SMTP connectors monitored for account takeover, with their risk score and level, active incident and override. Filters: `kind` and `level` (lists), `minScore`, `hasActiveIncident`, `protected`, `domainId`, `q` (address prefix, at least 2 characters), `status` (`active`,…',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4052,6 +4052,11 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
           type: 'string',
           description: 'Address prefix (case-insensitive, at least 2 characters)',
         },
+        status: {
+          type: 'string',
+          description:
+            '`active`, `retired` (comma list); exactly `active` also hides accounts of missing or deleted gateway users',
+        },
       },
       additionalProperties: false,
     },
@@ -4067,6 +4072,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
       'protected',
       'domainId',
       'q',
+      'status',
     ],
     hasBody: false,
     requirement: { mode: 'all', permissions: ['ato:read'] },
@@ -25727,6 +25733,19 @@ export const NOT_APPLICABLE_OPERATIONS: readonly NotApplicableOperation[] = [
     pathTemplate: '/api/v1/assistant/reports/{reportId}',
     module: 'assistant',
     summary: 'Get an assistant report',
+    requirement: { mode: 'all', permissions: ['assistant:use'] },
+    access: 'read',
+    risk: null,
+    reason: "the assistant's own routes are never tools (no recursion)",
+    portalRoute: '/assistant',
+    portalPages: ['/assistant'],
+  },
+  {
+    operationId: 'AssistantReportsController_pdf_v1',
+    method: 'GET',
+    pathTemplate: '/api/v1/assistant/reports/{reportId}/pdf',
+    module: 'assistant',
+    summary: 'Download an assistant report as PDF',
     requirement: { mode: 'all', permissions: ['assistant:use'] },
     access: 'read',
     risk: null,

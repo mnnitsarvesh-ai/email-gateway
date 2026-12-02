@@ -608,10 +608,14 @@ export class AtoMaintenance {
     const { prisma } = this.deps;
     const now = this.deps.now();
     const filter = orgFilter('a.organization_id', this.deps.organizationIds);
+    // Step AI-7b D10.2: gateway users that no longer exist OR are soft-deleted (the api retires
+    // them at deletion too; this covers deletions before that and other paths).
     await prisma.$executeRaw`
-      UPDATE ato_accounts a LEFT JOIN users u ON u.id = a.user_id
+      UPDATE ato_accounts a
+      LEFT JOIN users u ON u.id = a.user_id AND u.organization_id = a.organization_id
       SET a.status = 'retired', a.updated_at = ${now}
-      WHERE a.kind = 'gateway_user' AND a.status = 'active' AND u.id IS NULL ${filter}`;
+      WHERE a.kind = 'gateway_user' AND a.status = 'active'
+        AND (u.id IS NULL OR u.deleted_at IS NOT NULL) ${filter}`;
     await prisma.$executeRaw`
       UPDATE ato_accounts a LEFT JOIN smtp_connectors c ON c.id = a.connector_id
       SET a.status = 'retired', a.updated_at = ${now}

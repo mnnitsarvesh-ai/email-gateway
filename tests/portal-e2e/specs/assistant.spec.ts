@@ -1198,8 +1198,8 @@ test.describe('phone viewport (reports)', () => {
     await expectReportFrame(card);
     const iframe = card.locator('iframe[title="Security report"]');
     const frameBox = await iframe.boundingBox();
-    // 420 px below `md`, inside the card.
-    expect(Math.round(frameBox?.height ?? 0)).toBe(420);
+    // 460 px below `md` (step AI-7b D9; was 420), inside the card.
+    expect(Math.round(frameBox?.height ?? 0)).toBe(460);
     const box = await card.boundingBox();
     expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 999) <= 390).toBe(true);
     const overflow = await page.evaluate(
@@ -1209,6 +1209,10 @@ test.describe('phone viewport (reports)', () => {
     const download = card.getByRole('button', { name: 'Download HTML' });
     await download.scrollIntoViewIfNeeded();
     await expect(download).toBeInViewport();
+    // Step AI-7b: Download PDF wraps next to it inside the card.
+    const pdf = card.getByRole('button', { name: 'Download PDF' });
+    await pdf.scrollIntoViewIfNeeded();
+    await expect(pdf).toBeInViewport();
     await expectNoSeriousA11yViolations(page, 'report card on a phone');
   });
 });

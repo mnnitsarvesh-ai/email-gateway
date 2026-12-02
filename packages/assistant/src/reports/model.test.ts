@@ -369,6 +369,22 @@ describe('buildReportModel (design D3)', () => {
     expect(Array.from(accounts[1]!)).toHaveLength(80);
   });
 
+  it('lists only active ATO accounts (step AI-7b D10)', () => {
+    const body = atoAccountsBody();
+    body.data[0]!.status = 'retired';
+    const { status: _dropped, ...withoutStatus } = body.data[2]!;
+    const results = okResults({
+      ato_accounts: { ...body, data: [body.data[0]!, body.data[1]!, withoutStatus as never] },
+    });
+    const ato = section(build(results), 'ato')!;
+    const rows = ato.tables.find((t) => t.id === 'table-ato-accounts')!.rows;
+    expect(rows.map((r) => r[0])).toEqual(['bob.ops@alpha.example.test']);
+    const bars = ato.charts.find((c) => c.id === 'chart-ato-accounts')!;
+    expect(bars.kind === 'bar' && bars.bars.map((b) => b.label)).toEqual([
+      'bob.ops@alpha.example.test',
+    ]);
+  });
+
   it('is deterministic and the digest copies the card fields', () => {
     expect(JSON.stringify(build())).toBe(JSON.stringify(build()));
     const digest = reportDigestOf(build());

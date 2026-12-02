@@ -60,6 +60,21 @@ export function niceTicks(max: number, count = 4): number[] {
   return ticks;
 }
 
+/**
+ * Ticks of a count axis (template assistant-report/2, step AI-7b D8): distinct integers from 0 to
+ * the first multiple of an integer step (1, 2, 5 × 10^k; 2.5 becomes 2) ≥ max, so a small
+ * maximum never repeats a label (2 → 0, 1, 2 instead of 0, 0.5, 1, 1.5, 2 shown as 0, 1, 1, 2, 2).
+ */
+export function countTicks(max: number, count = 4): number[] {
+  let step = niceStep(max, count);
+  if (step < 1) step = 1;
+  else if (!Number.isInteger(step)) step = Math.floor(step);
+  const top = Math.max(step, Math.ceil(finite(max) / step - 1e-9) * step);
+  const ticks: number[] = [];
+  for (let i = 0; i * step <= top && ticks.length < 50; i += 1) ticks.push(i * step);
+  return ticks;
+}
+
 /** Axis tick text of a value of the unit. */
 export function tickText(value: number, unit: ValueUnit): string {
   if (unit === 'percent') return `${Math.round(finite(value) * 100)}%`;
@@ -167,7 +182,12 @@ export function renderTimeSeries(spec: TimeSeriesSpec): string {
   const max = stacks
     ? Math.max(0, ...(stacks[stacks.length - 1] ?? [0]))
     : Math.max(0, ...spec.series.flatMap((s) => s.values.map((v) => (v === null ? 0 : finite(v)))));
-  const ticks = spec.unit === 'percent' ? [0, 0.25, 0.5, 0.75, 1] : niceTicks(max === 0 ? 1 : max);
+  const ticks =
+    spec.unit === 'percent'
+      ? [0, 0.25, 0.5, 0.75, 1]
+      : spec.unit === 'count'
+        ? countTicks(max === 0 ? 1 : max)
+        : niceTicks(max === 0 ? 1 : max);
   const top = ticks[ticks.length - 1]!;
   const xAt = (i: number) => TS.left + (n <= 1 ? plotW / 2 : (i * plotW) / (n - 1));
   const yAt = (v: number) => TS.top + plotH - (Math.min(finite(v), top) / top) * plotH;
@@ -180,7 +200,8 @@ export function renderTimeSeries(spec: TimeSeriesSpec): string {
   }
   for (const i of labelIndexes(n)) {
     const x = xAt(i);
-    const anchor = n > 1 && i === 0 ? 'start' : 'middle';
+    // The labels at the plot edges are anchored inwards so neither is clipped (step AI-7b D8).
+    const anchor = n > 1 && i === 0 ? 'start' : n > 1 && i === n - 1 ? 'end' : 'middle';
     parts.push(
       text(x, height - 10, bucketLabel(spec.x[i] ?? '', spec.granularity), { anchor, size: 10 }),
     );
@@ -376,7 +397,7 @@ export function renderHistogram(spec: HistogramSpec): string {
   const plotH = height - HIST.top - HIST.bottom;
   const n = spec.bins.length;
   const max = Math.max(0, ...spec.bins.map((b) => finite(b.count)));
-  const ticks = niceTicks(max === 0 ? 1 : max);
+  const ticks = countTicks(max === 0 ? 1 : max);
   const top = ticks[ticks.length - 1]!;
   const band = n > 0 ? plotW / n : plotW;
   const barW = band * 0.72;

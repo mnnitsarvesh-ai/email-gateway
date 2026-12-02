@@ -68,8 +68,11 @@ export const REPORT_STYLE = [
   '.report-footer h2{font-size:14px;color:#0b0b0b;margin:12px 0 6px}',
   '.report-footer ul{margin:0 0 8px;padding-left:18px}',
   '.fineprint{margin:12px 0 0}',
-  '@media (max-width:720px){.grid{grid-template-columns:minmax(0,1fr)}.card{flex-basis:130px;min-width:130px}}',
-  '@media print{.report{max-width:none;padding:0}.chart-card,.card,table{break-inside:avoid}}',
+  // Template assistant-report/2 (step AI-7b D8): one chart column below 960 px of document
+  // width (the in-chat card and every A4 page), print rules that keep rows, cards and charts
+  // whole and repeat table headers.
+  '@media (max-width:960px){.grid{grid-template-columns:minmax(0,1fr)}.card{flex-basis:130px;min-width:130px}}',
+  '@media print{.report{max-width:none;padding:0}html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.section{break-inside:auto}h1,h2,h3,caption,figcaption{break-after:avoid}.card,.chart-card,figure,tr,.legend{break-inside:avoid}thead{display:table-header-group}table{break-inside:auto}.table-wrap{overflow:visible}.grid{grid-template-columns:minmax(0,1fr)}}',
 ].join('');
 
 export interface RenderReportOptions {

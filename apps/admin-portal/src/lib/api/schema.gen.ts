@@ -1563,6 +1563,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/assistant/reports/{reportId}/pdf': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download an assistant report as PDF
+     * @description The PDF of one of your own security reports (step AI-7b, ADR-0112): the same access as `GET /assistant/reports/{reportId}` (your own report in your own organization only; any other report answers `404 assistant_report_not_found`; not available during a platform override, `403 assistant_own_organization_only`). The PDF is rendered lazily on the first download from the byte-identical stored report HTML (SHA-256 verified) by an isolated renderer (JavaScript off, no network) and cached next to it; later downloads serve the cached PDF while it matches the report. A4 with the report title and period in the header and the generation time and page numbers in the footer. `purged` reports answer `410 assistant_report_purged`; `pending`, `queued` and `failed` reports `409 assistant_report_not_ready`. When the PDF is not offered on this platform: `503 assistant_report_pdf_disabled` (the report view says `pdf.available: false`). The renderer busy (`503 assistant_report_pdf_busy`) or unreachable (`503 assistant_report_pdf_unavailable`) answers with `Retry-After`; a report beyond the PDF caps answers `413 assistant_report_pdf_too_large` (download the HTML instead). Every download is audited (`assistant.report_pdf_downloaded`, committed before the bytes are sent). Answered with `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="security-report-<YYYY-MM-DD>.pdf"` (UTC date of generation), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`. Rate class `expensive`. Users only (API keys `403 user_required`); the tenant always comes from your session.
+     */
+    get: operations['AssistantReportsController_pdf_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/assistant/search': {
     parameters: {
       query?: never;
@@ -1740,7 +1760,7 @@ export interface paths {
     };
     /**
      * List monitored accounts
-     * @description Mailboxes, gateway users and SMTP connectors monitored for account takeover, with their risk score and level, active incident and override. Filters: `kind` and `level` (lists), `minScore`, `hasActiveIncident`, `protected`, `domainId`, `q` (address prefix, at least 2 characters). Sorts: `-riskScore` (default), `-lastSignalAt` (accounts that had a signal), `address` (accounts with an address). Pages follow the v1 list contract: `{ data, nextCursor }`, no totals. When filters need non-indexed columns, each request examines at most API_LIST_SCAN_BUDGET_ROWS index entries (default 5 000), so a page may hold fewer rows than `limit` (even none) while `nextCursor` is set; follow `nextCursor` until it is null. The cursor is signed and bound to the filters, the sort, your organization and the first page’s time window: repeat the same filters (or omit `from`/`to`) with it, anything else is `400 cursor_invalid`. When ATO is not enabled for the organization (plan feature `ato_detection`, off by default; a platform operator enables it per organization), lists are empty and details answer 404.
+     * @description Mailboxes, gateway users and SMTP connectors monitored for account takeover, with their risk score and level, active incident and override. Filters: `kind` and `level` (lists), `minScore`, `hasActiveIncident`, `protected`, `domainId`, `q` (address prefix, at least 2 characters), `status` (`active`, `retired`; list; without it every status is listed; exactly `active` also hides gateway-user accounts whose user no longer exists or was deleted, so a page may be shorter than `limit` while `nextCursor` continues). Sorts: `-riskScore` (default), `-lastSignalAt` (accounts that had a signal), `address` (accounts with an address). Pages follow the v1 list contract: `{ data, nextCursor }`, no totals. When filters need non-indexed columns, each request examines at most API_LIST_SCAN_BUDGET_ROWS index entries (default 5 000), so a page may hold fewer rows than `limit` (even none) while `nextCursor` is set; follow `nextCursor` until it is null. The cursor is signed and bound to the filters, the sort, your organization and the first page’s time window: repeat the same filters (or omit `from`/`to`) with it, anything else is `400 cursor_invalid`. When ATO is not enabled for the organization (plan feature `ato_detection`, off by default; a platform operator enables it per organization), lists are empty and details answer 404.
      */
     get: operations['AtoAccountsController_list_v1'];
     put?: never;
@@ -31878,6 +31898,11 @@ export interface operations {
                   | 'ato'
                   | 'api_mode';
               }[];
+              /** @description The PDF download of the report (step AI-7b) */
+              pdf: {
+                /** @description True when `GET /assistant/reports/{reportId}/pdf` can produce the PDF: the PDF is offered on this platform and the report is `available` */
+                available: boolean;
+              };
               period: {
                 /**
                  * @description The account-takeover overview range
@@ -32037,6 +32062,248 @@ export interface operations {
           'application/json': {
             /** @enum {string} */
             code: 'inconsistent_read' | 'service_unavailable';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AssistantReportsController_pdf_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Report public id (UUID) */
+        reportId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The report PDF */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          /** @description `attachment; filename="security-report-<YYYY-MM-DD>.pdf"` */
+          'Content-Disposition'?: string;
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': string;
+        };
+      };
+      /** @description Invalid request (validation_failed or a specific code) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ValidationErrorBody'];
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), the assistant is not available during a platform override (`assistant_own_organization_only`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': {
+            /** @enum {string} */
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'assistant_own_organization_only';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Unknown report, or one of another user or organization */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': {
+            /** @enum {string} */
+            code: 'assistant_report_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description The report is not ready (pending, queued or failed) */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': {
+            /** @enum {string} */
+            code: 'assistant_report_not_ready';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description The report was purged with the conversation content */
+      410: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': {
+            /** @enum {string} */
+            code: 'assistant_report_purged';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 410;
+          };
+        };
+      };
+      /** @description The report exceeds the PDF size or page caps */
+      413: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': {
+            /** @enum {string} */
+            code: 'assistant_report_pdf_too_large';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 413;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`) or a dependency is down (`service_unavailable`); the PDF is not offered on this platform (`assistant_report_pdf_disabled`), the renderer is busy (`assistant_report_pdf_busy`, `Retry-After`) or cannot produce the PDF now (`assistant_report_pdf_unavailable`, `Retry-After`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/pdf': {
+            /** @enum {string} */
+            code:
+              | 'inconsistent_read'
+              | 'service_unavailable'
+              | 'assistant_report_pdf_disabled'
+              | 'assistant_report_pdf_busy'
+              | 'assistant_report_pdf_unavailable';
             correlationId?: string;
             error: string;
             message: string;
@@ -33951,6 +34218,8 @@ export interface operations {
         q?: string;
         /** @description `-riskScore` (default), `-lastSignalAt` or `address` */
         sort?: '-riskScore' | '-lastSignalAt' | 'address';
+        /** @description `active`, `retired` (comma list); exactly `active` also hides accounts of missing or deleted gateway users */
+        status?: string;
       };
       header?: never;
       path?: never;

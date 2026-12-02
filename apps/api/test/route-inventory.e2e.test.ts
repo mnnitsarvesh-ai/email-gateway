@@ -71,7 +71,9 @@
  * operations (`NEW_IN_ATP_1`, examples required except the write-only credential body, the
  * threat-intel manifest): 13 transactional keyed `sensitive` mutations (9 source, 4 tenant
  * indicator), 4 suppression routes keyed by the reservation interceptor without the legacy
- * switch (`SENSITIVE_RESERVED_ATP_1`), three v1 lists.
+ * switch (`SENSITIVE_RESERVED_ATP_1`), three v1 lists. Step AI-7b
+ * (docs/plan/steps/41-assistant-report-pdf.md §4.2) adds the report PDF (`NEW_IN_AI_7B`, the
+ * assistant manifest): `expensive`, a binary `application/pdf` answer (`BINARY_DOWNLOADS`).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -632,6 +634,8 @@ const NEW_IN_AI_2 = [
 
 /** Step AI-R §4.1: the report read of the assistant (owner only, HTML inside JSON). */
 const NEW_IN_AI_R = ['get /api/v1/assistant/reports/:reportId'];
+/** Step AI-7b §4.2 (docs/plan/steps/41-assistant-report-pdf.md): the report PDF (binary). */
+const NEW_IN_AI_7B = ['get /api/v1/assistant/reports/:reportId/pdf'];
 
 /** Step AI-4 D8: the single-item reads the assistant's confirmation cards need (legacy modules). */
 const NEW_IN_AI_4 = [
@@ -823,7 +827,11 @@ const NEW_IN_8_5 = [
 ];
 
 /** Step 8.1: binary downloads (`application/octet-stream`; no JSON example applies). */
-const BINARY_DOWNLOADS = ['get /api/v1/archive/downloads/:token'];
+const BINARY_DOWNLOADS = [
+  'get /api/v1/archive/downloads/:token',
+  // Step AI-7b: `application/pdf`.
+  'get /api/v1/assistant/reports/:reportId/pdf',
+];
 
 /** Step 8.1: the two worker-queued keyed requests in the `expensive` class (§4.4 #33, #38). */
 const EXPENSIVE_TRANSACTIONAL = [
@@ -866,6 +874,8 @@ const EXPENSIVE = [
   'post /api/v1/assistant/executions/:executionId/more',
   // Step AI-6 D4: the owner's content search (a bounded replica scan).
   'get /api/v1/assistant/search',
+  // Step AI-7b D3: the report PDF (a cache miss renders it).
+  'get /api/v1/assistant/reports/:reportId/pdf',
 ];
 
 /**
@@ -1068,7 +1078,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     await api?.close();
   });
 
-  it('discovers every route once (513 operations under /api/v1 plus the 3 internal endpoints)', () => {
+  it('discovers every route once (514 operations under /api/v1 plus the 3 internal endpoints)', () => {
     expect(facts.length).toBe(byKey.size);
     // 249 after step 6.1, plus the 17 routes of step 6.2, plus the 3 reports of step 7.1, plus
     // the 5 saved views routes (WP1) and the headers and two reveal routes (WP2) of step 7.2,
@@ -1084,8 +1094,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // protection-mode operations and the 2 public Graph callbacks), plus the 9 remediation
     // operations of step API-2 (R13), plus the 19 clawback, report and settings operations of
     // step API-3 (C14), plus the 5 onboarding operations of step API-4 (A10, B3, B6, B8), plus
-    // the 25 threat-intelligence operations of step ATP-1 (§6.2).
-    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(513);
+    // the 25 threat-intelligence operations of step ATP-1 (§6.2), plus the report PDF of step
+    // AI-7b (§4.2).
+    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(514);
     expect(
       facts
         .filter((f) => isInternal(f.key))
@@ -1196,6 +1207,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       ...NEW_IN_AI_1,
       ...NEW_IN_AI_2,
       ...NEW_IN_AI_R,
+      ...NEW_IN_AI_7B,
       ...NEW_IN_AI_4,
       ...NEW_IN_AI_5,
       ...NEW_IN_AI_6,
@@ -1304,11 +1316,12 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // NEW_IN_8_6 is exactly the step 8.6 journaling manifest (12 operations).
     expect(COVERAGE_BY_AREA.journaling.map((c) => c.route).sort()).toEqual([...NEW_IN_8_6].sort());
     expect(NEW_IN_8_6).toHaveLength(12);
-    // NEW_IN_AI_1 + NEW_IN_AI_2 + NEW_IN_AI_R + NEW_IN_AI_6 is exactly the assistant manifest
-    // (15 + 3 + 1 + 11).
+    // NEW_IN_AI_1 + NEW_IN_AI_2 + NEW_IN_AI_R + NEW_IN_AI_6 + NEW_IN_AI_7B is exactly the
+    // assistant manifest (15 + 3 + 1 + 11 + 1).
     expect(COVERAGE_BY_AREA.assistant.map((c) => c.route).sort()).toEqual(
-      [...NEW_IN_AI_1, ...NEW_IN_AI_2, ...NEW_IN_AI_R, ...NEW_IN_AI_6].sort(),
+      [...NEW_IN_AI_1, ...NEW_IN_AI_2, ...NEW_IN_AI_R, ...NEW_IN_AI_6, ...NEW_IN_AI_7B].sort(),
     );
+    expect(NEW_IN_AI_7B).toHaveLength(1);
     expect(NEW_IN_AI_6).toHaveLength(11);
     expect(NEW_IN_AI_R).toHaveLength(1);
     expect(NEW_IN_AI_1).toHaveLength(15);
@@ -1347,6 +1360,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       expect(NEW_IN_AI_1.includes(route), route).toBe(false);
       expect(NEW_IN_AI_2.includes(route), route).toBe(false);
       expect(NEW_IN_AI_R.includes(route), route).toBe(false);
+      expect(NEW_IN_AI_7B.includes(route), route).toBe(false);
       expect(NEW_IN_AI_5.includes(route), route).toBe(false);
       expect(NEW_IN_AI_6.includes(route), route).toBe(false);
       expect(NEW_IN_ATP_1.includes(route), route).toBe(false);
@@ -1406,6 +1420,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
           NEW_IN_AI_1.includes(key) ||
           NEW_IN_AI_2.includes(key) ||
           NEW_IN_AI_R.includes(key) ||
+          NEW_IN_AI_7B.includes(key) ||
           NEW_IN_AI_5.includes(key) ||
           NEW_IN_AI_6.includes(key) ||
           NEW_IN_API_1.includes(key) ||

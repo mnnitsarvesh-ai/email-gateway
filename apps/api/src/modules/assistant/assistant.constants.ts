@@ -87,6 +87,12 @@ export type AssistantConfig = Pick<
   | 'ASSISTANT_REPORT_JOB_CONCURRENCY'
   | 'RABBITMQ_ASSISTANT_URL'
   | 'ARCHIVE_EXPORT_TTL_HOURS'
+  // Step AI-7b (docs/plan/steps/41-assistant-report-pdf.md §4.6).
+  | 'ASSISTANT_REPORT_PDF_ENABLED'
+  | 'REPORT_RENDER_URL'
+  | 'REPORT_RENDER_TOKEN'
+  | 'REPORT_RENDER_TIMEOUT_MS'
+  | 'ASSISTANT_REPORT_PDF_MAX_BYTES'
 >;
 
 /** Redis keys (prefix `as:`, contracts §35). */
@@ -181,6 +187,8 @@ export const ASSISTANT_AUDIT = {
   providerKeyRemoved: 'assistant.provider_key_removed',
   providerKeyValidated: 'assistant.provider_key_validated',
   providerKeyInvalidated: 'assistant.provider_key_invalidated',
+  // Step AI-7b D3 (contracts §42).
+  reportPdfDownloaded: 'assistant.report_pdf_downloaded',
 } as const;
 export const AUDIT_RESOURCE = {
   execution: 'assistant_tool_execution',
@@ -219,6 +227,28 @@ export const REPORT_ROW_CODES = {
   purged: 'assistant_report_purged',
   emailTimeout: 'assistant_report_email_timeout',
 } as const;
+
+/** Report PDF (step AI-7b, docs/plan/steps/41-assistant-report-pdf.md D1–D4; ADR-0112). */
+/** Content type of a report PDF (cached object and response). */
+export const REPORT_PDF_CONTENT_TYPE = 'application/pdf';
+/** The renderer contract the api speaks and accepts in a cached object's metadata (§4.1). */
+export const REPORT_RENDER_CONTRACT = 'report-render/1';
+/** Concurrent renders per api process (D2); beyond `503 assistant_report_pdf_busy`. */
+export const REPORT_PDF_RENDERS_PER_PROCESS = 4;
+/** `Retry-After` of `503 assistant_report_pdf_busy` without the renderer's own value. */
+export const REPORT_PDF_BUSY_RETRY_SECONDS = 5;
+/** `Retry-After` of `503 assistant_report_pdf_unavailable` (D4). */
+export const REPORT_PDF_UNAVAILABLE_RETRY_SECONDS = 10;
+
+/**
+ * Step AI-7b D3 step 2: the PDF is offered only with the switch on AND a renderer URL (the view's
+ * `pdf.available` and the route's `503 assistant_report_pdf_disabled`).
+ */
+export function reportPdfEnabled(
+  config: Pick<AssistantConfig, 'ASSISTANT_REPORT_PDF_ENABLED' | 'REPORT_RENDER_URL'>,
+): boolean {
+  return config.ASSISTANT_REPORT_PDF_ENABLED && config.REPORT_RENDER_URL !== '';
+}
 
 /** Background report jobs (step AI-6 D5, ADR-0096). */
 /** Outbox aggregate type of a report job (§4.2). */

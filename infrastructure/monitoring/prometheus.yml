@@ -5,7 +5,8 @@ global:
 # Alert rules (step 3.2 Q15: messaging.rules.yml; step 3.3 L14: lifecycle.rules.yml; step 4.1 S17:
 # scanning.rules.yml; step 4.3 U18: click-service.rules.yml, url-scanning.rules.yml; step 4.6 X20:
 # sandbox-controller.rules.yml; step 5.2 P24: policy-engine.rules.yml; step 6.1 D16:
-# api.rules.yml; step AI-6 D8: assistant.rules.yml; step API-1 D11.5: api-mode.rules.yml). Alertmanager routing is
+# api.rules.yml; step AI-6 D8: assistant.rules.yml; step API-1 D11.5: api-mode.rules.yml; step AI-7b:
+# report-renderer.rules.yml). Alertmanager routing is
 # step 10.3; until then the alerts are visible on the Prometheus /alerts page.
 rule_files:
   - rules/*.rules.yml
@@ -158,6 +159,15 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ['url-egress-proxy:3091']
+  # Assistant report PDF renderer (step AI-7b D1; profile apps): report_render_* series. The
+  # renderer sits on the internal report-render network only (peer: the api): this job answers
+  # only where Prometheus can reach that network (Kubernetes: the NetworkPolicy admits Prometheus
+  # on 3095). Locally `up{job="report-renderer"}` is 0 unless Prometheus is attached to
+  # report-render (docker network connect email-gateway_report-render <prometheus container>).
+  - job_name: report-renderer
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['report-renderer:3095']
   # sandbox-controller (step 4.6 X20; profile sandbox): sandbox_* series (tasks, backend
   # readiness and identity, reaper, cleanup failures, limits, findings, artifacts, S3 and publish
   # errors) plus amqp_*. The controller sits on the internal sandbox-control network only: this

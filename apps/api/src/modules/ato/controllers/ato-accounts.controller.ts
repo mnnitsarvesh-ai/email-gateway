@@ -129,8 +129,11 @@ export class AtoAccountsController {
       'Mailboxes, gateway users and SMTP connectors monitored for account takeover, with their ' +
       'risk score and level, active incident and override. Filters: `kind` and `level` (lists), ' +
       '`minScore`, `hasActiveIncident`, `protected`, `domainId`, `q` (address prefix, at least ' +
-      '2 characters). Sorts: `-riskScore` (default), `-lastSignalAt` (accounts that had a ' +
-      'signal), `address` (accounts with an address). ' +
+      '2 characters), `status` (`active`, `retired`; list; without it every status is listed; ' +
+      'exactly `active` also hides gateway-user accounts whose user no longer exists or was ' +
+      'deleted, so a page may be shorter than `limit` while `nextCursor` continues). Sorts: ' +
+      '`-riskScore` (default), `-lastSignalAt` (accounts that had a signal), `address` ' +
+      '(accounts with an address). ' +
       SCAN_BUDGET_RULE +
       FEATURE_OFF_READ,
   })
@@ -144,6 +147,9 @@ export class AtoAccountsController {
     protected: '`true` or `false`',
     domainId: 'Domain public id',
     q: 'Address prefix (case-insensitive, at least 2 characters)',
+    status:
+      '`active`, `retired` (comma list); exactly `active` also hides accounts of missing or ' +
+      'deleted gateway users',
   })
   @ApiAtoResponse(200, AccountPageSchema, X.accountPage, 'One page of accounts')
   @ApiListErrors()

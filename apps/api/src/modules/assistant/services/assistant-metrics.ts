@@ -17,6 +17,20 @@ const LLM_BUCKETS = [0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120];
 /** Seconds from a queued report job to its end (≤ ASSISTANT_REPORT_JOB_TTL_SECONDS ≤ 2 h). */
 const REPORT_JOB_BUCKETS = [1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200];
 
+/** Seconds of one renderer call (≤ REPORT_RENDER_TIMEOUT_MS ≤ 120 s; step AI-7b §4.4). */
+const REPORT_PDF_RENDER_BUCKETS = [0.25, 0.5, 1, 2, 3, 5, 8, 13, 20, 35, 60, 120];
+
+/** Outcomes of `api_assistant_report_pdf_requests_total` (step AI-7b §4.4). */
+export type ReportPdfOutcome =
+  | 'cached'
+  | 'rendered'
+  | 'disabled'
+  | 'not_ready'
+  | 'purged'
+  | 'busy'
+  | 'unavailable'
+  | 'too_large';
+
 /** Outcomes of `assistant_report_jobs_total` (step AI-6 D8). */
 export type ReportJobOutcome =
   'queued' | 'succeeded' | 'failed' | 'expired' | 'cancelled' | 'retried';
@@ -79,6 +93,9 @@ export class AssistantMetrics {
   readonly pseudonyms: Counter<'kind'>;
   readonly reportJobs: Counter<'outcome'>;
   readonly reportJobSeconds: Histogram;
+  // Step AI-7b §4.4.
+  readonly reportPdfRequests: Counter<'outcome'>;
+  readonly reportPdfRenderSeconds: Histogram;
 
   constructor(metrics: MetricsService) {
     this.turns = metrics.counter(
@@ -210,6 +227,19 @@ export class AssistantMetrics {
       'Time from a queued report job to its end',
       [],
       REPORT_JOB_BUCKETS,
+    );
+    // Step AI-7b §4.4 (no organization or user labels).
+    this.reportPdfRequests = metrics.counter(
+      'api_assistant_report_pdf_requests_total',
+      'Assistant report PDF downloads by outcome (cached, rendered, disabled, not_ready, purged, ' +
+        'busy, unavailable, too_large)',
+      ['outcome'],
+    );
+    this.reportPdfRenderSeconds = metrics.histogram(
+      'api_assistant_report_pdf_render_seconds',
+      'Duration of report-renderer calls of the api',
+      [],
+      REPORT_PDF_RENDER_BUCKETS,
     );
   }
 }

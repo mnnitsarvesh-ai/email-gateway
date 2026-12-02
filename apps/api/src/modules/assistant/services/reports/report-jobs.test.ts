@@ -586,7 +586,11 @@ describe('ReportJobProcessor claim release and lease (step AI-6 D5, review fix)'
     await expect(t.processor.handle(t.event(job, reportId))).rejects.toThrow('deadlock');
     expect(job).toMatchObject({ status: 'queued', attempts: 1 });
     expect(t.rw.objects.size).toBe(0);
-    expect(t.rw.log.filter((l) => l.startsWith('delete:'))).toHaveLength(1);
+    // Step AI-7b D5: the derived PDF key (absent: harmless) first, then the HTML.
+    const deletes = t.rw.log.filter((l) => l.startsWith('delete:'));
+    expect(deletes).toHaveLength(2);
+    expect(deletes[0]).toMatch(/\.pdf$/);
+    expect(deletes[1]).toMatch(/\.html$/);
     reports.markJobReportAvailable = mark;
     // The transaction rolled back its ledger row (the in-memory runner does not roll back).
     t.store.ledger.clear();

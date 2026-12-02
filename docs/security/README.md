@@ -17,6 +17,7 @@ This document lists the controls in place from Phase 0. A full threat model (STR
 - MinIO and S3 buckets deny anonymous access. Production buckets are TLS-only with SSE-KMS (Terraform module).
 - Containers run as non-root (`node` user). Kubernetes pods use the `restricted` Pod Security level, a read-only root filesystem, all capabilities dropped and no service-account token.
 - Local ports bind to `127.0.0.1` only.
+- Workloads that parse untrusted or rendered content in a browser hold no data credential and refuse to start with one: the `url-browser-worker` (step 4.3, ADR-0032) and the assistant's `report-renderer` (step AI-7b, [ADR-0112](../architecture/adr/0112-assistant-report-pdf-isolated-renderer.md): JavaScript off, every request but the in-memory document aborted, internal network whose only peer is the api, Kubernetes NetworkPolicy without egress; [deployment](../deployment/report-renderer.md)).
 
 ## Authentication and authorization
 

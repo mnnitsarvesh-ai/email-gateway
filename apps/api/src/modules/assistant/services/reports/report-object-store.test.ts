@@ -2,10 +2,13 @@ import { Readable } from 'node:stream';
 import type { S3Service } from '@email-gateway/common';
 import { describe, expect, it } from 'vitest';
 import {
+  deleteReportObjects,
   isReportKeyOf,
   ReportObjectError,
   ReportObjectStore,
   reportObjectKey,
+  reportPdfKey,
+  reportPdfKeyOrNull,
   sha256Hex,
 } from './report-object-store';
 
@@ -165,5 +168,123 @@ describe('ReportObjectStore', () => {
       throw Object.assign(new Error('down'), { name: 'ServiceUnavailable' });
     });
     await expect(new ReportObjectStore(down.service).delete(ORG, KEY)).rejects.toThrow('down');
+  });
+});
+
+describe('report PDF objects (step AI-7b D2, D5)', () => {
+  const PDF_KEY = `org/7001/assistant/report/2026/11/23/${ID}.pdf`;
+  const pdf = Buffer.from('%PDF-1.7\n%fixture\n%%EOF\n', 'latin1');
+  const meta = {
+    sourceSha256: 'ab'.repeat(32),
+    pdfSha256: sha256Hex(pdf),
+    renderer: 'report-render/1',
+    pages: 2,
+  };
+
+  it('derives the PDF key next to the HTML key; odd or foreign keys throw', () => {
+    expect(reportPdfKey(KEY)).toBe(PDF_KEY);
+    expect(isReportKeyOf(reportPdfKey(KEY), ORG)).toBe(true);
+    for (const bad of [
+      PDF_KEY,
+      `${KEY}.bak`,
+      'org/7001/assistant/report/2026/11/23/.html',
+      'org/7001/part/x.html',
+      'org/7001/assistant/report/../part/x.html',
+      'org/7001/assistant/report//x.html',
+      'org/0/assistant/report/x.html',
+      `tenant/7001/assistant/report/2026/11/23/${ID}.html`,
+      '',
+    ])
+      expect(() => reportPdfKey(bad), bad).toThrow();
+    expect(reportPdfKeyOrNull(KEY, ORG)).toBe(PDF_KEY);
+    expect(reportPdfKeyOrNull(KEY, 7002n)).toBeNull();
+    expect(reportPdfKeyOrNull(`${KEY}.bak`, ORG)).toBeNull();
+  });
+
+  it('puts the PDF with application/pdf, its checksum and the source metadata', async () => {
+    const { service, sent } = s3Double(() => ({}));
+    await new ReportObjectStore(service).putPdf(ORG, PDF_KEY, pdf, meta);
+    expect(sent).toEqual([
+      {
+        name: 'PutObjectCommand',
+        input: {
+          Bucket: 'test-mail',
+          Key: PDF_KEY,
+          Body: pdf,
+          ContentType: 'application/pdf',
+          ChecksumSHA256: Buffer.from(meta.pdfSha256, 'hex').toString('base64'),
+          Metadata: {
+            'source-sha256': meta.sourceSha256,
+            'pdf-sha256': meta.pdfSha256,
+            renderer: 'report-render/1',
+            pages: '2',
+          },
+        },
+      },
+    ]);
+    const store = new ReportObjectStore(s3Double(() => ({})).service);
+    await expect(store.putPdf(7002n, PDF_KEY, pdf, meta)).rejects.toMatchObject({
+      why: 'foreign_key',
+    });
+    await expect(store.putPdf(ORG, KEY, pdf, meta)).rejects.toMatchObject({ why: 'foreign_key' });
+  });
+
+  it('gets the cached PDF with its metadata; missing or too large is a miss', async () => {
+    const metadata = { 'source-sha256': meta.sourceSha256, renderer: 'report-render/1' };
+    const hit = s3Double(() => ({
+      Body: Readable.from([pdf]),
+      ContentLength: pdf.length,
+      Metadata: metadata,
+    }));
+    await expect(new ReportObjectStore(hit.service).getPdf(ORG, PDF_KEY, 1024)).resolves.toEqual({
+      bytes: pdf,
+      metadata,
+    });
+    expect(hit.sent).toEqual([
+      { name: 'GetObjectCommand', input: { Bucket: 'test-mail', Key: PDF_KEY } },
+    ]);
+    const missing = s3Double(() => {
+      throw notFound();
+    });
+    await expect(
+      new ReportObjectStore(missing.service).getPdf(ORG, PDF_KEY, 1024),
+    ).resolves.toBeNull();
+    const big = s3Double(() => ({ Body: Readable.from([pdf]) }));
+    await expect(new ReportObjectStore(big.service).getPdf(ORG, PDF_KEY, 4)).resolves.toBeNull();
+    const down = s3Double(() => {
+      throw Object.assign(new Error('down'), { name: 'ServiceUnavailable' });
+    });
+    await expect(new ReportObjectStore(down.service).getPdf(ORG, PDF_KEY, 1024)).rejects.toThrow(
+      'down',
+    );
+    const store = new ReportObjectStore(s3Double(() => ({})).service);
+    await expect(store.getPdf(7002n, PDF_KEY, 1024)).rejects.toMatchObject({
+      why: 'foreign_key',
+    });
+    await expect(store.getPdf(ORG, KEY, 1024)).rejects.toMatchObject({ why: 'foreign_key' });
+  });
+
+  it('deleteReportObjects deletes the PDF key first, then the HTML key; a failure stops', async () => {
+    const calls: string[] = [];
+    const store = {
+      delete: (_org: bigint, key: string) => {
+        calls.push(key);
+        return Promise.resolve(0);
+      },
+    };
+    await deleteReportObjects(store, ORG, KEY);
+    expect(calls).toEqual([PDF_KEY, KEY]);
+    calls.length = 0;
+    const failing = {
+      delete: (_org: bigint, key: string) => {
+        calls.push(key);
+        return Promise.reject(new Error('down'));
+      },
+    };
+    await expect(deleteReportObjects(failing, ORG, KEY)).rejects.toThrow('down');
+    expect(calls).toEqual([PDF_KEY]);
+    calls.length = 0;
+    await deleteReportObjects(store, ORG, `org/7002/assistant/report/2026/11/23/${ID}.html`);
+    expect(calls).toEqual([]);
   });
 });

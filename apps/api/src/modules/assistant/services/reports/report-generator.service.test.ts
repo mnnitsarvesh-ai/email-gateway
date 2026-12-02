@@ -104,7 +104,7 @@ describe('report_generate (step AI-R D2)', () => {
       status: 'available',
       conversationId: conversation.id,
       granularity: 'day',
-      templateVersion: 'assistant-report/1',
+      templateVersion: 'assistant-report/2',
     });
     expect(row.executionId).toBe(
       h.world.executions.find((e) => e.publicId === out.executionId)!.id,
@@ -143,7 +143,7 @@ describe('report_generate (step AI-R D2)', () => {
       executionId: out.executionId,
       sha256: row.sha256,
       sizeBytes: row.sizeBytes,
-      templateVersion: 'assistant-report/1',
+      templateVersion: 'assistant-report/2',
     });
     // Nine sources read; the step API-3 overview (api_mode section) is recorded as skipped for a
     // principal without remediation:read.

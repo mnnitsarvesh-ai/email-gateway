@@ -1095,6 +1095,117 @@ describe('account takeover routes (e2e, dependencies stubbed)', () => {
       expect(otherFilters.body.code).toBe('cursor_invalid');
     });
 
+    it('status filter (step AI-7b D10.3): active hides retired and gone users; short pages continue', async () => {
+      const auth = await asUser(ALL);
+      const liveUser = world.addUser(org);
+      const deletedUser = world.addUser(org);
+      world.deletedUserIds.add(deletedUser.id);
+      const missing = world.addAccount(org, {
+        kind: 'gateway_user',
+        address: null,
+        userId: 987_654_321n,
+        riskScore: 99,
+      });
+      const deleted = world.addAccount(org, {
+        kind: 'gateway_user',
+        address: null,
+        userId: deletedUser.id,
+        riskScore: 98,
+      });
+      const live = world.addAccount(org, {
+        kind: 'gateway_user',
+        address: null,
+        userId: liveUser.id,
+        riskScore: 50,
+      });
+      const retired = world.addAccount(org, { status: 'retired', riskScore: 97 });
+      const ids = (res: { body: { data: Array<{ id: string }> } }) =>
+        res.body.data.map((a) => a.id);
+      const get = (query: string) => api.http().get(`${BASE}/accounts?${query}`).set(auth);
+
+      // Unfiltered: unchanged (every account, retired and orphans included).
+      const all = await get('limit=100');
+      expect(all.status).toBe(200);
+      expect(ids(all)).toEqual(
+        expect.arrayContaining([
+          missing.publicId,
+          deleted.publicId,
+          live.publicId,
+          retired.publicId,
+        ]),
+      );
+      // active: no retired account, no account of a missing or deleted user.
+      const active = await get('limit=100&status=active');
+      expect(active.status).toBe(200);
+      expect(ids(active)).toContain(live.publicId);
+      expect(ids(active)).toContain(ctx.account);
+      for (const gone of [missing, deleted, retired])
+        expect(ids(active)).not.toContain(gone.publicId);
+      expect(active.body.data.every((a: { status: string }) => a.status === 'active')).toBe(true);
+      // retired: only retired accounts.
+      const onlyRetired = await get('limit=100&status=retired');
+      expect(ids(onlyRetired)).toEqual([retired.publicId]);
+      // Both values: the status filter alone (no orphan drop).
+      const both = await get('limit=100&status=active,retired');
+      expect(ids(both)).toEqual(expect.arrayContaining([missing.publicId, retired.publicId]));
+      // Orphans are excluded in the query: they never take a page's slots, so the first page of
+      // one already holds the live account although both orphans rank higher.
+      const walk = async () => {
+        const seen: string[] = [];
+        let cursor: string | null = null;
+        let pages = 0;
+        do {
+          const page = await get(
+            `limit=1&kind=gateway_user&status=active${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+          );
+          expect(page.status).toBe(200);
+          expect(page.body.data.length).toBeLessThanOrEqual(1);
+          seen.push(...ids(page));
+          cursor = page.body.nextCursor as string | null;
+          pages += 1;
+        } while (cursor !== null && pages < 10);
+        return { seen, pages };
+      };
+      expect(await walk()).toEqual({ seen: [live.publicId], pages: 1 });
+      // Safety net: orphans beyond the excluded set are dropped after the page decision, so a
+      // page may be short while the cursor continues; the live account still comes last.
+      world.goneUserIdsCap = 0;
+      try {
+        expect(await walk()).toEqual({ seen: [live.publicId], pages: 3 });
+      } finally {
+        world.goneUserIdsCap = null;
+      }
+      expect((await get('status=deleted')).status).toBe(400);
+    });
+
+    it('status=active (step AI-7b D10.3): orphans that outrank live accounts never shorten the page', async () => {
+      const auth = await asUser(ALL);
+      const orphans = Array.from({ length: 8 }, (_, i) =>
+        world.addAccount(org, {
+          kind: 'gateway_user',
+          address: null,
+          userId: 880_000_000n + BigInt(i),
+          riskScore: 100,
+        }),
+      );
+      const lives = Array.from({ length: 5 }, (_, i) =>
+        world.addAccount(org, {
+          kind: 'gateway_user',
+          address: null,
+          userId: world.addUser(org).id,
+          riskScore: 90 - i,
+        }),
+      );
+      const res = await api
+        .http()
+        .get(`${BASE}/accounts?sort=-riskScore&limit=5&kind=gateway_user&status=active`)
+        .set(auth);
+      expect(res.status).toBe(200);
+      const listed = (res.body.data as Array<{ id: string }>).map((a) => a.id);
+      expect(listed).toEqual(lives.map((a) => a.publicId));
+      for (const orphan of orphans) expect(listed).not.toContain(orphan.publicId);
+    });
+
     it('refuses unknown parameters, bad sorts and too-long ranges', async () => {
       const auth = await asUser(ALL);
       for (const path of [

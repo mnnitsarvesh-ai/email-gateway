@@ -698,6 +698,7 @@ export function reportDocument(
       createdAt: '2026-11-23T09:30:00.000Z',
       deliveries: [],
       job: null,
+      pdf: { available: true },
       ...overrides,
     },
   };

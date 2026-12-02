@@ -13,6 +13,10 @@ resources:
   # /api/v1/assistant/* (own Ingress, SSE settings) and consumes assistant.reports. Its HTTPS egress
   # (LLM providers, S3) comes from components/assistant-llm-egress.
   - api-assistant.yaml
+  # Assistant report PDF (step AI-7b D1, ADR-0112; docs/deployment/report-renderer.md): headless
+  # Chromium with JavaScript off and no network (NetworkPolicy: ingress from api/api-assistant
+  # only, no egress at all); no data credential (refused at start); token Secret only.
+  - report-renderer.yaml
   - smtp-adapter.yaml
   - email-worker.yaml
   # Attachment scanning (step 4.2 A20): the attachment consumer and clamd.

@@ -3,6 +3,7 @@ import { PrismaService, S3Service } from '@email-gateway/common';
 import { Prisma } from '@email-gateway/database';
 import type { TenantScope } from '../../auth-contracts/tenant-scope';
 import {
+  deleteReportObjects,
   isReportKeyOf,
   ReportObjectStore,
 } from '../assistant/services/reports/report-object-store';
@@ -102,7 +103,8 @@ export class AssistantTenantDataRepository {
 
   /**
    * `ai_chat_reports` in batches ordered by id: each batch's objects are deleted from the mail
-   * bucket first (only keys under the organization's report prefix), then its rows.
+   * bucket first (only keys under the organization's report prefix; step AI-7b D5: the derived
+   * PDF key before the HTML key, every version), then its rows.
    */
   private async purgeReports(
     organizationId: bigint,
@@ -121,7 +123,8 @@ export class AssistantTenantDataRepository {
       if (rows.length === 0) break;
       for (const row of rows) {
         if (row.object_key === null || !isReportKeyOf(row.object_key, organizationId)) continue;
-        await this.store.delete(organizationId, row.object_key);
+        // Step AI-7b D5 (I35): the derived PDF key first, then the HTML (every version).
+        await deleteReportObjects(this.store, organizationId, row.object_key);
         counts.reportObjects += 1;
       }
       const ids = rows.map((row) => BigInt(row.id));

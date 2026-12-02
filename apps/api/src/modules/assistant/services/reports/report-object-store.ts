@@ -3,7 +3,11 @@ import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { Injectable } from '@nestjs/common';
 import { S3Service } from '@email-gateway/common';
-import { REPORT_CONTENT_TYPE, REPORT_OBJECT_PREFIX } from '../../assistant.constants';
+import {
+  REPORT_CONTENT_TYPE,
+  REPORT_OBJECT_PREFIX,
+  REPORT_PDF_CONTENT_TYPE,
+} from '../../assistant.constants';
 
 /** The S3 commands the store needs, as `@aws-sdk/client-s3` defines them. */
 interface S3Commands {
@@ -13,6 +17,7 @@ interface S3Commands {
     Body: Buffer;
     ContentType: string;
     ChecksumSHA256: string;
+    Metadata?: Record<string, string>;
   }) => object;
   GetObjectCommand: new (input: { Bucket: string; Key: string }) => object;
   DeleteObjectCommand: new (input: { Bucket: string; Key: string; VersionId?: string }) => object;
@@ -90,6 +95,66 @@ export function reportObjectKey(
   return `org/${organizationId.toString()}/${REPORT_OBJECT_PREFIX}${yyyy}/${mm}/${dd}/${reportPublicId}.html`;
 }
 
+/**
+ * The derived key of a report's cached PDF (step AI-7b D2, D5): the HTML key with its trailing
+ * `.html` replaced by `.pdf`, under the same organization prefix. Throws unless the input ends
+ * with `.html` (with a non-empty name) and the result passes `isReportKeyOf` for the key's own
+ * organization (`org/<organizationId>/…`). Never returned to a client, never logged.
+ */
+export function reportPdfKey(htmlKey: string): string {
+  const org = /^org\/([1-9]\d{0,19})\//.exec(htmlKey);
+  const name = htmlKey.slice(htmlKey.lastIndexOf('/') + 1);
+  if (org === null || !htmlKey.endsWith('.html') || name.length <= '.html'.length)
+    throw new Error('report pdf key: not a report HTML key');
+  const key = `${htmlKey.slice(0, -'.html'.length)}.pdf`;
+  if (!isReportKeyOf(key, BigInt(org[1]!)))
+    throw new Error('report pdf key: outside the organization report prefix');
+  return key;
+}
+
+/** The PDF key of an HTML key of `organizationId`, or null when none can be derived. */
+export function reportPdfKeyOrNull(htmlKey: string, organizationId: bigint): string | null {
+  if (!isReportKeyOf(htmlKey, organizationId)) return null;
+  try {
+    return reportPdfKey(htmlKey);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Step AI-7b D5 (I35): deletes a report's objects, the derived PDF key FIRST and then the HTML
+ * key, each with every version (`ReportObjectStore.delete`: a missing object is success). Any
+ * other error propagates before the HTML is touched, so the caller keeps its row and retries.
+ * Keys outside the organization's report prefix are never requested.
+ */
+export async function deleteReportObjects(
+  store: Pick<ReportObjectStore, 'delete'>,
+  organizationId: bigint,
+  htmlKey: string,
+): Promise<void> {
+  if (!isReportKeyOf(htmlKey, organizationId)) return;
+  const pdfKey = reportPdfKeyOrNull(htmlKey, organizationId);
+  if (pdfKey !== null) await store.delete(organizationId, pdfKey);
+  await store.delete(organizationId, htmlKey);
+}
+
+/** The user metadata of a cached report PDF (step AI-7b D2; S3 lower-cases metadata names). */
+export interface ReportPdfMeta {
+  /** SHA-256 of the source HTML (the row's `sha256`). */
+  sourceSha256: string;
+  pdfSha256: string;
+  /** The renderer contract (`report-render/1`). */
+  renderer: string;
+  pages: number;
+}
+
+/** A cached PDF as read back (metadata values as stored; the caller validates them). */
+export interface StoredReportPdf {
+  bytes: Buffer;
+  metadata: Record<string, string>;
+}
+
 export const sha256Hex = (bytes: Buffer): string =>
   createHash('sha256').update(bytes).digest('hex');
 
@@ -134,12 +199,77 @@ export class ReportObjectStore {
     maxBytes: number,
     sha256: string,
   ): Promise<Buffer> {
+    const { bytes } = await this.read(organizationId, key, maxBytes);
+    if (sha256Hex(bytes) !== sha256.toLowerCase()) throw new ReportObjectError('integrity');
+    return bytes;
+  }
+
+  /**
+   * Step AI-7b D2: caches a rendered PDF at its derived key with `application/pdf`, the SHA-256
+   * checksum the store verifies and the user metadata `source-sha256`, `pdf-sha256`, `renderer`
+   * and `pages` that tie it to the source HTML and the renderer contract.
+   */
+  async putPdf(
+    organizationId: bigint,
+    key: string,
+    bytes: Buffer,
+    meta: ReportPdfMeta,
+  ): Promise<void> {
+    if (!isReportKeyOf(key, organizationId) || !key.endsWith('.pdf'))
+      throw new ReportObjectError('foreign_key');
+    await this.s3.client.send(
+      new this.cmd.PutObjectCommand({
+        Bucket: this.s3.mailBucket,
+        Key: key,
+        Body: bytes,
+        ContentType: REPORT_PDF_CONTENT_TYPE,
+        ChecksumSHA256: Buffer.from(meta.pdfSha256, 'hex').toString('base64'),
+        Metadata: {
+          'source-sha256': meta.sourceSha256,
+          'pdf-sha256': meta.pdfSha256,
+          renderer: meta.renderer,
+          pages: String(meta.pages),
+        },
+      }) as never,
+    );
+  }
+
+  /**
+   * Step AI-7b D2: the cached PDF and its user metadata, read bounded like `get`; null when the
+   * object is missing or larger than `maxBytes` (a miss: the caller renders again). The caller
+   * validates the metadata and the bytes.
+   */
+  async getPdf(
+    organizationId: bigint,
+    key: string,
+    maxBytes: number,
+  ): Promise<StoredReportPdf | null> {
+    if (!key.endsWith('.pdf')) throw new ReportObjectError('foreign_key');
+    try {
+      const { bytes, metadata } = await this.read(organizationId, key, maxBytes);
+      return { bytes, metadata };
+    } catch (error) {
+      if (
+        error instanceof ReportObjectError &&
+        (error.why === 'not_found' || error.why === 'too_large')
+      )
+        return null;
+      throw error;
+    }
+  }
+
+  /** One object, read as a stream bounded by `maxBytes + 1` (keys checked first). */
+  private async read(
+    organizationId: bigint,
+    key: string,
+    maxBytes: number,
+  ): Promise<{ bytes: Buffer; metadata: Record<string, string> }> {
     if (!isReportKeyOf(key, organizationId)) throw new ReportObjectError('foreign_key');
-    let result: { Body?: unknown; ContentLength?: number };
+    let result: { Body?: unknown; ContentLength?: number; Metadata?: Record<string, string> };
     try {
       result = (await this.s3.client.send(
         new this.cmd.GetObjectCommand({ Bucket: this.s3.mailBucket, Key: key }) as never,
-      )) as { Body?: unknown; ContentLength?: number };
+      )) as { Body?: unknown; ContentLength?: number; Metadata?: Record<string, string> };
     } catch (error) {
       if (isNoSuchKey(error)) throw new ReportObjectError('not_found');
       throw error;
@@ -161,9 +291,7 @@ export class ReportObjectStore {
       }
       chunks.push(buffer);
     }
-    const bytes = Buffer.concat(chunks);
-    if (sha256Hex(bytes) !== sha256.toLowerCase()) throw new ReportObjectError('integrity');
-    return bytes;
+    return { bytes: Buffer.concat(chunks), metadata: { ...(result.Metadata ?? {}) } };
   }
 
   /**

@@ -261,6 +261,12 @@ export type ReportDocument = SuccessBody<'AssistantReportsController_get_v1'>;
 export type ReportView = ReportDocument['report'];
 export type ReportDelivery = ReportView['deliveries'][number];
 export type ReportJob = NonNullable<ReportView['job']>;
+/**
+ * Step AI-7b (D6): `pdf.available` — the PDF is offered on this platform and the report is
+ * `available`. A document of an older api may lack it; the portal then treats the PDF as
+ * unavailable (`isPdfAvailable`).
+ */
+export type ReportPdf = ReportView['pdf'];
 
 /** Step AI-6 (D2): the rating of an assistant message (owner view of `GET …/messages`). */
 export type MessageFeedback = NonNullable<StoredMessage['feedback']>;

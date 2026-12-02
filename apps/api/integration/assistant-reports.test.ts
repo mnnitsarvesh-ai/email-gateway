@@ -20,8 +20,10 @@
  * (step AI-7a D6: the own platform organization's report, no `report_needs_organization`); `GET /assistant/reports/{id}` for the owner, another user of the
  * organization and another organization; the retention purge and the conversation delete
  * (row `purged`, object deleted, `html: null`, a queued delivery `failed`); the organization
- * purge (rows and objects gone); the pending sweep. Synthetic `it-*` organizations and `.test`
- * / `.example` addresses only; every row and object version seeded here is removed.
+ * purge (rows and objects gone); the pending sweep. Step AI-7b: template `assistant-report/2`,
+ * and the ATO table lists a live user's gateway account but neither a soft-deleted user's nor a
+ * missing user's (the source reads `status=active`, D10). Synthetic `it-*` organizations and
+ * `.test` / `.example` addresses only; every row and object version seeded here is removed.
  */
 // @covers get /api/v1/assistant/reports/:reportId
 // @covers post /api/v1/assistant/conversations/:conversationId/turns
@@ -98,6 +100,16 @@ import {
 
 /** The ATO display name of the seeded high-risk account (I16: must reach the HTML escaped). */
 const HOSTILE = 'Mallory <script>alert(1)</script> <img src=x onerror=alert(1)>';
+/**
+ * Step AI-7b D10: the display name of a soft-deleted gateway user whose ATO account (riskier than
+ * the live one) must never reach a report, and the user id of an account whose user is missing.
+ */
+const DELETED_NAME = 'IT Deleted Gateway Person';
+const MISSING_USER_ID = 9_000_000_000_000n + BigInt(Math.floor(Math.random() * 1_000_000));
+const goneAccountIds: string[] = [];
+/** Missing users' orphaned ATO accounts: more than the report's page of 10 (review finding). */
+const GONE_MISSING_USERS = 10;
+const atoAccountIds: bigint[] = [];
 /** The lowered daily generation limit of this suite's app (design §9 item 5). */
 const PER_DAY = 3;
 
@@ -218,6 +230,33 @@ beforeAll(async () => {
     where: { id: account.id },
     data: { riskScore: 97, riskLevel: 'critical', riskUpdatedAt: new Date() },
   });
+  atoAccountIds.push(account.id);
+  // Step AI-7b D10: a soft-deleted user's and ten missing users' gateway accounts, riskier than
+  // the live one and more than the report's page of 10, never reach the report and never push the
+  // live account out of it (the source reads `status=active`, which excludes them in the query).
+  const deleted = await fx.createUser(org, { roles: [], displayName: DELETED_NAME });
+  await ctx.prisma.user.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
+  for (const [userId, riskScore] of [
+    [deleted.id, 99] as const,
+    ...Array.from(
+      { length: GONE_MISSING_USERS },
+      (_, i) => [MISSING_USER_ID + BigInt(i), 98] as const,
+    ),
+  ]) {
+    const gone = await ctx.prisma.$transaction((tx) =>
+      ctx.get(IncidentStores).ato.ensureAccount(tx, {
+        organizationId: org.id,
+        subject: { kind: 'gateway_user', userId },
+        at: new Date(),
+      }),
+    );
+    await ctx.prisma.atoAccount.update({
+      where: { id: gone.id },
+      data: { riskScore, riskLevel: 'critical', riskUpdatedAt: new Date() },
+    });
+    goneAccountIds.push(gone.publicId);
+    atoAccountIds.push(gone.id);
+  }
 
   const read = reader(ctx);
   await waitForCount(
@@ -225,8 +264,10 @@ beforeAll(async () => {
       (await read.emailMessage.count({ where: { organizationId: org.id } })) +
       (await read.quarantineMessage.count({ where: { organizationId: org.id } })) +
       (await read.urlClickEvent.count({ where: { organizationId: org.id } })) +
-      (await read.atoAccount.count({ where: { id: account.id, riskScore: 97 } })),
-    messageCount + 3 + 3 + 1,
+      (await read.atoAccount.count({
+        where: { id: { in: atoAccountIds }, riskScore: { gte: 97 } },
+      })),
+    messageCount + 3 + 3 + 2 + GONE_MISSING_USERS,
   );
 }, 240_000);
 
@@ -370,7 +411,7 @@ describe('report_generate on the real stack (D2, D3, I15, I16)', () => {
       userId: analyst.user.id,
       status: 'available',
       executionId: executionRowId,
-      templateVersion: 'assistant-report/1',
+      templateVersion: 'assistant-report/2',
       sizeBytes: report.sizeBytes,
       purgedAt: null,
       objectDeletedAt: null,
@@ -390,6 +431,26 @@ describe('report_generate on the real stack (D2, D3, I15, I16)', () => {
     // `onerror=` survives only as escaped text (`&lt;img … onerror=…&gt;`), never as markup.
     expect(html).not.toMatch(/<img|\sonerror="/i);
     expect(html).toContain('Accounts at highest takeover risk');
+    // Step AI-7b D10: the source read `status=active`; the soft-deleted user's and the missing
+    // user's accounts are not listed, the live user's account is.
+    const atoRead = sources.find((c) => c.path.startsWith('/api/v1/ato/accounts'))!;
+    expect(new URL(atoRead.path, 'http://x').searchParams.get('status')).toBe('active');
+    expect(html).not.toContain(DELETED_NAME);
+    const atoTable =
+      /<caption>Accounts at highest takeover risk<\/caption>([\s\S]*?)<\/table>/.exec(html)?.[1] ??
+      '';
+    expect(atoTable).toContain(escapeHtml(HOSTILE));
+    const activeAccounts = await call(
+      ctx,
+      analyst.headers,
+      'get',
+      '/api/v1/ato/accounts?sort=-riskScore&limit=10&status=active',
+    );
+    expect(activeAccounts.status).toBe(200);
+    const listed = (activeAccounts.body.data as Array<{ id: string }>).map((a) => a.id);
+    for (const gone of goneAccountIds) expect(listed).not.toContain(gone);
+    // Header row plus one row per active account (the report lists exactly that page).
+    expect((atoTable.match(/<tr>/g) ?? []).length).toBe(listed.length + 1);
 
     // Audit: the tool execution and the report with the source statuses (D11).
     const audit = await ctx.prisma.auditLog.findMany({
@@ -409,7 +470,7 @@ describe('report_generate on the real stack (D2, D3, I15, I16)', () => {
       executionId: execution.id,
       sizeBytes: report.sizeBytes,
       sha256: row.sha256,
-      templateVersion: 'assistant-report/1',
+      templateVersion: 'assistant-report/2',
       sections: [...REPORT_SECTIONS],
       omitted: [],
     });
@@ -452,7 +513,7 @@ describe('report_generate on the real stack (D2, D3, I15, I16)', () => {
       figures: report.figures,
       sizeBytes: report.sizeBytes,
       sha256: row.sha256,
-      templateVersion: 'assistant-report/1',
+      templateVersion: 'assistant-report/2',
       deliveries: [],
     });
   });

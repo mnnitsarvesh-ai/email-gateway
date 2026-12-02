@@ -1,0 +1,167 @@
+# Assistant report PDF renderer (step AI-7b D1, ADR-0112; docs/deployment/report-renderer.md,
+# docs/runbooks/assistant.md "Report PDF"): headless Chromium (playwright-core
+# chromium-headless-shell, image built from infrastructure/docker/url-browser-worker.Dockerfile
+# with APP=report-renderer) behind POST /v1/render/pdf (contract report-render/1). JavaScript is
+# off and every request except the in-memory document is aborted. It holds no database, Redis,
+# S3, broker, LLM, auth or archive credential (the process refuses to start with any of them):
+# only the bearer token shared with the api/api-assistant. Network: ingress from api and
+# api-assistant on 3095 (plus Prometheus for /metrics), NO egress at all (not even DNS). Runs with
+# the Compose controls: non-root, read-only root, /tmp emptyDir, no capabilities, no privilege
+# escalation, seccomp RuntimeDefault, no service-account token. Rendered with `kubectl kustomize`
+# only; not applied to a cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: report-renderer
+  labels:
+    {
+      app.kubernetes.io/name: report-renderer,
+      app.kubernetes.io/component: report-pdf,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app.kubernetes.io/name: report-renderer }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: report-renderer,
+          app.kubernetes.io/component: report-pdf,
+          app.kubernetes.io/part-of: email-gateway,
+        }
+    spec:
+      serviceAccountName: report-renderer
+      automountServiceAccountToken: false
+      # gVisor (user-space kernel) when the cluster offers it (documented, not verified locally):
+      # runtimeClassName: gvisor
+      enableServiceLinks: false
+      # A render ends within REPORT_RENDER_JOB_TIMEOUT_MS (30 s); SIGTERM lets running renders
+      # finish while the readiness probe takes the pod out of the Service.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: report-renderer }
+      containers:
+        - name: report-renderer
+          image: email-gateway/report-renderer:latest
+          ports:
+            - { name: http, containerPort: 3095 }
+          # Explicit environment, no shared ConfigMap (it carries S3_*, ASSISTANT_* and other keys
+          # the renderer refuses at start).
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: APP_ENV, value: production }
+            - { name: LOG_LEVEL, value: info }
+            - { name: HTTP_HOST, value: 0.0.0.0 }
+            - { name: REPORT_RENDER_HTTP_PORT, value: '3095' }
+            - { name: REPORT_RENDER_CONCURRENCY, value: '2' }
+            - { name: REPORT_RENDER_QUEUE_MAX, value: '8' }
+            - { name: REPORT_RENDER_JOB_TIMEOUT_MS, value: '30000' }
+            - { name: REPORT_RENDER_MAX_HTML_BYTES, value: '2097152' }
+            - { name: REPORT_RENDER_MAX_PDF_BYTES, value: '20971520' }
+            - { name: REPORT_RENDER_MAX_PAGES, value: '200' }
+            - { name: REPORT_RENDER_MAX_RENDERS_PER_BROWSER, value: '100' }
+            # Bearer token shared with api/api-assistant (Secret email-gateway-report-render-token).
+            - { name: REPORT_RENDER_TOKEN_FILE, value: /var/run/secrets/report-render/token }
+          volumeMounts:
+            - { name: report-render, mountPath: /var/run/secrets/report-render, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            # Ready after the first successful browser launch (details: chromiumSandbox,
+            # browserVersion, rendersSinceLaunch).
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 24
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: '1', memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: report-render
+          secret:
+            secretName: email-gateway-report-render-token
+            items: [{ key: token, path: token }]
+        # Chromium's ephemeral profile and shared memory (--disable-dev-shm-usage); deleted with
+        # the pod. The process count limit is the kubelet's podPidsLimit (128 recommended).
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 256Mi }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: report-renderer
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: report-renderer
+  labels: { app.kubernetes.io/name: report-renderer }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: report-renderer }
+  ports:
+    - { name: http, port: 3095, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: report-renderer
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: report-renderer }
+---
+# Ingress: the api and api-assistant pods (POST /v1/render/pdf) and Prometheus (/metrics, the
+# report-renderer alerts), all on 3095 (the kubelet's probes are not subject to policies).
+# Egress: NONE — the policy lists Egress with no rule, so nothing leaves the pod (no DNS, no
+# Internet, no cluster service). Chromium never resolves a name (--host-resolver-rules) and every
+# request but the in-memory document is aborted anyway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: report-renderer
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: report-renderer }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [api, api-assistant] }
+      ports: [{ protocol: TCP, port: 3095 }]
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: observability }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports: [{ protocol: TCP, port: 3095 }]
+  egress: []

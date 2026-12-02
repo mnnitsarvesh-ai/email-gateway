@@ -3,8 +3,8 @@
 
 import type { OperationMeta, RouteMatcher } from './operation-types';
 
-/** Snapshot facts: 513 operations, OpenAPI 3.0.0, API v1. */
-export const OPERATION_COUNT = 513;
+/** Snapshot facts: 514 operations, OpenAPI 3.0.0, API v1. */
+export const OPERATION_COUNT = 514;
 
 export const operations = {
   ApiKeysController_create_v1: {
@@ -1489,6 +1489,22 @@ export const operations = {
     idempotency: null,
     cursor: null,
     rateClass: null,
+    returnsSecret: false,
+    secretReplay: null,
+    listKey: null,
+    sort: null,
+    bffOnly: false,
+  },
+  AssistantReportsController_pdf_v1: {
+    operationId: 'AssistantReportsController_pdf_v1',
+    method: 'GET',
+    path: '/api/v1/assistant/reports/{reportId}/pdf',
+    tag: 'assistant',
+    permissions: [{ mode: 'all', permissions: ['assistant:use'] }],
+    public: false,
+    idempotency: null,
+    cursor: null,
+    rateClass: 'expensive',
     returnsSecret: false,
     secretReplay: null,
     listKey: null,
@@ -8684,6 +8700,11 @@ export const routeMatchers: readonly RouteMatcher<OperationId>[] = [
     method: 'PUT',
     segments: ['assistant', 'messages', { param: 'messageId' }, 'feedback'],
     operationId: 'AssistantFeedbackController_set_v1',
+  },
+  {
+    method: 'GET',
+    segments: ['assistant', 'reports', { param: 'reportId' }, 'pdf'],
+    operationId: 'AssistantReportsController_pdf_v1',
   },
   {
     method: 'GET',

@@ -759,6 +759,15 @@ export async function seed(): Promise<SeedSummary> {
         org: 'delta',
         name: 'Delta Compliance Officer',
       },
+      // Step AI-7b: a delta admin used only by assistant-report-pdf.spec.ts. Its report turns
+      // count against its own per-user turn window (ASSISTANT_TURNS_PER_USER_PER_MINUTE), not
+      // deltaAdmin's, which assistant.spec.ts uses right after it.
+      deltaReporter: {
+        email: `reporter@${DELTA_DOMAIN}`,
+        roles: ['organization_admin'],
+        org: 'delta',
+        name: 'Delta Report Admin',
+      },
       epsilonAdmin: {
         email: `admin@${EPSILON_DOMAIN}`,
         roles: ['organization_admin'],

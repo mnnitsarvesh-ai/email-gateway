@@ -277,6 +277,8 @@ export const atoAccountsResponse = z.looseObject({
     .array(
       z.looseObject({
         kind: z.string().max(64),
+        // Step AI-7b D10: rows whose status is not `active` are skipped by the model.
+        status: z.string().max(64).optional(),
         address: z.string().max(4096).nullable(),
         displayName: z.string().max(4096).nullable(),
         riskScore: z.number().min(0).max(1000),
@@ -441,8 +443,9 @@ export const REPORT_SOURCE_DEFS: { readonly [K in ReportSourceKey]: ReportSource
     key: 'ato_accounts',
     tool: 'ato_accounts_list',
     label: 'Accounts at highest takeover risk',
-    // The list's `limit` is a string query parameter (`^\d{1,3}$`).
-    args: () => ({ sort: '-riskScore', limit: '10' }),
+    // The list's `limit` is a string query parameter (`^\d{1,3}$`). Step AI-7b D10: `status=active`
+    // also hides the gateway-user accounts of missing or soft-deleted users.
+    args: () => ({ sort: '-riskScore', limit: '10', status: 'active' }),
     parser: atoAccountsResponse,
     after: 'ato_overview',
   },

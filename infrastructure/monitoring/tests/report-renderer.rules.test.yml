@@ -1,0 +1,85 @@
+# promtool unit tests of rules/report-renderer.rules.yml (step AI-7b):
+#   docker run --rm -v "$PWD/infrastructure/monitoring:/m:ro" --entrypoint promtool \
+#     prom/prometheus:v3.6.0 test rules /m/tests/report-renderer.rules.test.yml
+rule_files:
+  - ../rules/report-renderer.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: renderer down, not ready, failure ratio
+    interval: 1m
+    input_series:
+      # Instance b stops answering at minute 5; a stays up.
+      - series: 'up{job="report-renderer",instance="a"}'
+        values: '1x80'
+      - series: 'up{job="report-renderer",instance="b"}'
+        values: '1x5 0x75'
+      # Instance a: 10 ok renders per minute throughout.
+      - series: 'report_render_requests_total{job="report-renderer",instance="a",outcome="ok"}'
+        values: '0+10x80'
+      # Instance a: 4 timeouts per minute from minute 30.
+      - series: 'report_render_requests_total{job="report-renderer",instance="a",outcome="render_timeout"}'
+        values: '0x30 4+4x50'
+      # Caps are not failures: one render_too_many_pages per minute counts only in the total.
+      - series: 'report_render_requests_total{job="report-renderer",instance="a",outcome="render_too_many_pages"}'
+        values: '0+1x80'
+      # Instance c (scraped): render_not_ready from minute 60.
+      - series: 'up{job="report-renderer",instance="c"}'
+        values: '1x80'
+      - series: 'report_render_requests_total{job="report-renderer",instance="c",outcome="render_not_ready"}'
+        values: '0x60 1+1x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ReportRendererUnavailable
+      - eval_time: 11m
+        alertname: ReportRendererUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: report-renderer, instance: b }
+            exp_annotations:
+              summary: The report PDF renderer is down or not ready
+              description: >-
+                Instance b of the report-renderer has not answered its scrape for 5 minutes or
+                refused renders with render_not_ready (Chromium did not launch). Download PDF of
+                assistant reports answers 503 assistant_report_pdf_unavailable; generation,
+                viewing and Download HTML are unaffected. Check the pod's readiness details and
+                report_render_browser_restarts_total{reason="launch_failed"}.
+              runbook_url: docs/runbooks/assistant.md#reportrendererunavailable
+      - eval_time: 68m
+        alertname: ReportRendererUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: report-renderer, instance: b }
+            exp_annotations:
+              summary: The report PDF renderer is down or not ready
+              description: >-
+                Instance b of the report-renderer has not answered its scrape for 5 minutes or
+                refused renders with render_not_ready (Chromium did not launch). Download PDF of
+                assistant reports answers 503 assistant_report_pdf_unavailable; generation,
+                viewing and Download HTML are unaffected. Check the pod's readiness details and
+                report_render_browser_restarts_total{reason="launch_failed"}.
+              runbook_url: docs/runbooks/assistant.md#reportrendererunavailable
+          - exp_labels: { severity: warning, job: report-renderer, instance: c }
+            exp_annotations:
+              summary: The report PDF renderer is down or not ready
+              description: >-
+                Instance c of the report-renderer has not answered its scrape for 5 minutes or
+                refused renders with render_not_ready (Chromium did not launch). Download PDF of
+                assistant reports answers 503 assistant_report_pdf_unavailable; generation,
+                viewing and Download HTML are unaffected. Check the pod's readiness details and
+                report_render_browser_restarts_total{reason="launch_failed"}.
+              runbook_url: docs/runbooks/assistant.md#reportrendererunavailable
+      # The ratio passes 20 % only at ~51m (timeouts since 30m), then holds for 10 minutes.
+      - eval_time: 55m
+        alertname: ReportRenderFailureRatioHigh
+      - eval_time: 70m
+        alertname: ReportRenderFailureRatioHigh
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: More than 20 % of report PDF renders fail
+              description: >-
+                Over 30 minutes more than 20 % of the report-renderer's requests failed. Break
+                report_render_requests_total down by outcome: render_timeout means slow or huge
+                documents (each one restarts the browser), render_busy a full queue (scale the
+                Deployment or raise REPORT_RENDER_CONCURRENCY), render_failed a Chromium error
+                (see report_render_browser_restarts_total by reason). Users see "PDF download is
+                not available right now" or "The PDF service is busy".
+              runbook_url: docs/runbooks/assistant.md#reportrenderfailureratiohigh

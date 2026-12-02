@@ -15,10 +15,14 @@ import {
   ReportFrame,
   ReportNotice,
   ReportOmissions,
+  ReportPdfButton,
+  ReportPdfError,
   ReportState,
   downloadReportHtml,
+  isPdfAvailable,
   reportFileName,
   useReportDocument,
+  useReportPdfDownload,
   utcMinute,
   windowText,
 } from './report-card';
@@ -31,7 +35,7 @@ export const REPORT_PAGE_GATE: Gate = ['AssistantReportsController_get_v1'];
 /**
  * `/assistant/reports/<reportId>` (step AI-R D9): one chat report at full size, in the same
  * sandboxed frame as the card (`sandbox=""`, `srcdoc`), with a toolbar to go back to its
- * conversation and to download the HTML. Owner only: the api answers 404 for anyone else.
+ * conversation and to download the HTML or (step AI-7b D7) the PDF. Owner only: the api answers 404 for anyone else.
  * Step AI-7a (D7): during a platform override the page explains why and requests no report.
  */
 export function ReportPage({ reportId }: { reportId: string }) {
@@ -54,6 +58,7 @@ function ReportPageContent({ reportId }: { reportId: string }) {
     ? `/assistant?conversation=${encodeURIComponent(report.conversationId)}`
     : '/assistant';
   const title = report?.title ?? 'Security report';
+  const pdf = useReportPdfDownload(reportId, reportFileName(report?.createdAt, 'pdf'));
 
   const toolbar = (
     <div role="group" aria-label="Report actions" className="flex flex-wrap items-center gap-2">
@@ -74,6 +79,11 @@ function ReportPageContent({ reportId }: { reportId: string }) {
         <DownloadIcon aria-hidden />
         Download HTML
       </Button>
+      <ReportPdfButton
+        available={html !== null && isPdfAvailable(report)}
+        pending={pdf.pending}
+        onDownload={() => void pdf.start()}
+      />
     </div>
   );
 
@@ -107,13 +117,16 @@ function ReportPageContent({ reportId }: { reportId: string }) {
               <ReportOmissions omitted={report.omitted} />
             </div>
           ) : null}
+          <ReportPdfError error={pdf.error} />
           <ReportState
             data={data}
             error={query.error}
             loading={query.isLoading}
             onRetry={() => void query.refetch()}
           />
-          {html !== null ? <ReportFrame html={html} variant="page" /> : null}
+          {html !== null && report ? (
+            <ReportFrame key={`${report.id}:${report.sha256 ?? ''}`} html={html} variant="page" />
+          ) : null}
         </>
       )}
     </div>

@@ -1642,6 +1642,19 @@ services:
       TI_TENANT_MAX_INDICATORS: ${TI_TENANT_MAX_INDICATORS:-10000}
       TI_TENANT_BULK_MAX: ${TI_TENANT_BULK_MAX:-500}
       TI_PROTECTED_DOMAINS: ${TI_PROTECTED_DOMAINS:-mail-gateway.test}
+      # Assistant report PDF (step AI-7b D3, D4; docs/deployment/report-renderer.md): the api calls
+      # the report-renderer on the internal report-render network. No depends_on: generation,
+      # viewing and Download HTML never need it; while it is down the PDF route answers 503
+      # assistant_report_pdf_unavailable.
+      ASSISTANT_REPORT_PDF_ENABLED: ${ASSISTANT_REPORT_PDF_ENABLED:-true}
+      REPORT_RENDER_URL: http://report-renderer:3095
+      REPORT_RENDER_TOKEN: ${REPORT_RENDER_TOKEN:?append the report renderer keys from .env.example}
+      REPORT_RENDER_TIMEOUT_MS: ${REPORT_RENDER_TIMEOUT_MS:-35000}
+      ASSISTANT_REPORT_PDF_MAX_BYTES: ${ASSISTANT_REPORT_PDF_MAX_BYTES:-20971520}
+    # Step AI-7b: `report-render` reaches the renderer (its only peer); `default` for everything else.
+    networks:
+      default: {}
+      report-render: {}
     ports: ['127.0.0.1:${API_HOST_PORT:-3000}:3000']
     healthcheck:
       <<: *node-healthcheck
@@ -3033,6 +3046,61 @@ services:
           "fetch('http://127.0.0.1:3091/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
         ]
 
+  # Report renderer (step AI-7b D1, ADR-0112; docs/deployment/report-renderer.md): renders the
+  # stored assistant report HTML to PDF in headless Chromium with JavaScript off and every request
+  # except the in-memory document aborted. Built from the url-browser-worker image recipe
+  # (APP=report-renderer; build it alone, never in parallel with another image). Not the
+  # x-node-env anchor: that carries database, Redis and MinIO credentials, which the renderer
+  # refuses at start. Only its own keys and the shared bearer token. Its ONLY network is the
+  # internal report-render network (peer: the api); no published port (an internal-only container
+  # cannot publish one anyway). Read-only root, tmpfs /tmp (Chromium's profile), no capabilities,
+  # no new privileges, bounded pids/memory/CPU, non-root.
+  report-renderer:
+    profiles: [apps]
+    restart: unless-stopped
+    build:
+      {
+        context: .,
+        dockerfile: infrastructure/docker/url-browser-worker.Dockerfile,
+        args: { APP: report-renderer },
+      }
+    image: email-gateway/report-renderer:local
+    command: ['node', '--enable-source-maps', 'dist/main.js']
+    read_only: true
+    tmpfs: ['/tmp:size=256m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1
+    user: '1000:1000'
+    environment:
+      NODE_ENV: production
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0-local}
+      HTTP_HOST: 0.0.0.0
+      REPORT_RENDER_HTTP_PORT: 3095
+      REPORT_RENDER_TOKEN: ${REPORT_RENDER_TOKEN:?append the report renderer keys from .env.example}
+      REPORT_RENDER_CONCURRENCY: ${REPORT_RENDER_CONCURRENCY:-2}
+      REPORT_RENDER_QUEUE_MAX: ${REPORT_RENDER_QUEUE_MAX:-8}
+      REPORT_RENDER_JOB_TIMEOUT_MS: ${REPORT_RENDER_JOB_TIMEOUT_MS:-30000}
+      REPORT_RENDER_MAX_HTML_BYTES: ${REPORT_RENDER_MAX_HTML_BYTES:-2097152}
+      REPORT_RENDER_MAX_PDF_BYTES: ${REPORT_RENDER_MAX_PDF_BYTES:-20971520}
+      REPORT_RENDER_MAX_PAGES: ${REPORT_RENDER_MAX_PAGES:-200}
+      REPORT_RENDER_MAX_RENDERS_PER_BROWSER: ${REPORT_RENDER_MAX_RENDERS_PER_BROWSER:-100}
+    networks:
+      report-render: {}
+    healthcheck:
+      <<: *node-healthcheck
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3095/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+
   # Sandbox controller (step 4.6 X1, X5, X7; ADR-0039). Profile `apps` (since step 4.6 WP5).
   # SANDBOX_BACKEND defaults to `disabled`: nothing is executed (results not_executed → unknown,
   # never clean); `static` analyses without executing; `hardened-container` is refused here
@@ -3377,6 +3445,10 @@ networks:
   # The browser worker's network (U15): internal (no route out); only url-egress-proxy and
   # rabbitmq are on it.
   url-sandbox:
+    internal: true
+  # Step AI-7b D1: the report renderer's only network. internal: no route out (no DNS to the
+  # outside, no Internet); its only other member is the api, which calls POST /v1/render/pdf.
+  report-render:
     internal: true
   # Step 4.6 X5: the sandbox-controller's only network (internal, no route out): rabbitmq and
   # minio (aliases), and the sinkhole's admin address .53 (exec override only). Dynamic addresses

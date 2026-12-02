@@ -1,0 +1,68 @@
+# Assistant report PDF renderer alerts (step AI-7b D1, docs/plan/steps/41-assistant-report-pdf.md;
+# ADR-0112). Series (the renderer's registry, GET /metrics on 3095, job "report-renderer"):
+#   report_render_requests_total{outcome}         one render request; outcome = ok or the
+#                                                  contract error code (render_failed,
+#                                                  render_timeout, render_not_ready, render_busy,
+#                                                  render_html_too_large, render_pdf_too_large,
+#                                                  render_too_many_pages, render_invalid_request,
+#                                                  render_unauthorized, render_source_mismatch)
+#                                                  or aborted (the caller went away)
+#   report_render_duration_seconds_bucket{le}      histogram of render requests
+#   report_render_blocked_requests_total           requests of rendered documents aborted
+#   report_render_browser_restarts_total{reason}   max_renders, crash, timeout, launch_failed
+#   report_render_inflight, report_render_queue_depth
+# No organization or user label exists. The renderer serves only the PDF download: when it is down
+# the api answers 503 assistant_report_pdf_unavailable and everything else (report generation,
+# viewing, Download HTML, email) is unaffected, hence warning severity.
+# Every alert links its section of docs/runbooks/assistant.md.
+# Validate with `promtool check rules` and `promtool test rules tests/report-renderer.rules.test.yml`.
+groups:
+  - name: report-renderer
+    rules:
+      - alert: ReportRendererUnavailable
+        # Not scraped for 5 minutes (down, or not reachable on the report-render network), or it
+        # answered render_not_ready (no browser launched) in the last 10 minutes.
+        expr: >-
+          up{job="report-renderer"} == 0
+          or
+          sum by (job, instance) (
+            increase(report_render_requests_total{outcome="render_not_ready"}[10m])
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The report PDF renderer is down or not ready
+          description: >-
+            Instance {{ $labels.instance }} of the report-renderer has not answered its scrape for
+            5 minutes or refused renders with render_not_ready (Chromium did not launch). Download
+            PDF of assistant reports answers 503 assistant_report_pdf_unavailable; generation,
+            viewing and Download HTML are unaffected. Check the pod's readiness details and
+            report_render_browser_restarts_total{reason="launch_failed"}.
+          runbook_url: docs/runbooks/assistant.md#reportrendererunavailable
+      - alert: ReportRenderFailureRatioHigh
+        # More than 20 % of the render requests over 30 minutes ended in a server-side failure
+        # (render_failed, render_timeout, render_not_ready, render_busy), with at least 3 such
+        # failures so that one failure on an idle deployment does not alert. Caps (413) and
+        # caller errors (400, 401, 422) are not failures of the renderer.
+        expr: >-
+          (
+            sum(increase(report_render_requests_total{outcome=~"render_failed|render_timeout|render_not_ready|render_busy"}[30m]))
+            /
+            sum(increase(report_render_requests_total[30m]))
+          ) > 0.2
+          and
+          sum(increase(report_render_requests_total{outcome=~"render_failed|render_timeout|render_not_ready|render_busy"}[30m])) >= 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 20 % of report PDF renders fail
+          description: >-
+            Over 30 minutes more than 20 % of the report-renderer's requests failed. Break
+            report_render_requests_total down by outcome: render_timeout means slow or huge
+            documents (each one restarts the browser), render_busy a full queue (scale the
+            Deployment or raise REPORT_RENDER_CONCURRENCY), render_failed a Chromium error (see
+            report_render_browser_restarts_total by reason). Users see "PDF download is not
+            available right now" or "The PDF service is busy".
+          runbook_url: docs/runbooks/assistant.md#reportrenderfailureratiohigh

@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   atoRangeFor,
   REPORT_OMIT_REASONS,
@@ -10,7 +10,12 @@ import {
 } from '@email-gateway/assistant';
 import type { UserPrincipal } from '../../../../auth-contracts/principal';
 import type { TenantScope } from '../../../../auth-contracts/tenant-scope';
-import { REPORT_VIEW_DELIVERIES } from '../../assistant.constants';
+import { API_CONFIG } from '../../../../api-config.token';
+import {
+  type AssistantConfig,
+  REPORT_VIEW_DELIVERIES,
+  reportPdfEnabled,
+} from '../../assistant.constants';
 import { assistantReportNotFound } from '../../assistant.errors';
 import type { ReportResultView, ReportView } from '../../dto/assistant.schemas';
 import {
@@ -23,7 +28,12 @@ import {
   ReportsRepository,
   type ReportWithRefs,
 } from '../../repositories/reports.repository';
-import { isReportKeyOf, ReportObjectError, ReportObjectStore } from './report-object-store';
+import {
+  deleteReportObjects,
+  isReportKeyOf,
+  ReportObjectError,
+  ReportObjectStore,
+} from './report-object-store';
 import { assertNotOverride } from '../../assistant-own-organization.guard';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -77,12 +87,14 @@ export function figuresOf(value: unknown): Array<{ label: string; value: string 
 
 /**
  * Row → `ReportView` (§4.1; public ids only, ISO instants, deliveries newest first; step AI-6 D5:
- * the background job of an asynchronous report).
+ * the background job of an asynchronous report; step AI-7b D6: `pdf.available` = the PDF is
+ * switched on and the report is `available`).
  */
 export function reportView(
   row: ReportWithRefs,
   deliveries: readonly DeliveryRow[],
   job: Pick<ReportJobRow, 'status' | 'attempts' | 'errorCode' | 'expiresAt'> | null = null,
+  pdfEnabled = false,
 ): ReportView {
   const sections = sectionsOf(row.sections);
   return {
@@ -122,6 +134,7 @@ export function reportView(
             errorCode: job.errorCode,
             expiresAt: job.expiresAt.toISOString(),
           },
+    pdf: { available: pdfEnabled && row.status === 'available' },
   };
 }
 
@@ -142,6 +155,12 @@ export class ReportsService {
     private readonly deliveries: ReportDeliveriesRepository,
     private readonly store: ReportObjectStore,
     @Optional() private readonly jobs?: ReportJobsRepository,
+    @Optional()
+    @Inject(API_CONFIG)
+    private readonly config?: Pick<
+      AssistantConfig,
+      'ASSISTANT_REPORT_PDF_ENABLED' | 'REPORT_RENDER_URL'
+    >,
   ) {}
 
   now(): Date {
@@ -164,7 +183,8 @@ export class ReportsService {
       REPORT_VIEW_DELIVERIES,
     );
     const job = this.jobs ? await this.jobs.forReport(scope.organizationId, row.id) : null;
-    return { report: reportView(row, deliveries, job), html: await this.htmlOf(row) };
+    const pdf = this.config !== undefined && reportPdfEnabled(this.config);
+    return { report: reportView(row, deliveries, job, pdf), html: await this.htmlOf(row) };
   }
 
   /** The stored HTML of an available report; null otherwise or when the object is unreadable. */
@@ -190,14 +210,16 @@ export class ReportsService {
   }
 
   /**
-   * Deletes one purged report's object (a missing object counts as deleted; a key outside the
+   * Deletes one purged report's objects — the derived PDF first, then the HTML (step AI-7b D5) —
+   * (a missing object counts as deleted; a key outside the
    * organization's prefix is never requested and only cleared) and stamps the row. False when
    * the store failed (the row stays for the next run).
    */
   async deleteObject(row: ReportObjectRow, now: Date = this.now()): Promise<boolean> {
     try {
       if (row.objectKey !== null && isReportKeyOf(row.objectKey, row.organizationId)) {
-        await this.store.delete(row.organizationId, row.objectKey);
+        // Step AI-7b D5 (I35): the derived PDF key first, then the HTML (every version).
+        await deleteReportObjects(this.store, row.organizationId, row.objectKey);
       }
     } catch (error) {
       this.logger.warn({

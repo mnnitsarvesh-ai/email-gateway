@@ -234,8 +234,9 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // (docs/plan/steps/37-api-mode-clawback-reporting.md C14): 483; plus the 5 onboarding
     // operations of step API-4 (docs/plan/steps/38-api-mode-parity-onboarding.md A10, B3, B6, B8):
     // 488; plus the 25 threat-intelligence operations of step ATP-1
-    // (docs/plan/steps/39-atp-threat-intelligence.md §6.2): 513, all under /api/v1.
-    expect(count).toBe(513);
+    // (docs/plan/steps/39-atp-threat-intelligence.md §6.2): 513; plus the report PDF of step
+    // AI-7b (docs/plan/steps/41-assistant-report-pdf.md §4.2): 514, all under /api/v1.
+    expect(count).toBe(514);
   });
 
   it('gives every /api/v1 operation a tag', () => {
@@ -1806,7 +1807,7 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     ).toContain('Step 8.5');
   });
 
-  it('documents the 15 step AI-1, 3 step AI-2, 1 step AI-R and 11 step AI-6 assistant operations with their ids, permissions, classes, cursors, user-only security and error codes (§4.1)', () => {
+  it('documents the 15 step AI-1, 3 step AI-2, 1 step AI-R, 11 step AI-6 and 1 step AI-7b assistant operations with their ids, permissions, classes, cursors, user-only security and error codes (§4.1)', () => {
     const ops = operations(doc).filter((op) => op.key.includes(' /api/v1/assistant'));
     const expected: Record<string, [string, string, string | null, 'v1' | null]> = {
       'GET /api/v1/assistant/status': [
@@ -1923,6 +1924,13 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
         'AssistantReportsController_get_v1',
         'assistant:use',
         null,
+        null,
+      ],
+      // Step AI-7b §4.2.
+      'GET /api/v1/assistant/reports/{reportId}/pdf': [
+        'AssistantReportsController_pdf_v1',
+        'assistant:use',
+        'expensive',
         null,
       ],
       // Step AI-6 §4.1 (contracts §35.6).
@@ -2076,6 +2084,12 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
       'tenantKeysOffered',
       'effectiveLimits',
       'tenantKeyFallbackToPlatform',
+      // Step AI-7b §4.2 (contracts §42).
+      'assistant_report_pdf_disabled',
+      'assistant_report_pdf_busy',
+      'assistant_report_pdf_unavailable',
+      'assistant_report_pdf_too_large',
+      'assistant_own_organization_only',
     ]) {
       expect(docs, code).toContain(code);
     }
@@ -2083,6 +2097,46 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     expect(
       new Map((doc.tags ?? []).map((t) => [t.name, t.description ?? ''])).get('assistant'),
     ).toContain('Step AI-1');
+  });
+
+  it('documents the step AI-7b report PDF: binary 200, its errors and the view’s pdf (§4.2, §4.3)', () => {
+    const op = (
+      doc.paths['/api/v1/assistant/reports/{reportId}/pdf'] as Record<
+        string,
+        Record<string, unknown>
+      >
+    ).get!;
+    const responses = op.responses as Record<
+      string,
+      { content?: Record<string, { schema?: Record<string, unknown> }> }
+    >;
+    expect(responses['200']!.content).toEqual({
+      'application/pdf': { schema: { type: 'string', format: 'binary' } },
+    });
+    for (const [status, code] of [
+      ['403', 'assistant_own_organization_only'],
+      ['404', 'assistant_report_not_found'],
+      ['409', 'assistant_report_not_ready'],
+      ['410', 'assistant_report_purged'],
+      ['413', 'assistant_report_pdf_too_large'],
+      ['429', 'rate_limited'],
+      ['503', 'assistant_report_pdf_disabled'],
+      ['503', 'assistant_report_pdf_busy'],
+      ['503', 'assistant_report_pdf_unavailable'],
+    ] as const) {
+      expect(JSON.stringify(responses[status] ?? null), `${status} ${code}`).toContain(code);
+    }
+    const view = JSON.stringify(
+      (doc.paths['/api/v1/assistant/reports/{reportId}'] as Record<string, unknown>).get,
+    );
+    expect(view).toContain('"pdf"');
+    expect(view).toContain('assistant-report/2');
+    // The ATO accounts list gains the opt-in status filter (D10.3).
+    const accounts = JSON.stringify(
+      (doc.paths['/api/v1/ato/accounts'] as Record<string, unknown>).get,
+    );
+    expect(accounts).toContain('"status"');
+    expect(accounts).toContain('retired');
   });
 
   it('documents the step AI-6 changed views and keeps the tenant key write-only (§35.6, I27)', () => {

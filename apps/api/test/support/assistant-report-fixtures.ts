@@ -26,6 +26,7 @@ import {
   isReportKeyOf,
   ReportObjectError,
   type ReportObjectStore,
+  type ReportPdfMeta,
   sha256Hex,
 } from '../../src/modules/assistant/services/reports/report-object-store';
 
@@ -79,6 +80,8 @@ export class ReportWorld {
   domains: DirectoryDomain[] = [];
   /** Object key → bytes (the mail bucket). */
   objects = new Map<string, Buffer>();
+  /** Object key → S3 user metadata (step AI-7b: the cached PDFs). */
+  objectMeta = new Map<string, Record<string, string>>();
   /** Organizations whose `ai_chat_settings` row exists (the lock). */
   settingsRows = new Set<bigint>();
   /** Calls of the object store and the lock, in order (`put:<key>`, `delete:<key>`, `lock`). */
@@ -102,6 +105,7 @@ export class ReportWorld {
     this.users = [];
     this.domains = [];
     this.objects.clear();
+    this.objectMeta.clear();
     this.settingsRows.clear();
     this.log.length = 0;
     this.failNext = {};
@@ -263,6 +267,12 @@ export class ReportWorld {
               objectKey: r.objectKey,
             })),
         ),
+      objectState: (organizationId: bigint, id: bigint) => {
+        const row = world.reports.find((r) => r.id === id && r.organizationId === organizationId);
+        return Promise.resolve(
+          row ? { status: row.status, objectKey: row.objectKey, sha256: row.sha256 } : null,
+        );
+      },
       markObjectDeleted: (organizationId: bigint, id: bigint, now: Date) => {
         const row = world.reports.find(
           (r) => r.id === id && r.organizationId === organizationId && r.objectDeletedAt === null,
@@ -460,7 +470,44 @@ export class ReportWorld {
           );
         }
         world.objects.delete(key);
+        world.objectMeta.delete(key);
         return Promise.resolve();
+      },
+      putPdf: (organizationId: bigint, key: string, bytes: Buffer, meta: ReportPdfMeta) => {
+        if (!isReportKeyOf(key, organizationId) || !key.endsWith('.pdf'))
+          return Promise.reject(new ReportObjectError('foreign_key'));
+        world.log.push(`put:${key}`);
+        if (world.failNext.put) {
+          world.failNext.put = false;
+          return Promise.reject(
+            Object.assign(new Error('S3 down'), { name: 'ServiceUnavailable' }),
+          );
+        }
+        world.objects.set(key, Buffer.from(bytes));
+        world.objectMeta.set(key, {
+          'source-sha256': meta.sourceSha256,
+          'pdf-sha256': meta.pdfSha256,
+          renderer: meta.renderer,
+          pages: String(meta.pages),
+        });
+        return Promise.resolve();
+      },
+      getPdf: (organizationId: bigint, key: string, maxBytes: number) => {
+        if (!isReportKeyOf(key, organizationId) || !key.endsWith('.pdf'))
+          return Promise.reject(new ReportObjectError('foreign_key'));
+        world.log.push(`get:${key}`);
+        if (world.failNext.get) {
+          world.failNext.get = false;
+          return Promise.reject(
+            Object.assign(new Error('S3 down'), { name: 'ServiceUnavailable' }),
+          );
+        }
+        const bytes = world.objects.get(key);
+        if (!bytes || bytes.length > maxBytes) return Promise.resolve(null);
+        return Promise.resolve({
+          bytes: Buffer.from(bytes),
+          metadata: { ...(world.objectMeta.get(key) ?? {}) },
+        });
       },
     } as unknown as ReportObjectStore;
   }

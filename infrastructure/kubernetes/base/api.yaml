@@ -190,6 +190,10 @@ spec:
                 name: PROVIDER_ROUTE_TOKEN_KEY_FILE,
                 value: /var/run/secrets/provider-route-token-key/key,
               }
+            # Assistant report PDF (step AI-7b D4, docs/deployment/report-renderer.md): the bearer
+            # token of the report-renderer (Secret email-gateway-report-render-token, shared with
+            # the renderer only). REPORT_RENDER_URL and the PDF switches are in the ConfigMap.
+            - { name: REPORT_RENDER_TOKEN_FILE, value: /var/run/secrets/report-render/token }
             # Trusted client-IP forwarder (step 7.1 P5, ADR-0060): the secret shared with the
             # admin portal BFF only (its own Secret, mounted in api and admin-portal only). With
             # it, X-EG-Client-IP from the portal becomes the request's client IP. Rotation:
@@ -290,6 +294,7 @@ spec:
                 mountPath: /var/run/secrets/api-trusted-forwarder,
                 readOnly: true,
               }
+            - { name: report-render, mountPath: /var/run/secrets/report-render, readOnly: true }
             - {
                 name: provider-credential-key,
                 mountPath: /var/run/secrets/provider-credential-key,
@@ -368,6 +373,11 @@ spec:
         - name: api-trusted-forwarder
           secret:
             secretName: email-gateway-api-trusted-forwarder
+            items: [{ key: token, path: token }]
+        # Step AI-7b: the renderer's bearer token (api, api-assistant and report-renderer only).
+        - name: report-render
+          secret:
+            secretName: email-gateway-report-render-token
             items: [{ key: token, path: token }]
         # Step 8.2: the credential key (the api encrypts only), the impact-token key (api only)
         # and the route-token key (api and delivery-worker).

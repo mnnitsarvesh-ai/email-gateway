@@ -13,6 +13,7 @@ import { CATEGORICAL_PALETTE, SEMANTIC_COLORS, colorOf, swatchClass } from './pa
 import {
   VIEWBOX,
   bucketLabel,
+  countTicks,
   isEmptyChart,
   labelIndexes,
   niceStep,
@@ -23,6 +24,7 @@ import {
   renderHistogram,
   renderTimeSeries,
   stackSeries,
+  tickText,
 } from './svg';
 import type { BarSpec, DonutSpec, HistogramSpec, TimeSeriesSpec } from './types';
 
@@ -124,6 +126,35 @@ describe('scales', () => {
       expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(max);
       expect(ticks.length).toBeLessThanOrEqual(7);
     }
+  });
+
+  it('count axes use distinct integer ticks (template assistant-report/2)', () => {
+    expect(countTicks(1)).toEqual([0, 1]);
+    expect(countTicks(2)).toEqual([0, 1, 2]);
+    expect(countTicks(3)).toEqual([0, 1, 2, 3]);
+    expect(countTicks(9)).toEqual([0, 2, 4, 6, 8, 10]);
+    expect(countTicks(100)).toEqual([0, 25, 50, 75, 100]);
+    expect(countTicks(Number.NaN)).toEqual([0, 1]);
+    for (const max of [1, 2, 3, 4, 5, 6, 7, 9, 11, 17, 99, 101, 5000, 123_456]) {
+      const ticks = countTicks(max);
+      expect(ticks.every((t) => Number.isInteger(t))).toBe(true);
+      expect(new Set(ticks.map((t) => tickText(t, 'count'))).size).toBe(ticks.length);
+      expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(max);
+      expect(ticks.length).toBeLessThanOrEqual(7);
+    }
+    // A count line chart with a maximum of 2 shows 0, 1, 2 once each.
+    const svg = renderTimeSeries(ts({ series: [{ name: 'A', color: 0, values: [1, 2, 0] }] }));
+    const yLabels = [...svg.matchAll(/font-size="10" text-anchor="end"[^>]*>([^<]+)<\/text>/g)]
+      .map((m) => m[1]!)
+      .filter((t) => /^\d+$/.test(t));
+    expect(yLabels).toEqual(['0', '1', '2']);
+  });
+
+  it('the first x label is anchored start and the last end', () => {
+    const svg = renderTimeSeries(ts());
+    expect(svg).toMatch(/text-anchor="start"[^>]*>Nov 20<\/text>/);
+    expect(svg).toMatch(/text-anchor="middle"[^>]*>Nov 21<\/text>/);
+    expect(svg).toMatch(/text-anchor="end"[^>]*>Nov 22<\/text>/);
   });
 
   it('stacks series per bucket (nulls count as 0)', () => {
