@@ -26,6 +26,20 @@ printf '[%s]:%s %s:%s\n' "$NOTIFY_RELAY_HOST" "$NOTIFY_RELAY_PORT" "$NOTIFY_RELA
   > /etc/postfix/sasl/relay_passwd
 umask 022
 
+# Reserved test domains (RFC 2606/6761: .test, .example, .invalid, .localhost, example.com/net/org)
+# never reach a real upstream: test fixtures (e2e tenants, seeded orgs) would otherwise send their
+# alerts through the developer's relay, which rejects them. Only the stack tests that relay to the
+# TEST-ONLY notify-relay-sink set NOTIFY_DELIVER_RESERVED_DOMAINS=true to assert on that mail.
+if [ "${NOTIFY_DELIVER_RESERVED_DOMAINS:-false}" = "true" ]; then
+  postconf -e "transport_maps="
+else
+  printf '%s\n' \
+    '/(^|[.@])(test|example|invalid|localhost)$/ discard:reserved test domain' \
+    '/(^|[.@])example\.(com|net|org)$/ discard:reserved test domain' \
+    > /etc/postfix/reserved_domains_transport
+  postconf -e "transport_maps=regexp:/etc/postfix/reserved_domains_transport"
+fi
+
 postconf -e \
   "relayhost=[${NOTIFY_RELAY_HOST}]:${NOTIFY_RELAY_PORT}" \
   "smtp_tls_fingerprint_cert_match=${NOTIFY_RELAY_TLS_FINGERPRINT}" \

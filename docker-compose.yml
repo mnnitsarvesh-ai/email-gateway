@@ -891,6 +891,9 @@ services:
       NOTIFY_RELAY_USER: ${NOTIFY_RELAY_USER:-}
       NOTIFY_RELAY_PASSWORD: ${NOTIFY_RELAY_PASSWORD:-}
       NOTIFY_RELAY_TLS_FINGERPRINT: ${NOTIFY_RELAY_TLS_FINGERPRINT:-}
+      # false (default): reserved test domains (*.test, *.example, example.com, ...) are discarded
+      # instead of relayed upstream; only the relay-sink stack tests set it to true.
+      NOTIFY_DELIVER_RESERVED_DOMAINS: ${NOTIFY_DELIVER_RESERVED_DOMAINS:-false}
       # Docker's private ranges: other containers, plus the host via the published port.
       POSTFIX_MYNETWORKS: 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
     volumes: ['postfix-notify-spool:/var/spool/postfix']

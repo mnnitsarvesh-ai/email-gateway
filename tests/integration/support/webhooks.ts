@@ -434,6 +434,8 @@ export async function pointPostfixNotifyAtRelaySink(): Promise<void> {
       NOTIFY_RELAY_USER: user,
       NOTIFY_RELAY_PASSWORD: password,
       NOTIFY_RELAY_TLS_FINGERPRINT: await notifyRelaySinkFingerprint(),
+      // The sink asserts on mail to *.test recipients, which the default discards.
+      NOTIFY_DELIVER_RESERVED_DOMAINS: 'true',
     },
   });
 }
