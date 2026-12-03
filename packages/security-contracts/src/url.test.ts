@@ -96,6 +96,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.charset_guess',
       'url.fetch_skipped_limit',
       'url.intel_low_confidence',
+      'url.from_qr',
       'clean.no_findings',
       'url.none',
       'url.content_incomplete',
@@ -104,6 +105,8 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.unsafe_scheme',
       'limit.url_count',
       'url.invalid',
+      'qr.decode_incomplete',
+      'qr.url_threat',
     ]);
     expect(new Set(URL_REASON_CODES).size).toBe(URL_REASON_CODES.length);
     for (const code of URL_REASON_CODES) {

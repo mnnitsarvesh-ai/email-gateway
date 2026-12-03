@@ -71,15 +71,17 @@ export class MessageScansReadService {
     ]);
     // Step 4.3 U16: URL rows only when a page round has a url engine row.
     const hasUrl = engineRows.some((row) => row.engine === URL_ENGINE);
-    const [urls, urlResults, rewrites, inspections, clicks] = hasUrl
+    const [urls, urlResults, rewrites, inspections, clicks, qrFindings] = hasUrl
       ? await Promise.all([
           this.rounds.messageUrls(scope, message),
           this.rounds.urlResults(scope, message, scanIds),
           this.rounds.urlRewrites(scope, message, scanIds),
           this.rounds.urlInspections(scope, message, scanIds),
           this.rounds.urlClicks(scope, message),
+          // Step ATP-2 QR14: the QR-code findings of the page's rounds.
+          this.rounds.qrFindings(scope, message, scanIds),
         ])
-      : [[], [], [], [], []];
+      : [[], [], [], [], [], []];
     // Step 4.4 B15: BEC rows only when a page round has a bec engine row.
     const hasBec = engineRows.some((row) => row.engine === BEC_ENGINE);
     const becInputs = hasBec ? await this.becInputs(scope, message, scanIds) : NO_BEC;
@@ -104,7 +106,7 @@ export class MessageScansReadService {
       analysisIds.length === 0 ? [] : this.rounds.sandboxArtifacts(analysisIds),
     ]);
     const attachments = { results, parts, submissions, analyses, artifacts };
-    const urlInputs = { urls, results: urlResults, rewrites, inspections, clicks };
+    const urlInputs = { urls, results: urlResults, rewrites, inspections, clicks, qrFindings };
     const last = page.at(-1);
     return {
       messageId: message.publicId,

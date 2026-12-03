@@ -1875,6 +1875,8 @@ services:
       ATTACHMENT_INSPECTOR_RLIMITS: required
       # Container paths, not host paths from .env: os.tmpdir() and the bundled yara/ directory.
       ATTACHMENT_INSPECTOR_TMPDIR: ''
+      # Step ATP-2 QR3: fixed for the container like the inspector (the host .env sets best_effort).
+      QR_DECODER_RLIMITS: required
       ATTACHMENT_INSPECT_TIMEOUT_MS: ${ATTACHMENT_INSPECT_TIMEOUT_MS:-30000}
       ATTACHMENT_INSPECT_CPU_SECONDS: ${ATTACHMENT_INSPECT_CPU_SECONDS:-10}
       ATTACHMENT_INSPECT_MAX_RSS_MB: ${ATTACHMENT_INSPECT_MAX_RSS_MB:-384}

@@ -8,6 +8,7 @@ import type {
   DlpVerdict,
   EngineName,
   NormalizedEngineResult,
+  QrEvidence,
 } from '@email-gateway/security-contracts';
 
 /**
@@ -183,12 +184,47 @@ export interface UrlInspectionInput {
   deadlineAt: Date;
 }
 
+/**
+ * One `qr_code_findings` row of a definite url-engine final (step ATP-2 QR10): a decoded symbol,
+ * or an image (`symbolIndex` 0) with status `limit` / `error`. Metadata only: never image bytes,
+ * never non-URL payload text. `urlSha256` is not stored: it verifies `urlSeq` against the
+ * read-back `message_urls` row in the finalize transaction.
+ */
+export interface QrFindingInput {
+  imageIndex: number;
+  symbolIndex: number;
+  imageOrigin: 'inline_image' | 'attachment_image' | 'html_data_image';
+  partIndex: number | null;
+  imageSha256: string | null;
+  imageType: 'png' | 'jpeg' | 'gif' | 'bmp' | 'unknown';
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  frameCount: number | null;
+  status: 'decoded' | 'limit' | 'error';
+  limitCode: string | null;
+  errorCode: string | null;
+  symbology: 'qr' | 'micro_qr' | 'rmqr' | null;
+  payloadKind:
+    'url' | 'text' | 'wifi' | 'tel' | 'sms' | 'email' | 'contact' | 'geo' | 'other' | null;
+  payloadLength: number | null;
+  payloadTruncated: boolean;
+  payloadSha256: string | null;
+  urlSeq: number | null;
+  /** SHA-256 of the URL named by `urlSeq` (verification only; null without `urlSeq`). */
+  urlSha256: string | null;
+  decoderVersion: string;
+  durationMs: number;
+}
+
 /** The url engine's child rows (U16), written in the final row's transaction. */
 export interface UrlChildRows {
   messageUrls: MessageUrlInput[];
   results: UrlScanResultInput[];
   rewrite: UrlRewriteInput;
   inspections: UrlInspectionInput[];
+  /** Step ATP-2 QR10: the round's `qr_code_findings` rows (empty without QR decoding). */
+  qr: QrFindingInput[];
 }
 
 /** The bec verdict values (`bec_scan_results.verdict` / `deterministic_verdict`). */
@@ -331,6 +367,8 @@ export interface EngineDefinite {
   evidence?: {
     rcptTruncated?: boolean;
     thresholds?: { suspicious: number; malicious: number };
+    /** The url engine's QR round summary (step ATP-2 QR11, `qrEvidenceSchema`). */
+    qr?: QrEvidence;
   };
   /**
    * Child rows (step 4.2 A12): inserted after the final row in the same transaction, only when

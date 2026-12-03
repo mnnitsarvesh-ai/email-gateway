@@ -29,6 +29,11 @@ import type { WorkerConfig } from '../../../config';
 import { createIntelLookup, type IntelLookup } from '../../intel/intel-lookup';
 import { S3PartReader } from '../../parts/part-reader';
 import type { EngineDeps, EngineSettingsResolution, ScanEngineRegistration } from '../../registry';
+import type { ChildPoolOptions } from '../attachment/inspector/pool';
+import type { PartSource } from '../../parts/part-reader';
+import { type QrDecoder, QrDecoderPool } from './qr/decoder/pool';
+import { QrMetrics } from './qr/qr-metrics';
+import { QrScanner, type QrScanLimits } from './qr/qr-scanner';
 import { urlPlatformFromConfig } from '../../url-config';
 import { type RewriteStore, S3RewriteStore } from './rewrite-store';
 import { type FetchComponent, UrlMetrics } from './url-metrics';
@@ -86,6 +91,74 @@ export function urlLimitsFromConfig(config: Readonly<WorkerConfig>): UrlEngineLi
   };
 }
 
+/** The QR limits of one message from the configuration (step ATP-2 §3.4). */
+export function qrLimitsFromConfig(config: Readonly<WorkerConfig>): QrScanLimits {
+  return {
+    maxImageBytes: config.QR_MAX_IMAGE_BYTES,
+    maxImagePixels: config.QR_MAX_IMAGE_PIXELS,
+    minDimension: config.QR_MIN_IMAGE_DIMENSION,
+    maxFrames: config.QR_MAX_FRAMES,
+    maxImages: config.QR_MAX_IMAGES_PER_MESSAGE,
+    maxTotalBytes: config.QR_MAX_TOTAL_BYTES,
+    messageBudgetMs: config.QR_MESSAGE_BUDGET_MS,
+    maxSymbols: config.QR_MAX_SYMBOLS_PER_IMAGE,
+    maxPayloadChars: config.QR_MAX_PAYLOAD_CHARS,
+    concurrency: config.QR_DECODER_POOL_SIZE,
+  };
+}
+
+/** Overrides of the QR decoder pool (tests: tmpdir, selftest, sampler, spawn). */
+export type QrDecoderOverrides = Partial<Omit<ChildPoolOptions, 'logger'>>;
+
+/** The QR decoder pool (step ATP-2 QR3): a third instance of the generalized child pool. */
+export function createQrDecoderPool(
+  config: Readonly<WorkerConfig>,
+  deps: Pick<EngineDeps, 'logger'>,
+  metrics: QrMetrics,
+  overrides: QrDecoderOverrides = {},
+): QrDecoderPool {
+  return new QrDecoderPool({
+    size: config.QR_DECODER_POOL_SIZE,
+    maxJobs: config.QR_DECODER_MAX_JOBS,
+    heapMb: config.QR_DECODER_HEAP_MB,
+    rlimits: config.QR_DECODER_RLIMITS,
+    tmpDir: config.ATTACHMENT_INSPECTOR_TMPDIR,
+    wallTimeoutMs: config.QR_DECODE_TIMEOUT_MS,
+    cpuSeconds: config.QR_DECODE_CPU_SECONDS,
+    maxRssMb: config.QR_DECODE_MAX_RSS_MB,
+    selftest: config.EG_INSPECTOR_SELFTEST,
+    nodeEnv: config.NODE_ENV,
+    // Up to QR_DECODER_POOL_SIZE images at a time per in-flight message.
+    maxWaiting: Math.max(1, config.SCAN_URL_CONCURRENCY * config.QR_DECODER_POOL_SIZE),
+    maxSymbols: config.QR_MAX_SYMBOLS_PER_IMAGE,
+    maxPayloadChars: config.QR_MAX_PAYLOAD_CHARS,
+    logger: deps.logger,
+    onKill: (reason) => metrics.kill(reason),
+    onState: (state) => metrics.poolState(state),
+    ...overrides,
+  });
+}
+
+/** The QR scanner of the url engine, or null when QR_DECODE_ENABLED=false (QR13). */
+export function createQrScanner(
+  deps: Pick<EngineDeps, 'config' | 'logger' | 'registry'>,
+  parts: PartSource,
+  overrides: { decoder?: QrDecoder; decoderOptions?: QrDecoderOverrides } = {},
+): QrScanner | null {
+  const { config, logger } = deps;
+  if (!config.QR_DECODE_ENABLED) return null;
+  const metrics = QrMetrics.for(deps.registry);
+  return new QrScanner({
+    decoder:
+      overrides.decoder ??
+      createQrDecoderPool(config, { logger }, metrics, overrides.decoderOptions ?? {}),
+    parts,
+    limits: qrLimitsFromConfig(config),
+    metrics,
+    logger,
+  });
+}
+
 /** The SSRF guard of every fetcher of this worker (U8). */
 export function createGuard(config: Readonly<WorkerConfig>): SsrfGuard {
   return new SsrfGuard({
@@ -139,6 +212,9 @@ export interface UrlEngineOverrides {
   intel?: IntelLookup;
   rewriteStore?: RewriteStore;
   resolver?: RestrictedResolver;
+  /** Replaces the QR decoder (tests) or its pool options (integration tests). */
+  qrDecoder?: QrDecoder;
+  qrDecoderOptions?: QrDecoderOverrides;
   now?: () => Date;
 }
 
@@ -259,9 +335,14 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
     throw new Error('URL_TOKEN_KEY_CURRENT is required when URL_REWRITE_ENABLED is true');
   }
   const redis = deps.redis;
+  const parts = new S3PartReader(deps.s3.client, deps.s3.mailBucket, config.SCAN_S3_TIMEOUT_MS);
+  const qr = createQrScanner(deps, parts, {
+    ...(overrides.qrDecoder ? { decoder: overrides.qrDecoder } : {}),
+    ...(overrides.qrDecoderOptions ? { decoderOptions: overrides.qrDecoderOptions } : {}),
+  });
   return new UrlEngine({
     store,
-    parts: new S3PartReader(deps.s3.client, deps.s3.mailBucket, config.SCAN_S3_TIMEOUT_MS),
+    parts,
     reputation,
     fetcher: fetcherFor('engine'),
     // IP reputation of resolved addresses (U3 step 5): public answers of the restricted resolver.
@@ -308,6 +389,7 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
     },
     metrics,
     intelMetrics: intel.metrics,
+    qr,
     logger,
     ...(overrides.now ? { now: overrides.now } : {}),
   });

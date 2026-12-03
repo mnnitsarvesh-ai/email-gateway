@@ -89,6 +89,9 @@ export function urlOnly(caFile: string): Record<string, string> {
     URL_PROVIDER_TIMEOUT_MS: '3000',
     URL_DNS_TIMEOUT_MS: '1500',
     URL_DNS_TRIES: '1',
+    // Step ATP-2: QR decoding needs its child pool started (`engine.start()`); the QR suite
+    // switches it on and starts the pool, the other url suites run without it.
+    QR_DECODE_ENABLED: 'false',
   };
 }
 
@@ -101,6 +104,8 @@ export interface UrlState {
   finals: Prisma.ScanEngineResultGetPayload<object>[];
   attempts: Prisma.ScanEngineResultGetPayload<object>[];
   scans: Prisma.EmailScanGetPayload<object>[];
+  /** Step ATP-2 `qr_code_findings` rows of the message. */
+  qr: Prisma.QrCodeFindingGetPayload<object>[];
 }
 
 /**
@@ -252,7 +257,7 @@ export class UrlFixtures {
 
   async state(message: ScanMessage): Promise<UrlState> {
     const where = { messageId: message.messageId, receivedAt: message.receivedAt };
-    const [messageUrls, results, rewrites, inspections, inspectionEvents, engineRows, scans] =
+    const [messageUrls, results, rewrites, inspections, inspectionEvents, engineRows, scans, qr] =
       await Promise.all([
         this.prisma.messageUrl.findMany({ where, orderBy: { urlSeq: 'asc' } }),
         this.prisma.urlScanResult.findMany({
@@ -277,6 +282,10 @@ export class UrlFixtures {
           orderBy: [{ scanId: 'asc' }, { attempt: 'asc' }],
         }),
         this.prisma.emailScan.findMany({ where, orderBy: { lifecycleRound: 'asc' } }),
+        this.prisma.qrCodeFinding.findMany({
+          where,
+          orderBy: [{ scanId: 'asc' }, { imageIndex: 'asc' }, { symbolIndex: 'asc' }],
+        }),
       ]);
     return {
       messageUrls,
@@ -287,6 +296,7 @@ export class UrlFixtures {
       finals: engineRows.filter((r) => r.isFinal),
       attempts: engineRows.filter((r) => !r.isFinal),
       scans,
+      qr,
     };
   }
 
@@ -368,6 +378,7 @@ export class UrlFixtures {
     try {
       if (ids.length > 0) {
         const where = { organizationId: { in: ids } };
+        await this.prisma.qrCodeFinding.deleteMany({ where });
         await this.prisma.urlDynamicInspection.deleteMany({ where });
         await this.prisma.urlRewrite.deleteMany({ where });
         await this.prisma.urlScanResult.deleteMany({ where });

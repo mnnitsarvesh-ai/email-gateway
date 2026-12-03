@@ -27,6 +27,7 @@ import {
 import { z } from 'zod';
 import { becConfigShape, validateBecConfig } from './bec-config';
 import { dlpConfigShape, validateDlpConfig } from './dlp-config';
+import { qrConfigShape, validateQrConfig } from './qr-config';
 import { riskConfigShape } from './risk/risk-config';
 import { sandboxConfigShape, validateSandboxConfig } from './sandbox/sandbox-config';
 import { urlConfigShape, validateUrlConfig } from './url-config';
@@ -310,6 +311,7 @@ export const scanConfigShape = {
 
   ...attachmentConfigShape(),
   ...urlConfigShape(),
+  ...qrConfigShape(),
   ...threatIntelConfigShape(),
   ...becConfigShape(),
   ...dlpConfigShape(),
@@ -657,6 +659,7 @@ export function validateScanConfig(
   if (cfg.SCAN_ENGINES.includes('attachment')) validateAttachmentConfig(cfg, refuse);
   if (cfg.SCAN_ENGINES.includes('url')) {
     validateUrlConfig(cfg, runsUrlConsumer(cfg), engineQueueMaxAttempts('url'), refuse);
+    validateQrConfig(cfg, refuse);
   }
   if (cfg.SCAN_ENGINES.includes('bec')) {
     validateBecConfig(cfg, runsBecConsumer(cfg), engineQueueMaxAttempts('bec'), refuse);

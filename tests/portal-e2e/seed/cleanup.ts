@@ -50,6 +50,7 @@ const PARTITION_COLUMN: Record<string, string> = {
   message_risk_scores: 'received_at',
   message_urls: 'received_at',
   policy_execution_logs: 'received_at',
+  qr_code_findings: 'received_at',
   sandbox_submissions: 'received_at',
   scan_engine_results: 'received_at',
   url_click_events: 'clicked_at',
@@ -145,6 +146,8 @@ const ORDER = [
   'url_rewrites',
   'url_dynamic_inspections',
   'url_scan_results',
+  // Step ATP-2: QR-code findings of the url round (seed/details.ts).
+  'qr_code_findings',
   'message_urls',
   'email_attachments',
   'email_headers',

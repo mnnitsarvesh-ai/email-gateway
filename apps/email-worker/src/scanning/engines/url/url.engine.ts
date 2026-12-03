@@ -3,7 +3,10 @@ import { performance } from 'node:perf_hooks';
 import { assertMetadataOnly, uuidv7 } from '@email-gateway/common';
 import type { Logger } from '@email-gateway/logger';
 import {
+  disabledQrEvidence,
   normalizedEngineResultSchema,
+  QR_DECODER_VERSION,
+  type QrEvidence,
   type UrlEffectiveSettings,
   URL_MAPPING_VERSION,
 } from '@email-gateway/security-contracts';
@@ -48,6 +51,7 @@ import {
   type EngineScanContext,
   type EngineScanOutcome,
   type MessageUrlInput,
+  type QrFindingInput,
   type ScanEngineAdapter,
   type UrlInspectionInput,
   type UrlRewriteInput,
@@ -55,6 +59,7 @@ import {
 } from '../../engine';
 import type { IntelMetrics } from '../../intel/intel-lookup';
 import type { PartSource } from '../../parts/part-reader';
+import { QrScanAborted, QrScanFailure, type QrScanner, type QrScanResult } from './qr/qr-scanner';
 import type { UrlMetrics } from './url-metrics';
 import {
   answersByItem,
@@ -162,6 +167,11 @@ export interface UrlEngineOptions {
   metrics: UrlMetrics;
   /** `ti_gate_total{consumer="url"}` of the listed local-feed answers (step ATP-1 TI17). */
   intelMetrics?: Pick<IntelMetrics, 'gate'>;
+  /**
+   * QR-code decoding (step ATP-2 QR1): images of the message decoded before extraction; null
+   * when QR_DECODE_ENABLED=false (evidence `enabled: false`, no code).
+   */
+  qr: QrScanner | null;
   logger: Logger;
   now?: () => Date;
 }
@@ -238,8 +248,36 @@ export class UrlEngine implements ScanEngineAdapter {
     return this.options.cache;
   }
 
+  /** Starts the QR decoder pool (step ATP-2 QR3) before the consumer. */
+  async start(): Promise<void> {
+    await this.options.qr?.start();
+  }
+
+  async stop(): Promise<void> {
+    await this.options.qr?.stop();
+  }
+
   healthChecks(): EngineHealthCheck[] {
-    const { probes } = this.options;
+    const { probes, qr } = this.options;
+    const qrChecks: EngineHealthCheck[] = qr
+      ? [
+          {
+            name: 'qr-decoder',
+            check: () => {
+              const { decoder } = qr;
+              if (decoder.readyCount < 1) {
+                return Promise.reject(new Error('no QR decoder child is ready'));
+              }
+              return Promise.resolve({
+                ready: decoder.readyCount,
+                rlimits: decoder.rlimitMode,
+                permissionModel: decoder.permissionModel,
+                decoderVersion: QR_DECODER_VERSION,
+              });
+            },
+          },
+        ]
+      : [];
     return [
       {
         name: 'url-engine',
@@ -253,6 +291,7 @@ export class UrlEngine implements ScanEngineAdapter {
           };
         },
       },
+      ...qrChecks,
     ];
   }
 
@@ -353,6 +392,7 @@ export class UrlEngine implements ScanEngineAdapter {
     let contentComplete = parseComplete(parse.status, parse.limitsExceeded);
     const parts: ExtractionPart[] = [];
     const bodies: Array<string | null> = [];
+    let htmlText: string | null = null;
     for (const [kind, ref] of [
       ['text', parse.textBody],
       ['html', parse.htmlBody],
@@ -365,6 +405,7 @@ export class UrlEngine implements ScanEngineAdapter {
       const text = await this.readBody(ref, prefix, signal);
       bodies.push(text);
       if (text !== null) parts.push({ kind, origin: 'body', content: text });
+      if (kind === 'html') htmlText = text;
     }
     const extras = selectExtraParts(attachments, limits.maxExtraParts, limits.extraPartMaxBytes);
     const charsetOf = (partIndex: number): string | null =>
@@ -389,6 +430,11 @@ export class UrlEngine implements ScanEngineAdapter {
     }
     this.checkAborted(signal);
 
+    // 2b. QR codes in the images (step ATP-2 QR1, QR5): decoded payload URLs become `qr` parts.
+    const qr = await this.decodeQr(ctx, attachments, htmlText, signal);
+    if (qr) parts.push(...qr.parts);
+    this.checkAborted(signal);
+
     // 3. Extraction and normalization (U4, U5); synchronous and bounded by the part sizes, so
     // its duration is checked after the run (extract_timeout, retryable).
     const extractStarted = performance.now();
@@ -409,6 +455,8 @@ export class UrlEngine implements ScanEngineAdapter {
       existing,
     );
     if (assigned.overflow > 0) messageCodes['limit.url_count'] = 1;
+    // ATP-2 QR8: an image not fully decoded keeps the round from being clean or skipped.
+    if (qr?.incomplete) messageCodes['qr.decode_incomplete'] = 1;
 
     // 4. Static analysis per URL (U7, U9).
     const protectedSet = new ProtectedSet({
@@ -462,6 +510,8 @@ export class UrlEngine implements ScanEngineAdapter {
         seq: w.seq,
         url: w.url.url,
         shortened: w.shortened,
+        // ATP-2 QR7: no click-time check exists for a phone scan; fetched unless the mode is off.
+        fromQr: (w.url.sources.qr ?? 0) > 0,
         risk: staticRisk({
           flags: w.url.flags,
           hostKind: w.url.url.hostKind,
@@ -540,6 +590,16 @@ export class UrlEngine implements ScanEngineAdapter {
       metrics.url(result.verdict, result.reasonCodes);
       return { w, lookalike, answers, verdict: result.verdict, reasonCodes: result.reasonCodes };
     });
+    // ATP-2 QR8: a URL decoded from a QR code ended suspicious or malicious (quishing evidence).
+    if (
+      mapped.some(
+        (m) =>
+          (m.w.url.sources.qr ?? 0) > 0 &&
+          (m.verdict === 'suspicious' || m.verdict === 'malicious'),
+      )
+    ) {
+      messageCodes['qr.url_threat'] = 1;
+    }
     const engine = aggregateUrlEngine({
       contentComplete,
       urls: mapped.map((m) => ({ seq: m.w.seq, verdict: m.verdict, reasonCodes: m.reasonCodes })),
@@ -639,9 +699,11 @@ export class UrlEngine implements ScanEngineAdapter {
       settingsVersion: ctx.settingsVersion,
       mappingVersion: URL_MAPPING_VERSION,
     };
+    const qrRows = qr ? this.qrRows(qr, work) : [];
     const childRows = {
-      urls: { messageUrls, results, rewrite: rewrite.row, inspections },
+      urls: { messageUrls, results, rewrite: rewrite.row, inspections, qr: qrRows },
     };
+    const evidence: { qr: QrEvidence } = { qr: qr ? qr.evidence : disabledQrEvidence() };
     this.logger.debug(
       {
         ...ids,
@@ -650,19 +712,79 @@ export class UrlEngine implements ScanEngineAdapter {
         fetched: selection.fetch.length,
         rewrite: rewrite.row.status === 'rewritten' ? 'rewritten' : rewrite.row.skipReason,
         inspections: inspections.length,
+        qrImages: evidence.qr.images,
+        qrFindings: qrRows.length,
         reasonCodes: engine.reasonCodes,
       },
       'url engine result',
     );
     if (engine.outcome === 'skipped') {
-      return { kind: 'definite', result: { ...base, outcome: 'skipped' }, childRows };
+      return { kind: 'definite', result: { ...base, outcome: 'skipped' }, evidence, childRows };
     }
     const parsed = normalizedEngineResultSchema.safeParse({ ...base, outcome: engine.outcome });
     if (!parsed.success) {
       this.logger.error(ids, 'url engine result violates its contract');
       throw new AttemptFailure(fail('error', 'result_invalid', false));
     }
-    return { kind: 'definite', result: parsed.data, childRows };
+    return { kind: 'definite', result: parsed.data, evidence, childRows };
+  }
+
+  /**
+   * The QR round (step ATP-2): null when decoding is switched off. A part that cannot be read
+   * and an unavailable pool are attempt failures; the engine's own timeout is rethrown.
+   */
+  private async decodeQr(
+    ctx: EngineScanContext,
+    attachments: Parameters<QrScanner['scan']>[0]['attachments'],
+    html: string | null,
+    signal: AbortSignal,
+  ): Promise<QrScanResult | null> {
+    const scanner = this.options.qr;
+    if (!scanner) return null;
+    try {
+      return await scanner.scan({
+        organizationId: ctx.organizationId,
+        messageId: ctx.messageId,
+        round: ctx.round,
+        attachments,
+        html,
+        signal,
+      });
+    } catch (error) {
+      if (error instanceof QrScanFailure) {
+        // An unavailable pool is ours (engine fault, retried); a part that cannot be read is
+        // not retryable, as for the extra parts.
+        throw new AttemptFailure(
+          fail('error', error.code, error.code === 'qr_decoder_unavailable'),
+        );
+      }
+      if (error instanceof QrScanAborted || signal.aborted) {
+        throw new AttemptFailure(fail('timeout', 'timeout'));
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The `qr_code_findings` rows (QR10): a symbol's first URL candidate is mapped to the seq of
+   * its normalized URL (null when the URL was dropped by a limit); the hash travels along for
+   * the read-back check in the finalize transaction.
+   */
+  private qrRows(qr: QrScanResult, work: readonly WorkUrl[]): QrFindingInput[] {
+    const seqByHash = new Map(work.map((w) => [w.url.url.sha256, w.seq]));
+    return qr.findings.map(({ urlCandidate, ...finding }) => {
+      let urlSeq: number | null = null;
+      let urlSha256: string | null = null;
+      if (urlCandidate !== null) {
+        const normalized = normalizeUrl(urlCandidate, { maxLength: this.options.limits.maxLength });
+        const seq = normalized.ok ? seqByHash.get(normalized.url.sha256) : undefined;
+        if (normalized.ok && seq !== undefined) {
+          urlSeq = seq;
+          urlSha256 = normalized.url.sha256;
+        }
+      }
+      return { ...finding, urlSeq, urlSha256, decoderVersion: QR_DECODER_VERSION };
+    });
   }
 
   /**

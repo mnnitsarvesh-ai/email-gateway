@@ -36,9 +36,9 @@ const daily = (...names: string[]): ExistingPartition[] => [
 const utc = (iso: string) => new Date(iso);
 
 describe('registry', () => {
-  it('lists the 42 partitioned tables (D3, steps 2.3, 3.1, 4.1, 4.2, 4.3, 4.4, 4.5, 5.1, 6.2, 8.1, 8.4, 8.6 and API-1) with their retention', () => {
-    expect(PARTITION_REGISTRY).toHaveLength(42);
-    expect(new Set(PARTITION_REGISTRY.map((s) => s.table)).size).toBe(42);
+  it('lists the 43 partitioned tables (D3, steps 2.3, 3.1, 4.1, 4.2, 4.3, 4.4, 4.5, 5.1, 6.2, 8.1, 8.4, 8.6, API-1 and ATP-2) with their retention', () => {
+    expect(PARTITION_REGISTRY).toHaveLength(43);
+    expect(new Set(PARTITION_REGISTRY.map((s) => s.table)).size).toBe(43);
     const byTable = Object.fromEntries(PARTITION_REGISTRY.map((s) => [s.table, s]));
     // Step API-1 (§3.2): the per-mailbox copy records live as long as email_messages (core).
     expect(byTable.api_message_copies).toMatchObject({
@@ -167,6 +167,8 @@ describe('registry', () => {
       'url_scan_results',
       'url_rewrites',
       'url_dynamic_inspections',
+      // Step ATP-2 (QR10): QR findings of a url round.
+      'qr_code_findings',
     ]) {
       expect(byTable[table], table).toMatchObject({
         column: 'received_at',

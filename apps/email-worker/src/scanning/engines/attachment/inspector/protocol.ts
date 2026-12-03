@@ -3,8 +3,8 @@ import type { InspectionResult, InspectLimits } from '../content';
 /**
  * The worker ↔ child protocol over the IPC channel (`serialization: 'advanced'`, so Buffers
  * travel as bytes; step 4.2 A4). Pure types and guards (no process API), shared by both sides
- * and by both child kinds of the generalized pool (step 4.5 D4): the attachment inspector
- * (`inspect`) and the DLP extractor (`extract`).
+ * and by every child kind of the generalized pool (step 4.5 D4): the attachment inspector
+ * (`inspect`), the DLP extractor (`extract`) and the QR decoder (`decode`, step ATP-2 QR3).
  */
 
 /** Selftest modes (only with EG_INSPECTOR_SELFTEST=1, never in production). */
@@ -30,9 +30,21 @@ export interface ExtractRequest<TLimits = unknown> {
   hint: ExtractHint;
 }
 
+/**
+ * The QR decoder job (step ATP-2 QR3): one image per job. `limits` is the decoder's own limit
+ * object (validated by the decoder child); the pool treats it as opaque.
+ */
+export interface DecodeRequest<TLimits = unknown> {
+  op: 'decode';
+  id: number;
+  bytes: Uint8Array;
+  limits: TLimits;
+}
+
 export type WorkerMessage =
   | { op: 'inspect'; id: number; bytes: Uint8Array; limits: InspectLimits }
   | ExtractRequest
+  | DecodeRequest
   | { op: 'selftest'; id: number; mode: SelftestMode };
 
 /** Startup handshake (A4): the pool refuses a child whose bundle id differs from its own. */
@@ -50,13 +62,22 @@ export interface ExtractorReadyMessage {
   extractorVersion: string;
 }
 
-export type ChildReadyMessage = ReadyMessage | ExtractorReadyMessage;
+/** Startup handshake of the QR decoder child (step ATP-2 QR3). */
+export interface QrDecoderReadyMessage {
+  op: 'ready';
+  kind: 'qr-decoder';
+  decoderVersion: string;
+}
+
+export type ChildReadyMessage = ReadyMessage | ExtractorReadyMessage | QrDecoderReadyMessage;
 
 export type ChildMessage =
   | ChildReadyMessage
   | { op: 'result'; id: number; ok: true; result: InspectionResult }
   /** The DLP extractor's reply (step 4.5 D4); validated by the extractor's caller. */
   | { op: 'result'; id: number; ok: true; extraction: unknown }
+  /** The QR decoder's reply (step ATP-2 QR3); validated strictly by the decoder pool. */
+  | { op: 'result'; id: number; ok: true; decode: unknown }
   | { op: 'result'; id: number; ok: false; code: string }
   /** The child could not start (bundle invalid, binding failed); it exits right after. */
   | { op: 'fatal'; code: string };
@@ -74,11 +95,18 @@ export function isExtractorReady(message: ChildReadyMessage): message is Extract
   return (message as { kind?: unknown }).kind === 'dlp-extractor';
 }
 
+export function isQrDecoderReady(message: ChildReadyMessage): message is QrDecoderReadyMessage {
+  return (message as { kind?: unknown }).kind === 'qr-decoder';
+}
+
 export function isWorkerMessage(value: unknown): value is WorkerMessage {
   if (typeof value !== 'object' || value === null) return false;
   const message = value as { op?: unknown; id?: unknown };
   return (
-    (message.op === 'inspect' || message.op === 'extract' || message.op === 'selftest') &&
+    (message.op === 'inspect' ||
+      message.op === 'extract' ||
+      message.op === 'decode' ||
+      message.op === 'selftest') &&
     typeof message.id === 'number'
   );
 }

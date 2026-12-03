@@ -239,6 +239,8 @@ export async function cleanupProbeMessages(
   await prisma.urlDynamicInspection.deleteMany({ where: byMessage });
   await prisma.urlRewrite.deleteMany({ where: byMessage });
   await prisma.urlScanResult.deleteMany({ where: byMessage });
+  // Step ATP-2: the QR-code findings of the url round (partitioned, no foreign keys).
+  await prisma.qrCodeFinding.deleteMany({ where: byMessage });
   await prisma.messageUrl.deleteMany({ where: byMessage });
   await prisma.sandboxSubmission.deleteMany({ where: byMessage });
   await prisma.attachmentScanResult.deleteMany({ where: byMessage });

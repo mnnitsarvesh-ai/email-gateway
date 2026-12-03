@@ -116,6 +116,43 @@ test('organization admin: the 14 sections show the seeded data and pass axe', as
   await expectNoSeriousA11yViolations(page, 'details delivery (events)');
 });
 
+test('QR codes (step ATP-2): the QR URL carries a badge and the round lists the findings', async ({
+  page,
+}) => {
+  // seed/details.ts: the phish message's malicious URL came from a QR code (`sources.qr`); the
+  // url round holds `evidence.qr` (incomplete: limit.pixels) and two `qr_code_findings` rows.
+  const phish = messageOf('alpha-detail-phish');
+  await signIn(page, 'alphaAdmin', { next: `/messages/${phish}?section=urls` });
+  await expect(main(page).getByRole('heading', { level: 2, name: 'URL analysis' })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expectSettled(page, 'details urls (QR)');
+  const urls = main(page).getByRole('table', { name: 'URLs' });
+  const qrRow = urls.getByRole('row').filter({ hasText: 'login.lookalike-alpha.e2e-portal.test' });
+  await expect(qrRow.getByText('QR code', { exact: true })).toBeVisible();
+  await expect(
+    urls.getByRole('row').filter({ hasText: 'www.alpha.e2e-portal.test' }).getByText('QR code'),
+  ).toHaveCount(0);
+
+  const block = main(page)
+    .getByRole('heading', { level: 3, name: 'QR codes' })
+    .locator('xpath=ancestor::div[contains(@class, "rounded-md")][1]');
+  await expect(block).toBeVisible();
+  await expect(block).toContainText('Incomplete (image dimensions)');
+  const findings = block.getByRole('table', { name: /QR findings of round 0/ });
+  const rows = findings.getByRole('row');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toContainText('Inline image part 2');
+  await expect(rows.nth(1)).toContainText('Decoded');
+  await expect(rows.nth(1)).toContainText('#0');
+  await expect(rows.nth(2)).toContainText('Attachment part 3');
+  await expect(rows.nth(2)).toContainText('Decode incomplete (image dimensions)');
+  // Metadata only: no image, nothing clickable in the block.
+  await expect(block.locator('img')).toHaveCount(0);
+  await expect(block.getByRole('link')).toHaveCount(0);
+  await expectNoSeriousA11yViolations(page, 'details urls (QR codes)');
+});
+
 const ROLE_CASES: Array<{ key: UserKey; role: string }> = [
   { key: 'alphaAdmin', role: 'organization_admin' },
   { key: 'alphaAnalyst', role: 'security_analyst' },

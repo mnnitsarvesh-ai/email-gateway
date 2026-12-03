@@ -27,6 +27,8 @@
     "@email-gateway/dlp": "workspace:*",
     "@email-gateway/idp-adapters": "workspace:*",
     "@email-gateway/sandbox": "workspace:*",
-    "@types/amqplib": "^0.10.7"
+    "@types/amqplib": "^0.10.7",
+    "@types/qrcode": "1.5.6",
+    "qrcode": "1.5.4"
   }
 }

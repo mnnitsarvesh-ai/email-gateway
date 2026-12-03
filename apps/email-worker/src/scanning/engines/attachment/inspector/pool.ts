@@ -13,6 +13,7 @@ import {
   CODE_PATTERN,
   isChildMessage,
   isExtractorReady,
+  isQrDecoderReady,
   type SelftestMode,
 } from './protocol';
 import { defaultSampler, type ProcessSampler } from './sampler';
@@ -777,11 +778,16 @@ export function inspectorDescriptor(
     readRoots: [options.rulesDir],
     startDetails: { bundleId: options.expectedBundleId },
     checkReady: (message) => {
-      if (isExtractorReady(message) || message.bundleId !== options.expectedBundleId) {
+      if (
+        isExtractorReady(message) ||
+        isQrDecoderReady(message) ||
+        message.bundleId !== options.expectedBundleId
+      ) {
         logger.error(
           {
             expected: options.expectedBundleId,
-            reported: isExtractorReady(message) ? null : message.bundleId,
+            reported:
+              isExtractorReady(message) || isQrDecoderReady(message) ? null : message.bundleId,
           },
           'inspector child reported another YARA bundle id; refused',
         );

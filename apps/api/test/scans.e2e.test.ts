@@ -538,6 +538,8 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
             },
           ]),
         urlInspections: () => Promise.resolve([]),
+        // Step ATP-2 QR14: no QR findings (the url final has no evidence.qr: a pre-ATP-2 round).
+        qrFindings: () => Promise.resolve([]),
         urlClicks: () =>
           Promise.resolve([
             {
@@ -811,6 +813,7 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
                   dkimSigned: false,
                   expiresAt: '2026-12-05T08:00:04.000Z',
                 },
+                qr: null,
               },
             ],
             risk: [],

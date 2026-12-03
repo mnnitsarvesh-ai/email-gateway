@@ -47,6 +47,7 @@ const attachment = (partIndex: number, over: Partial<UrlAttachmentRow> = {}): Ur
   sizeBytes: 100,
   sha256: 'a'.repeat(64),
   objectKey: `org/7/part/2026/11/05/55/${String(partIndex)}.att`,
+  disposition: 'attachment',
   ...over,
 });
 

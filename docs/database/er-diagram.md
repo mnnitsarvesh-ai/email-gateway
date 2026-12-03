@@ -40,6 +40,7 @@ flowchart LR
     sandbox_artifacts
     message_urls[(message_urls P)]
     url_scan_results[(url_scan_results P)]
+    qr_code_findings[(qr_code_findings P)]
     url_rewrites[(url_rewrites P)]
     url_dynamic_inspections[(url_dynamic_inspections P)]
     url_click_events[(url_click_events P)]
@@ -140,6 +141,7 @@ flowchart LR
   sandbox_analyses --> sandbox_artifacts
   email_messages -.-> message_urls
   email_scans -.-> url_scan_results
+  email_scans -.-> qr_code_findings
   email_scans -.-> url_rewrites
   email_scans -.-> url_dynamic_inspections
   message_urls -.-> url_click_events
@@ -563,6 +565,8 @@ erDiagram
   email_messages ||..o{ message_urls : "message_id + received_at, one per unique URL"
   email_scans ||..o{ url_scan_results : "scan_id + received_at, one per URL"
   message_urls ||..o{ url_scan_results : "url_seq, one per round"
+  email_scans ||..o{ qr_code_findings : "scan_id + received_at, one per QR symbol or incomplete image"
+  message_urls |o..o{ qr_code_findings : "url_seq of the payload URL"
   email_scans ||..o| url_rewrites : "scan_id + received_at, one per round"
   email_scans ||..o{ url_dynamic_inspections : "scan_id + received_at, one per inspected URL"
   message_urls ||..o{ url_click_events : "message_id + message_received_at + url_seq"
@@ -679,6 +683,18 @@ erDiagram
     json reason_codes
     json reputation
     json redirect_chain "hosts only"
+  }
+  qr_code_findings {
+    bigint id PK
+    datetime received_at PK "PARTITIONED month"
+    bigint scan_id "UK with image_index, symbol_index, received_at"
+    smallint image_index
+    tinyint symbol_index
+    enum image_origin "QrImageOrigin"
+    enum status "decoded, limit, error"
+    enum payload_kind "QrPayloadKind, nullable"
+    char payload_sha256 "never for wifi"
+    smallint url_seq "nullable"
   }
   url_rewrites {
     bigint id PK

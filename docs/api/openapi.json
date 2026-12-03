@@ -28916,6 +28916,7 @@
                                             "url.charset_guess",
                                             "url.fetch_skipped_limit",
                                             "url.intel_low_confidence",
+                                            "url.from_qr",
                                             "clean.no_findings",
                                             "url.none",
                                             "url.content_incomplete",
@@ -28923,7 +28924,9 @@
                                             "url.data_uri",
                                             "url.unsafe_scheme",
                                             "limit.url_count",
-                                            "url.invalid"
+                                            "url.invalid",
+                                            "qr.decode_incomplete",
+                                            "qr.url_threat"
                                           ]
                                         }
                                       },
@@ -28993,6 +28996,7 @@
                                             "url.charset_guess",
                                             "url.fetch_skipped_limit",
                                             "url.intel_low_confidence",
+                                            "url.from_qr",
                                             "clean.no_findings",
                                             "url.none",
                                             "url.content_incomplete",
@@ -29000,7 +29004,9 @@
                                             "url.data_uri",
                                             "url.unsafe_scheme",
                                             "limit.url_count",
-                                            "url.invalid"
+                                            "url.invalid",
+                                            "qr.decode_incomplete",
+                                            "qr.url_threat"
                                           ]
                                         }
                                       },
@@ -29110,6 +29116,7 @@
                                                 "url.charset_guess",
                                                 "url.fetch_skipped_limit",
                                                 "url.intel_low_confidence",
+                                                "url.from_qr",
                                                 "clean.no_findings",
                                                 "url.none",
                                                 "url.content_incomplete",
@@ -29117,7 +29124,9 @@
                                                 "url.data_uri",
                                                 "url.unsafe_scheme",
                                                 "limit.url_count",
-                                                "url.invalid"
+                                                "url.invalid",
+                                                "qr.decode_incomplete",
+                                                "qr.url_threat"
                                               ]
                                             }
                                           },
@@ -29434,6 +29443,266 @@
                                     "partsRewritten",
                                     "dkimSigned",
                                     "expiresAt"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "qr": {
+                                  "description": "Engine url only (step ATP-2): QR codes decoded from images; null for rounds without QR evidence",
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "enabled": {
+                                      "type": "boolean",
+                                      "description": "Whether QR decoding ran (false when the platform switched it off; all counts 0)"
+                                    },
+                                    "images": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images found in the message (inline, attachment, HTML data)"
+                                    },
+                                    "decoded": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images with at least one decoded QR code"
+                                    },
+                                    "noCode": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images decoded without a QR code"
+                                    },
+                                    "tooSmall": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images skipped as too small to hold a QR code"
+                                    },
+                                    "unsupported": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images of a type not decoded (WebP, TIFF, SVG, …)"
+                                    },
+                                    "invalid": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Corrupt images the decoder rejected"
+                                    },
+                                    "incomplete": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images not fully decoded (a limit or a decoder error); > 0 makes the round incomplete"
+                                    },
+                                    "duplicates": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images identical to an earlier one (decoded once)"
+                                    },
+                                    "skipped": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "Images not read because of the per-message image limit"
+                                    },
+                                    "symbols": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 100000,
+                                      "description": "QR codes decoded"
+                                    },
+                                    "limits": {
+                                      "maxItems": 11,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "enum": [
+                                          "limit.bytes",
+                                          "limit.pixels",
+                                          "limit.frames",
+                                          "limit.cpu_time",
+                                          "limit.memory",
+                                          "limit.time",
+                                          "limit.symbols",
+                                          "limit.payload",
+                                          "limit.images",
+                                          "limit.message_bytes",
+                                          "limit.message_time"
+                                        ]
+                                      },
+                                      "description": "Limits hit in the round (`limit.pixels`, `limit.images`, …)"
+                                    },
+                                    "findings": {
+                                      "maxItems": 2000,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "imageIndex": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 65535,
+                                            "description": "Deterministic image order of the round (inline images, attachments, then HTML data images)"
+                                          },
+                                          "symbolIndex": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 255,
+                                            "description": "Symbol order within the image; 0 for an image-level `limit` / `error` row"
+                                          },
+                                          "origin": {
+                                            "type": "string",
+                                            "enum": [
+                                              "inline_image",
+                                              "attachment_image",
+                                              "html_data_image"
+                                            ],
+                                            "description": "`inline_image` / `attachment_image` (MIME part `partIndex`) or `html_data_image` (a `data:` image embedded in the HTML body)"
+                                          },
+                                          "partIndex": {
+                                            "nullable": true,
+                                            "description": "MIME part index of the image; null for `html_data_image`",
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 65535
+                                          },
+                                          "imageType": {
+                                            "type": "string",
+                                            "enum": ["png", "jpeg", "gif", "bmp", "unknown"],
+                                            "description": "Image type from the header"
+                                          },
+                                          "width": {
+                                            "nullable": true,
+                                            "description": "Pixels; null when the header was not read",
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 4294967295
+                                          },
+                                          "height": {
+                                            "nullable": true,
+                                            "description": "Pixels; null when the header was not read",
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 4294967295
+                                          },
+                                          "frames": {
+                                            "nullable": true,
+                                            "description": "Frame count (GIF); null when unknown",
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 65535
+                                          },
+                                          "status": {
+                                            "type": "string",
+                                            "enum": ["decoded", "limit", "error"],
+                                            "description": "`decoded` (one row per symbol), `limit` (a decode limit stopped the image) or `error` (the decoder failed)"
+                                          },
+                                          "limit": {
+                                            "nullable": true,
+                                            "description": "The limit hit when status is `limit`",
+                                            "type": "string",
+                                            "enum": [
+                                              "limit.bytes",
+                                              "limit.pixels",
+                                              "limit.frames",
+                                              "limit.cpu_time",
+                                              "limit.memory",
+                                              "limit.time",
+                                              "limit.symbols",
+                                              "limit.payload",
+                                              "limit.images",
+                                              "limit.message_bytes",
+                                              "limit.message_time"
+                                            ]
+                                          },
+                                          "error": {
+                                            "nullable": true,
+                                            "description": "The error code when status is `error`",
+                                            "type": "string",
+                                            "enum": ["decoder_crash"]
+                                          },
+                                          "symbology": {
+                                            "nullable": true,
+                                            "description": "`qr`, `micro_qr` or `rmqr` (decoded rows)",
+                                            "type": "string",
+                                            "enum": ["qr", "micro_qr", "rmqr"]
+                                          },
+                                          "payloadKind": {
+                                            "nullable": true,
+                                            "description": "Classification of the payload (`url`, `text`, `wifi`, `tel`, …); the payload text is never returned or stored (except URLs, as message URLs)",
+                                            "type": "string",
+                                            "enum": [
+                                              "url",
+                                              "text",
+                                              "wifi",
+                                              "tel",
+                                              "sms",
+                                              "email",
+                                              "contact",
+                                              "geo",
+                                              "other"
+                                            ]
+                                          },
+                                          "payloadLength": {
+                                            "nullable": true,
+                                            "description": "Payload length in characters",
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 65535
+                                          },
+                                          "payloadTruncated": {
+                                            "type": "boolean",
+                                            "description": "The payload exceeded the read limit (its URL is then not taken)"
+                                          },
+                                          "urlSeq": {
+                                            "nullable": true,
+                                            "description": "`urlSeq` of the message URL the payload's (first) URL became; null when none",
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 65535
+                                          }
+                                        },
+                                        "required": [
+                                          "imageIndex",
+                                          "symbolIndex",
+                                          "origin",
+                                          "partIndex",
+                                          "imageType",
+                                          "width",
+                                          "height",
+                                          "frames",
+                                          "status",
+                                          "limit",
+                                          "error",
+                                          "symbology",
+                                          "payloadKind",
+                                          "payloadLength",
+                                          "payloadTruncated",
+                                          "urlSeq"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "description": "One entry per decoded QR code and per image stopped by a limit or an error, by image and symbol (≤ 2000); never image bytes, payload text or hashes"
+                                    }
+                                  },
+                                  "required": [
+                                    "enabled",
+                                    "images",
+                                    "decoded",
+                                    "noCode",
+                                    "tooSmall",
+                                    "unsupported",
+                                    "invalid",
+                                    "incomplete",
+                                    "duplicates",
+                                    "skipped",
+                                    "symbols",
+                                    "limits",
+                                    "findings"
                                   ],
                                   "additionalProperties": false
                                 },
@@ -31572,6 +31841,7 @@
                                           "phish_link_mismatch_auth",
                                           "phish_link_mismatch",
                                           "phish_brand_display_name",
+                                          "qr_url_threat",
                                           "attachment_malware",
                                           "attachment_disguised_exec",
                                           "attachment_known_suspicious",
@@ -74815,6 +75085,7 @@
                                   "phish_link_mismatch_auth",
                                   "phish_link_mismatch",
                                   "phish_brand_display_name",
+                                  "qr_url_threat",
                                   "attachment_malware",
                                   "attachment_disguised_exec",
                                   "attachment_known_suspicious",
@@ -104508,6 +104779,7 @@
                                 "url.charset_guess",
                                 "url.fetch_skipped_limit",
                                 "url.intel_low_confidence",
+                                "url.from_qr",
                                 "clean.no_findings",
                                 "url.none",
                                 "url.content_incomplete",
@@ -104515,7 +104787,9 @@
                                 "url.data_uri",
                                 "url.unsafe_scheme",
                                 "limit.url_count",
-                                "url.invalid"
+                                "url.invalid",
+                                "qr.decode_incomplete",
+                                "qr.url_threat"
                               ]
                             }
                           },

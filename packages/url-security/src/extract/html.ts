@@ -173,11 +173,11 @@ function textOf(element: Element): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, MAX_ANCHOR_TEXT);
 }
 
-const attr = (element: Element, name: string): string | undefined =>
+export const attr = (element: Element, name: string): string | undefined =>
   element.attrs.find((a) => a.name === name)?.value;
 
 /** Elements in document order (iterative: no recursion limit on deep markup). */
-function* elements(root: Node): Generator<Element> {
+export function* elements(root: Node): Generator<Element> {
   const stack: Node[] = [root];
   while (stack.length > 0) {
     const node = stack.pop() as Node;

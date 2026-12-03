@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaReadService } from '@email-gateway/common';
 import {
+  type Prisma,
   attachmentPartSelect,
   type AttachmentPartRow,
   attachmentResultSelect,
@@ -96,6 +97,35 @@ export interface UrlClickSummaryRow {
 const MAX_MESSAGE_URLS = 1_000;
 /** Most per-URL result / inspection rows one page reads: ≤ 20 rounds × 200 URLs. */
 const MAX_URL_RESULT_ROWS = 4_000;
+
+/**
+ * The `qr_code_findings` columns of the scans read view (step ATP-2 QR14): the whitelisted view
+ * fields only, never `image_sha256`, `payload_sha256`, `decoder_version` or `duration_ms`.
+ */
+export const qrFindingSelect = {
+  scanId: true,
+  imageIndex: true,
+  symbolIndex: true,
+  imageOrigin: true,
+  partIndex: true,
+  imageType: true,
+  width: true,
+  height: true,
+  frameCount: true,
+  status: true,
+  limitCode: true,
+  errorCode: true,
+  symbology: true,
+  payloadKind: true,
+  payloadLength: true,
+  payloadTruncated: true,
+  urlSeq: true,
+} satisfies Prisma.QrCodeFindingSelect;
+
+export type QrFindingRow = Prisma.QrCodeFindingGetPayload<{ select: typeof qrFindingSelect }>;
+
+/** Most QR finding rows one page reads (QR14 bound of the view). */
+const MAX_QR_FINDING_ROWS = 2_000;
 
 export interface BecFeedbackRefRow {
   scanId: bigint;
@@ -301,6 +331,29 @@ export class MessageScansReadRepository {
       select: urlResultSelect,
       orderBy: [{ scanId: 'desc' }, { urlSeq: 'asc' }],
       take: MAX_URL_RESULT_ROWS,
+    });
+  }
+
+  /**
+   * The QR-code findings of the given scans (`qr_code_findings`, step ATP-2 QR10/QR14), by round,
+   * image and symbol: metadata only (no image bytes, no payload text, no hashes).
+   */
+  qrFindings(
+    scope: TenantScope,
+    message: LifecycleMessageRow,
+    scanIds: readonly bigint[],
+  ): Promise<QrFindingRow[]> {
+    if (scanIds.length === 0) return Promise.resolve([]);
+    return this.db.qrCodeFinding.findMany({
+      where: tenantWhere(scope, {
+        messageId: message.id,
+        receivedAt: message.receivedAt,
+        scanId: { in: [...scanIds] },
+      }),
+      select: qrFindingSelect,
+      // Newest round first (like the URL results): the row bound never cuts the latest round.
+      orderBy: [{ scanId: 'desc' }, { imageIndex: 'asc' }, { symbolIndex: 'asc' }],
+      take: MAX_QR_FINDING_ROWS,
     });
   }
 

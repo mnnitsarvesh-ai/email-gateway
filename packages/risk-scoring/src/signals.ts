@@ -429,6 +429,10 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     N,
     IN,
   ),
+  // Additive signal of step ATP-2 (QR9, ADR-0113): a QR code whose URL is suspicious/malicious
+  // (url-map/2 engine-level `qr.url_threat`). No existing assertion changes, so risk-signals/1
+  // replays identically (the TI8 precedent); the URL's own codes still enter their own groups.
+  sig('qr_url_threat', 'phishing_content', ['url:qr.url_threat'], 250, N, IN),
   // attachment_malware (max)
   sig(
     'attachment_malware',
@@ -634,6 +638,8 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
       'url:limit.url_count',
       // R3 informational paragraph: listed as coverage, not informational (wp2 note).
       'url:url.fetch_skipped_limit',
+      // Additive placement of step ATP-2 (QR9): an image was not fully decoded (unknown effect).
+      'url:qr.decode_incomplete',
     ],
     60,
     N,
@@ -722,7 +728,8 @@ export function signalForAssertion(assertion: string): RiskSignalDefinition | un
  * Codes that contribute 0 (R3 "Informational"), as `engine:code`. Built from the engine code
  * lists so that it stays complete: the `clean.*` codes, `URL_INFORMATIONAL_CODES` except
  * `url.fetch_skipped_limit` (coverage), `url.none`, `attachment.none`, the ATP-1 low-confidence
- * intelligence codes `url.intel_low_confidence` and `hash.intel_low_confidence` (TI8), `bayes.ham`,
+ * intelligence codes `url.intel_low_confidence` and `hash.intel_low_confidence` (TI8), the ATP-2
+ * QR marker `url.from_qr` (QR9), `bayes.ham`,
  * `fuzzy.unknown`, `auth.dmarc_fail_arc_trusted`, the Rspamd `engine.*` codes (their effect is the
  * `unknown` status), the attachment `engine.*` attempt-failure codes (their effect is the
  * `failed` status, R6), `bec.trusted_sender` (trust is R7), `bec.feedback_suppressed`,
@@ -758,6 +765,8 @@ export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
   // Step ATP-1 (TI6/TI7/TI8): platform intelligence below the suspicious gate never contributes.
   'url:url.intel_low_confidence',
   'attachment:hash.intel_low_confidence',
+  // Step ATP-2 (QR9): the per-URL QR marker is informational (the QR evidence is qr.url_threat).
+  'url:url.from_qr',
   // bec
   'bec:clean.below_threshold',
   'bec:bec.trusted_sender',

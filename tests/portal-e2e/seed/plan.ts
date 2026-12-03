@@ -40,6 +40,11 @@ export interface UrlPlan {
   url: string;
   host: string;
   verdict: 'clean' | 'suspicious' | 'malicious';
+  /**
+   * Step ATP-2: the URL was decoded from a QR-code image (`sources.qr`, flag `url.from_qr`); the
+   * details writer then adds the round's QR evidence and `qr_code_findings` rows.
+   */
+  fromQr?: boolean;
 }
 
 /**
@@ -382,6 +387,7 @@ export function planExplorerAlpha(now: number, domainName: string): MessagePlan[
           url: 'https://login.lookalike-alpha.e2e-portal.test/reset?u=7',
           host: 'login.lookalike-alpha.e2e-portal.test',
           verdict: 'malicious',
+          fromQr: true,
         },
         {
           url: 'https://www.alpha.e2e-portal.test/help',

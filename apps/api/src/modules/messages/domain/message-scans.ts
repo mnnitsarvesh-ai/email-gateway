@@ -7,6 +7,8 @@ import {
   fileTypeIdSchema,
   isAttachmentReasonCode,
   isUrlReasonCode,
+  qrEvidenceSchema,
+  qrFindingViewSchema,
   ARTIFACT_CONTENT_TYPES,
   ARTIFACT_KINDS,
   isSandboxReasonCode,
@@ -52,6 +54,8 @@ import type {
   ScanAuthView,
   ScanEngineResultView,
   ScanRoundView,
+  QrFindingView,
+  QrScanView,
   ScanSymbol,
   UrlRewriteView,
   UrlScanView,
@@ -66,6 +70,7 @@ import type {
   DlpResultRow,
   EngineResultRow,
   MessageUrlRow,
+  QrFindingRow,
   RiskScoreRow,
   SandboxAnalysisRow,
   SandboxArtifactRow,
@@ -454,6 +459,8 @@ export interface UrlInputs {
   rewrites: readonly UrlRewriteRow[];
   inspections: readonly UrlInspectionRow[];
   clicks: readonly UrlClickSummaryRow[];
+  /** Step ATP-2 QR14: the `qr_code_findings` rows of the page's rounds. */
+  qrFindings?: readonly QrFindingRow[];
 }
 
 export const NO_URLS: UrlInputs = Object.freeze({
@@ -462,6 +469,7 @@ export const NO_URLS: UrlInputs = Object.freeze({
   rewrites: [],
   inspections: [],
   clicks: [],
+  qrFindings: [],
 });
 
 const ENGINE_LEVEL: ReadonlySet<string> = new Set(URL_ENGINE_LEVEL_CODES);
@@ -609,6 +617,60 @@ export function urlOf(
       lastAt: clicks?.lastAt ? toSecond(clicks.lastAt) : null,
     },
   };
+}
+
+/** Most QR findings of one round in the view (QR14). */
+const MAX_QR_FINDINGS = 2_000;
+
+/** One `qr_code_findings` row as the QR14 view; null when the stored row is not a valid view. */
+export function qrFindingOf(row: QrFindingRow): QrFindingView | null {
+  const parsed = qrFindingViewSchema.safeParse({
+    imageIndex: row.imageIndex,
+    symbolIndex: row.symbolIndex,
+    origin: row.imageOrigin,
+    partIndex: row.partIndex,
+    imageType: row.imageType,
+    width: row.width,
+    height: row.height,
+    frames: row.frameCount,
+    status: row.status,
+    limit: row.limitCode,
+    error: row.errorCode,
+    symbology: row.symbology,
+    payloadKind: row.payloadKind,
+    payloadLength: row.payloadLength,
+    payloadTruncated: row.payloadTruncated,
+    urlSeq: row.urlSeq,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The QR-code section of one round's `url` engine entry (step ATP-2 QR11/QR14): the summary of
+ * the final row's `evidence.qr` with the round's findings (by image and symbol). Null when there
+ * is no final row or its evidence holds no valid `qr` summary (rounds before ATP-2). Invalid
+ * finding rows are skipped, as invalid URL rows are.
+ */
+export function qrOf(
+  scanId: bigint,
+  final: EngineResultRow | null,
+  inputs: UrlInputs,
+): QrScanView | null {
+  const evidence = final?.evidence;
+  if (evidence === null || typeof evidence !== 'object' || Array.isArray(evidence)) return null;
+  const parsed = qrEvidenceSchema.safeParse((evidence as Record<string, unknown>).qr);
+  if (!parsed.success) return null;
+  const { v: _v, ...summary } = parsed.data;
+  const findings: QrFindingView[] = [];
+  const rows = (inputs.qrFindings ?? [])
+    .filter((row) => row.scanId === scanId)
+    .sort((a, b) => a.imageIndex - b.imageIndex || a.symbolIndex - b.symbolIndex);
+  for (const row of rows) {
+    const view = qrFindingOf(row);
+    if (view) findings.push(view);
+    if (findings.length >= MAX_QR_FINDINGS) break;
+  }
+  return { ...summary, findings };
 }
 
 /** The URLs of one round (by seq). */
@@ -768,7 +830,8 @@ const byCatalog = (a: string, b: string): number =>
 /**
  * A round with its engines (catalog order), the first engine's authentication results, on the
  * `attachment` engine entry its per-attachment results (step 4.2 A16), on the `url` engine
- * entry its per-URL results and rewrite (step 4.3 U16) and on the `bec` engine entry its
+ * entry its per-URL results and rewrite (step 4.3 U16) and its QR-code section (step ATP-2
+ * QR14) and on the `bec` engine entry its
  * explainable verdict (step 4.4 B15) and on the `dlp` engine entry its masked result (step 4.5
  * D20, only for callers holding `dlp:read`; no symbols: the engine's evidence is not shown) and
  * on the asynchronous `sandbox` engine entry its submissions with their reports (step 4.6 X18),
@@ -813,7 +876,13 @@ export function roundOf(
         return { ...view, attachments: attachmentsOf(scan.id, attachments) };
       }
       if (engine === URL_ENGINE) {
-        return { ...view, urls: urlsOf(scan.id, urls), rewrite: rewriteOf(scan.id, urls) };
+        const final = byEngine.get(engine)!.find((row) => row.isFinal) ?? null;
+        return {
+          ...view,
+          urls: urlsOf(scan.id, urls),
+          rewrite: rewriteOf(scan.id, urls),
+          qr: qrOf(scan.id, final, urls),
+        };
       }
       if (engine === BEC_ENGINE) {
         const final = byEngine.get(engine)!.find((row) => row.isFinal) ?? null;

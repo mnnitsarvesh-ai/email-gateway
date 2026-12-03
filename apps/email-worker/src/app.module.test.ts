@@ -444,6 +444,9 @@ describe('AppModule wiring', () => {
       URL_DNS_SERVERS: '127.0.0.1:1',
       URL_DNS_TIMEOUT_MS: '200',
       URL_DNS_TRIES: '1',
+      // Step ATP-2: one real QR decoder child (no prlimit on a development host).
+      QR_DECODER_RLIMITS: 'best_effort',
+      QR_DECODER_POOL_SIZE: '1',
     });
     const scanner = idleAmqp();
     const locks = idleLocks();
@@ -482,9 +485,14 @@ describe('AppModule wiring', () => {
         'mysql',
         'rabbitmq-scanner',
         'url-engine',
+        'qr-decoder',
         'redis',
         's3',
       ]);
+      expect(report.checks.find((c) => c.name === 'qr-decoder')).toMatchObject({
+        status: 'ok',
+        details: { ready: 1, decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7' },
+      });
       // The resolver is unreachable: a detail, not a readiness failure (U3).
       const url = report.checks.find((c) => c.name === 'url-engine')!;
       expect(url).toMatchObject({
@@ -499,6 +507,8 @@ describe('AppModule wiring', () => {
         'scan_url_inconsistent_reads_total',
         'url_cache_total',
         'url_provider_breaker_state',
+        'scan_qr_images_total',
+        'qr_decoder_pool_children',
       ]) {
         expect(metrics).toContain(`# TYPE ${name} `);
       }

@@ -100,6 +100,8 @@ const PARTITIONED: Record<string, string> = {
   archive_record_sources: 'archive_received_at',
   // Step API-1 §3.2: the per-mailbox API-mode copy records (core, like email_messages).
   api_message_copies: 'received_at',
+  // Step ATP-2 §3.1: decoded QR symbols and incomplete images of a url round.
+  qr_code_findings: 'received_at',
 };
 
 /**
@@ -212,6 +214,8 @@ const TENANT_OWNED = [
   'url_scan_results',
   'url_rewrites',
   'url_dynamic_inspections',
+  // Step ATP-2 §3.1.
+  'qr_code_findings',
   'url_click_events',
   // Step 4.4 §3.
   'bec_scan_results',
@@ -384,17 +388,17 @@ const TENANT_OWNED = [
 const ALL_TABLES = [...NOT_TENANT_OWNED, ...TENANT_OWNED];
 
 describe('MySQL schema', () => {
-  it('has exactly the 200 data-model tables plus _prisma_migrations', async () => {
+  it('has exactly the 201 data-model tables plus _prisma_migrations', async () => {
     const rows = await prisma.$queryRaw<{ name: string }[]>`
       SELECT TABLE_NAME AS name FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
-    expect(ALL_TABLES).toHaveLength(200);
-    expect(new Set(ALL_TABLES).size).toBe(200);
+    expect(ALL_TABLES).toHaveLength(201);
+    expect(new Set(ALL_TABLES).size).toBe(201);
     expect(rows.map((r) => r.name).sort()).toEqual([...ALL_TABLES, '_prisma_migrations'].sort());
   });
 
-  it('partitions the 42 high-volume tables by RANGE COLUMNS with a pmax partition', async () => {
-    expect(Object.keys(PARTITIONED)).toHaveLength(42);
+  it('partitions the 43 high-volume tables by RANGE COLUMNS with a pmax partition', async () => {
+    expect(Object.keys(PARTITIONED)).toHaveLength(43);
     const rows = await prisma.$queryRaw<
       { tableName: string; method: string; expression: string; partitionName: string }[]
     >`
@@ -2383,6 +2387,66 @@ describe('URL protection schema (step 4.3, docs/plan/steps/11-url-protection.md 
     expect(await indexSets('url_scan_results')).toEqual(
       expect.arrayContaining(['message_id,received_at', 'organization_id,url_sha256']),
     );
+  });
+
+  it('has qr_code_findings (step ATP-2 §3.1, QR10): metadata only, idempotent per (scan, image, symbol)', async () => {
+    const table = 'qr_code_findings';
+    const cols = await columns([table]);
+    const expected: Record<string, [string, 'YES' | 'NO']> = {
+      id: ['bigint unsigned', 'NO'],
+      received_at: ['datetime(3)', 'NO'],
+      message_id: ['bigint unsigned', 'NO'],
+      organization_id: ['bigint unsigned', 'NO'],
+      scan_id: ['bigint unsigned', 'NO'],
+      image_index: ['smallint unsigned', 'NO'],
+      symbol_index: ['tinyint unsigned', 'NO'],
+      image_origin: ["enum('inline_image','attachment_image','html_data_image')", 'NO'],
+      part_index: ['smallint unsigned', 'YES'],
+      image_sha256: ['char(64)', 'YES'],
+      image_type: ['varchar(8)', 'NO'],
+      size_bytes: ['int unsigned', 'NO'],
+      width: ['int unsigned', 'YES'],
+      height: ['int unsigned', 'YES'],
+      frame_count: ['smallint unsigned', 'YES'],
+      status: ["enum('decoded','limit','error')", 'NO'],
+      limit_code: ['varchar(32)', 'YES'],
+      error_code: ['varchar(32)', 'YES'],
+      symbology: ['varchar(16)', 'YES'],
+      payload_kind: [
+        "enum('url','text','wifi','tel','sms','email','contact','geo','other')",
+        'YES',
+      ],
+      payload_length: ['smallint unsigned', 'YES'],
+      payload_truncated: ['tinyint(1)', 'NO'],
+      payload_sha256: ['char(64)', 'YES'],
+      url_seq: ['smallint unsigned', 'YES'],
+      decoder_version: ['varchar(48)', 'NO'],
+      duration_ms: ['int unsigned', 'NO'],
+      created_at: ['datetime(3)', 'NO'],
+    };
+    expect([...cols.keys()].map((k) => k.split('.')[1]!).sort()).toEqual(
+      Object.keys(expected).sort(),
+    );
+    for (const [name, [type, nullable]] of Object.entries(expected)) {
+      expect(cols.get(`${table}.${name}`), name).toMatchObject({ columnType: type, nullable });
+    }
+    expect(cols.get(`${table}.payload_truncated`)?.columnDefault).toBe('0');
+    const names = [...cols.keys()].map((k) => k.split('.')[1]!);
+    for (const forbidden of [...CONTENT_COLUMNS, 'payload', 'payload_text', 'image', 'bytes']) {
+      expect(names, forbidden).not.toContain(forbidden);
+    }
+    expect(await uniqueSets(table)).toEqual(
+      ['id,received_at', 'scan_id,image_index,symbol_index,received_at'].sort(),
+    );
+    expect(await indexSets(table)).toEqual(
+      expect.arrayContaining(['message_id,received_at', 'organization_id,received_at']),
+    );
+    const fks = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT COUNT(*) AS n FROM information_schema.KEY_COLUMN_USAGE
+      WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL
+        AND (TABLE_NAME = ${table} OR REFERENCED_TABLE_NAME = ${table})`;
+    expect(Number(fks[0]!.n)).toBe(0);
+    expect(PARTITIONED[table]).toBe('received_at');
   });
 
   it('has url_rewrites: one row per round with an S3 reference or a skip reason (U11)', async () => {
@@ -8326,7 +8390,8 @@ describe('step API-3 API-mode clawback and report schema (37-api-mode-clawback-r
     );
     // No backfill: nothing is a report mailbox or has a clawback before API-3 writers run, and
     // the partition registry is unchanged (no new partitioned table).
-    expect(Object.keys(PARTITIONED)).toHaveLength(42);
+    // Step ATP-2 added qr_code_findings later (43).
+    expect(Object.keys(PARTITIONED)).toHaveLength(43);
   });
 
   it('dedupes signals and targets, cascades targets, enforces RESTRICT and the §3.4 purge order', async () => {
@@ -8636,7 +8701,8 @@ describe('step API-4 API-mode parity and onboarding schema (38-api-mode-parity-o
     ]);
     expect(PARTITIONED[table]).toBeUndefined();
     // No new partitioned table (§3.2).
-    expect(Object.keys(PARTITIONED)).toHaveLength(42);
+    // Step ATP-2 added qr_code_findings later (43).
+    expect(Object.keys(PARTITIONED)).toHaveLength(43);
   });
 
   it('adds the §3.1 columns, appended enum values and indexes to existing tables', async () => {
@@ -9165,7 +9231,8 @@ describe('step ATP-1 threat intelligence schema (39-atp-threat-intelligence.md �
     expect(platform.generation).toBeGreaterThanOrEqual(1n);
     expect(PARTITIONED[table]).toBeUndefined();
     // No new partitioned table (§3).
-    expect(Object.keys(PARTITIONED)).toHaveLength(42);
+    // Step ATP-2 added qr_code_findings later (43).
+    expect(Object.keys(PARTITIONED)).toHaveLength(43);
   });
 
   it('evolves threat_indicators and malware_signatures (§3.2, §3.3): columns, cidr, keys, indexes', async () => {

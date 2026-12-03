@@ -235,6 +235,36 @@ describe('extractMessageUrls', () => {
     expect(body?.flags).not.toContain('url.in_attachment');
   });
 
+  it('ATP-2: qr parts are source qr with url.from_qr, never in a body, never rewritable', () => {
+    const result = extractMessageUrls([
+      { kind: 'text', origin: 'body', content: 'see http://both.test/x' },
+      { kind: 'qr', origin: 'body', content: 'http://inline-qr.test/a\nhttp://both.test/x' },
+      { kind: 'qr', origin: 'attachment', content: 'https://att-qr.test/' },
+    ]);
+    const inline = result.urls.find((u) => u.url.host === 'inline-qr.test');
+    const both = result.urls.find((u) => u.url.host === 'both.test');
+    const att = result.urls.find((u) => u.url.host === 'att-qr.test');
+    expect(inline).toMatchObject({ sources: { qr: 1 }, attachmentOnly: true });
+    expect(inline?.flags).toEqual(['url.from_qr']);
+    expect(both).toMatchObject({ sources: { text: 1, qr: 1 }, attachmentOnly: false });
+    expect(both?.flags).toEqual(['url.from_qr']);
+    expect(att).toMatchObject({ sources: { qr: 1 }, attachmentOnly: true });
+    expect(att?.flags).toEqual(['url.from_qr', 'url.in_attachment']);
+    expect(result.sourceCounts).toEqual({ text: 1, qr: 3 });
+  });
+
+  it('ATP-2: a QR URL also in an attachment part gets url.in_attachment', () => {
+    const result = extractMessageUrls([
+      { kind: 'qr', origin: 'body', content: 'http://x.test/' },
+      { kind: 'text', origin: 'attachment', content: 'http://x.test/' },
+    ]);
+    expect(result.urls[0]).toMatchObject({
+      sources: { qr: 1, attachment: 1 },
+      attachmentOnly: true,
+      flags: ['url.from_qr', 'url.in_attachment'],
+    });
+  });
+
   it('applies the unique-URL bound and the occurrence bound across parts', () => {
     const many = Array.from({ length: 10 }, (_, i) => `http://u${i}.test/`).join(' ');
     const limited = extractMessageUrls([{ kind: 'text', origin: 'body', content: many }], {

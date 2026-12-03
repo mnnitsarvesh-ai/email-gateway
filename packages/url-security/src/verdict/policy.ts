@@ -62,10 +62,16 @@ export interface FetchCandidate {
    * answers; 0 = none. Used for selection and ordering ("then by risk").
    */
   risk: number;
+  /**
+   * At least one occurrence was decoded from a QR code (step ATP-2 QR7, ATP2-4): eligible in
+   * every mode but `off` and ordered after shorteners, before risk (no click-time check exists
+   * for a phone scan). Never added to `required`.
+   */
+  fromQr: boolean;
 }
 
 export interface FetchSelection {
-  /** Seqs to fetch, in fetch order (shorteners first, then by risk, then seq). */
+  /** Seqs to fetch, in fetch order (shorteners first, then QR URLs, then by risk, then seq). */
   fetch: number[];
   /** Selected but over URL_FETCH_MAX_PER_MESSAGE (`url.fetch_skipped_limit`). */
   skippedLimit: number[];
@@ -75,7 +81,8 @@ export interface FetchSelection {
 
 /**
  * `scanTimeFetch` selection: `off` none; `shorteners`; `suspicious` = shorteners plus URLs with a
- * static risk signal or a non-clear reputation answer; `all`. Truncated URLs are never fetched.
+ * static risk signal or a non-clear reputation answer; `all`. QR URLs (ATP-2) are added in every
+ * mode but `off`. Truncated URLs are never fetched.
  * Shorteners are always "required" (their destination is unknown until resolved), also in `off`
  * mode: an unresolved shortener is `unknown` at scan time and is resolved at click time.
  */
@@ -91,15 +98,19 @@ export function selectScanTimeFetch(
       case 'off':
         return false;
       case 'shorteners':
-        return c.shortened;
+        return c.shortened || c.fromQr;
       case 'suspicious':
-        return c.shortened || c.risk > 0;
+        return c.shortened || c.fromQr || c.risk > 0;
       case 'all':
         return true;
     }
   });
   const ordered = [...eligible].sort(
-    (a, b) => Number(b.shortened) - Number(a.shortened) || b.risk - a.risk || a.seq - b.seq,
+    (a, b) =>
+      Number(b.shortened) - Number(a.shortened) ||
+      Number(b.fromQr) - Number(a.fromQr) ||
+      b.risk - a.risk ||
+      a.seq - b.seq,
   );
   return {
     fetch: ordered.slice(0, maxPerMessage).map((c) => c.seq),

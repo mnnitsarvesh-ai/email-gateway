@@ -29,6 +29,7 @@ import {
   DlpEngineHealth,
   DlpExtractorHealth,
   InspectorHealth,
+  QrDecoderHealth,
   SandboxBucketHealth,
   ScannerBrokerHealth,
   ScanningModule,
@@ -73,7 +74,11 @@ export class AppModule {
     // Step 4.2 A12: clamd PING and the inspector pool on replicas running the attachment engine.
     if (scanning && runsAttachmentConsumer(config)) indicators.push(ClamavHealth, InspectorHealth);
     // Step 4.3 U3: Redis (URL cache) and the DNS resolver on replicas running the url engine.
-    if (scanning && runsUrlConsumer(config)) indicators.push(UrlEngineHealth);
+    if (scanning && runsUrlConsumer(config)) {
+      indicators.push(UrlEngineHealth);
+      // Step ATP-2 QR3: the QR decoder pool when QR decoding is switched on.
+      if (config.QR_DECODE_ENABLED) indicators.push(QrDecoderHealth);
+    }
     // Step 4.4 B16: the packaged model and lexicons on replicas running the bec engine.
     if (scanning && runsBecConsumer(config)) indicators.push(BecEngineHealth);
     // Step 4.5 D22: the dlp engine and its extractor pool on replicas running the dlp engine.

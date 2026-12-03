@@ -12,10 +12,16 @@ import {
   type UrlSource,
 } from './types';
 
-/** One input part of a message (U4 sources: stored bodies and small text/html attachments). */
+/**
+ * One input part of a message (U4 sources: stored bodies and small text/html attachments; ATP-2
+ * QR7: `qr` parts carry the URL candidates decoded from one QR symbol, newline separated).
+ */
 export interface ExtractionPart {
-  kind: 'text' | 'html';
-  /** `body` (stored text/html body) or `attachment` (never rewritten, `url.in_attachment`). */
+  kind: 'text' | 'html' | 'qr';
+  /**
+   * `body` (stored text/html body; for `qr`: an inline image or an HTML `data:` image) or
+   * `attachment` (never rewritten, `url.in_attachment`; for `qr`: an attachment-disposition image).
+   */
   origin: 'body' | 'attachment';
   content: string;
   /** The part's charset had to be guessed (`url.charset_guess`). */
@@ -29,7 +35,11 @@ export interface ExtractedUrl {
   /** Extraction + normalization codes, sorted, unique. */
   flags: string[];
   occurrences: number;
-  /** Found only in attachments (informational `url.in_attachment`; never rewritten). */
+  /**
+   * Not found in a body part (never rewritten). Such a URL carries the informational
+   * `url.in_attachment` only when at least one occurrence comes from an `attachment`-origin part
+   * (a URL found only in an inline QR image does not).
+   */
   attachmentOnly: boolean;
 }
 
@@ -88,6 +98,11 @@ function extractPart(part: ExtractionPart, limits: ExtractionLimits): PartExtrac
     : extractFromText(part.content, limits);
 }
 
+function occurrenceSource(part: ExtractionPart, occurrence: UrlOccurrence): UrlSource {
+  if (part.kind === 'qr') return 'qr';
+  return part.origin === 'attachment' ? 'attachment' : occurrence.source;
+}
+
 /**
  * Extracts and normalizes the URLs of a message's parts: unique by identity hash, first-seen
  * order, sources counted, codes merged. Occurrences beyond `maxOccurrences` (over all parts) and
@@ -97,7 +112,7 @@ export function extractMessageUrls(
   parts: readonly ExtractionPart[],
   limits: CollectLimits = DEFAULT_COLLECT_LIMITS,
 ): MessageExtraction {
-  const byHash = new Map<string, ExtractedUrl & { inBody: boolean }>();
+  const byHash = new Map<string, ExtractedUrl & { inBody: boolean; inAttachment: boolean }>();
   const messageCodes: Partial<Record<MessageCode, number>> = {};
   const sourceCounts: Partial<Record<UrlSource, number>> = {};
   let limitHit = false;
@@ -118,7 +133,7 @@ export function extractMessageUrls(
       if (code !== 'limit.url_count') addCode(code, n);
     }
     for (const occurrence of extraction.occurrences) {
-      const source: UrlSource = part.origin === 'attachment' ? 'attachment' : occurrence.source;
+      const source = occurrenceSource(part, occurrence);
       sourceCounts[source] = (sourceCounts[source] ?? 0) + 1;
       const result = normalizeUrl(occurrence.candidate, { maxLength: limits.maxLength });
       if (!result.ok) {
@@ -127,6 +142,7 @@ export function extractMessageUrls(
       }
       const flags = new Set<string>([...occurrence.flags, ...result.url.flags]);
       if (part.charsetGuess) flags.add('url.charset_guess' satisfies ExtractionFlag);
+      if (part.kind === 'qr') flags.add('url.from_qr' satisfies ExtractionFlag);
       if (anchorTextMismatch(occurrence.anchorText, result.url)) flags.add('url.text_mismatch');
       let entry = byHash.get(result.url.sha256);
       if (!entry) {
@@ -141,22 +157,26 @@ export function extractMessageUrls(
           occurrences: 0,
           attachmentOnly: true,
           inBody: false,
+          inAttachment: false,
         };
         byHash.set(result.url.sha256, entry);
       }
       entry.sources[source] = (entry.sources[source] ?? 0) + 1;
       entry.occurrences += 1;
-      if (part.origin === 'body') entry.inBody = true;
+      // A QR part never counts as a body occurrence: its URL is not in the text, never rewritten.
+      if (part.origin === 'body' && part.kind !== 'qr') entry.inBody = true;
+      if (part.origin === 'attachment') entry.inAttachment = true;
       entry.flags = [...new Set([...entry.flags, ...flags])].sort();
     }
   }
   if (limitHit) messageCodes['limit.url_count'] = 1;
 
-  const urls: ExtractedUrl[] = [...byHash.values()].map(({ inBody, ...entry }) => {
+  const urls: ExtractedUrl[] = [...byHash.values()].map(({ inBody, inAttachment, ...entry }) => {
     const attachmentOnly = !inBody;
-    const flags = attachmentOnly
-      ? [...new Set([...entry.flags, 'url.in_attachment'])].sort()
-      : entry.flags;
+    const flags =
+      attachmentOnly && inAttachment
+        ? [...new Set([...entry.flags, 'url.in_attachment'])].sort()
+        : entry.flags;
     return { ...entry, attachmentOnly, flags };
   });
   return { urls, messageCodes, limitHit, sourceCounts };

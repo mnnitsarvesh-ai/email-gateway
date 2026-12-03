@@ -49,10 +49,10 @@ port is 3020.
 
 ## Roles (step 4.1 S1)
 
-| Role | Flag                                    | Broker user (URL)                               | Consumes                                                                                                                                                                                                                 | Readiness                                                                                                                         |
-| ---- | --------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| MIME | `MIME_INGESTION_ENABLED` (default true) | `eg-email-worker` (`RABBITMQ_EMAIL_WORKER_URL`) | `email.received`                                                                                                                                                                                                         | `rabbitmq`                                                                                                                        |
-| Scan | `SCAN_ENABLED` (default true)           | `eg-scanner` (`RABBITMQ_SCANNER_URL`)           | `scan.spam`, `scan.attachment`, `scan.url` + `scan.url.results`, `scan.bec`, `scan.dlp` (one queue per engine, `SCAN_CONSUMERS`); with `SANDBOX_ENABLED`: `scan.sandbox.submissions` + `scan.sandbox.results` (step 4.6) | `rabbitmq-scanner`, `clamav`, `attachment-inspector`, `url-engine`, `bec-engine`, `dlp-engine`, `dlp-extractor`, `sandbox-bucket` |
+| Role | Flag                                    | Broker user (URL)                               | Consumes                                                                                                                                                                                                                 | Readiness                                                                                                                                       |
+| ---- | --------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| MIME | `MIME_INGESTION_ENABLED` (default true) | `eg-email-worker` (`RABBITMQ_EMAIL_WORKER_URL`) | `email.received`                                                                                                                                                                                                         | `rabbitmq`                                                                                                                                      |
+| Scan | `SCAN_ENABLED` (default true)           | `eg-scanner` (`RABBITMQ_SCANNER_URL`)           | `scan.spam`, `scan.attachment`, `scan.url` + `scan.url.results`, `scan.bec`, `scan.dlp` (one queue per engine, `SCAN_CONSUMERS`); with `SANDBOX_ENABLED`: `scan.sandbox.submissions` + `scan.sandbox.results` (step 4.6) | `rabbitmq-scanner`, `clamav`, `attachment-inspector`, `url-engine`, `qr-decoder`, `bec-engine`, `dlp-engine`, `dlp-extractor`, `sandbox-bucket` |
 
 Locally (Compose, host) one process runs both roles. Production runs two Deployments of the same
 image (`infrastructure/kubernetes/base/email-worker.yaml`): `email-worker` (`SCAN_ENABLED=false`)
@@ -312,6 +312,35 @@ ranges only) and `URL_FETCH_TEST_DIAL_MAP` are refused unless APP_ENV is `local`
 package integration `integration/url-*.test.ts` against the real writer, MinIO, Redis, RabbitMQ,
 dns-sink and url-test (host-run with `URL_FETCH_TEST_DIAL_MAP`; `docker compose --profile smtp-test
 up -d test-pki dns-sink url-test`).
+
+### QR-code decoding (step ATP-2)
+
+Design [docs/plan/steps/42-atp-qr-code-phishing.md](../../docs/plan/steps/42-atp-qr-code-phishing.md),
+[ADR-0113](../../docs/architecture/adr/0113-qr-code-decoding-in-the-url-engine.md), contracts §43.
+Inside the url engine round, after the bodies and extra parts are read and before the extraction,
+`QrScanner` (`src/scanning/engines/url/qr/qr-scanner.ts`) decodes the QR codes of the message's
+images: image attachment rows (inline first, then attachments, by part index) and the HTML body's
+`data:image/*;base64` URIs (`collectDataImages`, url-security). Duplicates by SHA-256 are decoded
+once, images below `QR_MIN_IMAGE_DIMENSION` on both sides are skipped, WebP/TIFF/SVG/HEIC are
+counted `unsupported`; bytes are read through the engine's `PartSource` (org prefix, size and
+SHA-256 verified). Decoding runs in a third instance of the child pool, `QrDecoderPool`
+(`qr/decoder/`: `child.ts` loads zxing-wasm 3.1.7 from the package's `zxing_reader.wasm` before its
+handshake `{ kind: 'qr-decoder', decoderVersion }`; `probe.ts` reads type, dimensions and frames
+from the header; `result.ts` validates every reply strictly), with the DLP extractor's isolation.
+Payloads are classified (`classifyQrPayload`, url-security) and their URLs become extraction parts
+of kind `qr` (source `qr`, `url.from_qr`; fetched at scan time unless the mode is `off`; never
+rewritten). The engine adds `qr.decode_incomplete` (any limit or crash, capped symbols, a truncated
+payload: outcome at least `unknown`,
+never skipped) and `qr.url_threat` (a QR URL ended suspicious/malicious), writes
+`qr_code_findings` in the finalize transaction (`ScanRepository.insertUrlRows`, `url_seq` checked
+against the read-back `message_urls`, `skipDuplicates`) and the round summary
+`scan_engine_results.evidence.qr`. Readiness `qr-decoder`; metrics `scan_qr_*` and
+`qr_decoder_*` (`qr-metrics.ts`). Configuration `QR_*` (`src/scanning/qr-config.ts`,
+`.env.example`): `QR_DECODE_ENABLED=false` switches it off (no pool, `evidence.qr.enabled: false`);
+`QR_DECODER_RLIMITS=required` needs `prlimit` (Compose sets it; a macOS host uses `best_effort`,
+refused in production). Tests: `src/scanning/engines/url/qr/**/*.test.ts` (the pool test runs the
+real child), `src/scanning/qr-config.test.ts`, the QR cases of `url.engine.test.ts`, and
+`integration/qr-scan.test.ts` (the other url suites run with `QR_DECODE_ENABLED=false`).
 
 ## BEC engine and stage-2 engines (step 4.4)
 

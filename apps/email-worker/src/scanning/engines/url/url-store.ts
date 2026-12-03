@@ -73,6 +73,8 @@ export interface UrlAttachmentRow {
   sizeBytes: number;
   sha256: string;
   objectKey: string | null;
+  /** `inline` / `attachment` (step 3.1 M9; NULL = not stated): orders QR images (ATP-2 QR5). */
+  disposition: 'inline' | 'attachment' | null;
 }
 
 export interface StoredUrlRow {
@@ -284,6 +286,7 @@ export class PrismaUrlStore implements UrlStore {
         sizeBytes: true,
         sha256: true,
         objectKey: true,
+        disposition: true,
       },
     });
     let previous = -1;
@@ -307,6 +310,7 @@ export class PrismaUrlStore implements UrlStore {
       sizeBytes: r.sizeBytes,
       sha256: r.sha256,
       objectKey: r.objectKey,
+      disposition: r.disposition,
     }));
   }
 

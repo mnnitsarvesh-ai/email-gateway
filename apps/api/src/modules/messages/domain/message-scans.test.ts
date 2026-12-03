@@ -6,6 +6,7 @@ import type {
   AuthResultRow,
   EngineResultRow,
   MessageUrlRow,
+  QrFindingRow,
   ScanRoundRow,
   UrlInspectionRow,
   UrlResultRow,
@@ -16,13 +17,17 @@ import {
   decodeScanCursor,
   encodeScanCursor,
   engineOf,
+  qrFindingOf,
+  qrOf,
   rewriteOf,
   roundOf,
   stringArray,
   symbolsOf,
+  sourcesOf,
   type UrlInputs,
   urlsOf,
 } from './message-scans';
+import { QrScanViewSchema, ScanEngineResultSchema } from '../dto/message-scans.schemas';
 
 const at = (s: number) => new Date(Date.UTC(2026, 10, 5, 8, 0, s));
 
@@ -603,5 +608,163 @@ describe('url results (step 4.3 U16)', () => {
     expect(urlEntry.urls).toHaveLength(1);
     expect(urlEntry.rewrite).toBeNull();
     expect(round.engines.find((e) => e.engine === 'rspamd')).not.toHaveProperty('urls');
+  });
+
+  describe('QR codes (step ATP-2 QR14)', () => {
+    const qrEvidence = {
+      v: 1,
+      enabled: true,
+      images: 3,
+      decoded: 1,
+      noCode: 0,
+      tooSmall: 1,
+      unsupported: 0,
+      invalid: 0,
+      incomplete: 1,
+      duplicates: 0,
+      skipped: 0,
+      symbols: 1,
+      limits: ['limit.pixels'],
+    };
+    const finding = (overrides: Partial<QrFindingRow> = {}): QrFindingRow => ({
+      scanId: 5n,
+      imageIndex: 0,
+      symbolIndex: 0,
+      imageOrigin: 'inline_image',
+      partIndex: 2,
+      imageType: 'png',
+      width: 180,
+      height: 180,
+      frameCount: 1,
+      status: 'decoded',
+      limitCode: null,
+      errorCode: null,
+      symbology: 'qr',
+      payloadKind: 'url',
+      payloadLength: 42,
+      payloadTruncated: false,
+      urlSeq: 0,
+      ...overrides,
+    });
+    const limited = finding({
+      imageIndex: 1,
+      imageOrigin: 'attachment_image',
+      partIndex: 3,
+      width: 9000,
+      height: 9000,
+      frameCount: null,
+      status: 'limit',
+      limitCode: 'limit.pixels',
+      symbology: null,
+      payloadKind: null,
+      payloadLength: null,
+      urlSeq: null,
+    });
+    const urlFinal = (evidence: unknown) =>
+      row({
+        scanId: 5n,
+        engine: 'url',
+        outcome: 'unknown',
+        reasonCodes: ['qr.decode_incomplete'],
+        errorCode: null,
+        isFinal: true,
+        evidence: evidence as EngineResultRow['evidence'],
+      });
+
+    it('maps a finding row to the whitelisted view (renamed columns)', () => {
+      expect(qrFindingOf(limited)).toEqual({
+        imageIndex: 1,
+        symbolIndex: 0,
+        origin: 'attachment_image',
+        partIndex: 3,
+        imageType: 'png',
+        width: 9000,
+        height: 9000,
+        frames: null,
+        status: 'limit',
+        limit: 'limit.pixels',
+        error: null,
+        symbology: null,
+        payloadKind: null,
+        payloadLength: null,
+        payloadTruncated: false,
+        urlSeq: null,
+      });
+      expect(qrFindingOf(finding({ limitCode: 'limit.unknown' }))).toBeNull();
+      expect(qrFindingOf(finding({ imageType: 'webp' }))).toBeNull();
+    });
+
+    it('builds the summary without the version and the round findings by image and symbol', () => {
+      const view = qrOf(
+        5n,
+        urlFinal({ signals: [], qr: qrEvidence }),
+        inputs({
+          qrFindings: [
+            limited,
+            finding({ scanId: 6n }),
+            finding({ payloadKind: 'nonsense' as QrFindingRow['payloadKind'] }),
+            finding({ symbolIndex: 1, urlSeq: null, payloadKind: 'wifi' }),
+            finding(),
+          ],
+        }),
+      );
+      expect(view).toEqual({
+        enabled: true,
+        images: 3,
+        decoded: 1,
+        noCode: 0,
+        tooSmall: 1,
+        unsupported: 0,
+        invalid: 0,
+        incomplete: 1,
+        duplicates: 0,
+        skipped: 0,
+        symbols: 1,
+        limits: ['limit.pixels'],
+        findings: [
+          expect.objectContaining({ imageIndex: 0, symbolIndex: 0, urlSeq: 0 }),
+          expect.objectContaining({ imageIndex: 0, symbolIndex: 1, payloadKind: 'wifi' }),
+          expect.objectContaining({ imageIndex: 1, status: 'limit', limit: 'limit.pixels' }),
+        ],
+      });
+      expect(QrScanViewSchema.safeParse(view).success).toBe(true);
+      expect(JSON.stringify(view)).not.toMatch(/sha256|decoderVersion|durationMs|"v":/);
+    });
+
+    it('is null without a final row or a valid evidence.qr (rounds before ATP-2)', () => {
+      expect(qrOf(5n, null, inputs({ qrFindings: [finding()] }))).toBeNull();
+      expect(qrOf(5n, urlFinal({ signals: [] }), inputs())).toBeNull();
+      expect(qrOf(5n, urlFinal(null), inputs())).toBeNull();
+      expect(qrOf(5n, urlFinal({ qr: { ...qrEvidence, images: -1 } }), inputs())).toBeNull();
+      expect(qrOf(5n, urlFinal({ qr: { ...qrEvidence, extra: 1 } }), inputs())).toBeNull();
+    });
+
+    it('shows a disabled round with no findings', () => {
+      const view = qrOf(
+        5n,
+        urlFinal({ qr: { ...qrEvidence, enabled: false, images: 0, incomplete: 0, limits: [] } }),
+        inputs(),
+      );
+      expect(view).toMatchObject({ enabled: false, images: 0, findings: [] });
+    });
+
+    it('attaches qr to the url engine entry only and keeps the qr source', () => {
+      const round = roundOf(
+        scan(5n, 0),
+        [urlFinal({ signals: [], qr: qrEvidence }), row({ scanId: 5n })],
+        [],
+        undefined,
+        inputs({
+          urls: [messageUrl({ sources: { qr: 1, html_href: 1, bogus: 3 } })],
+          qrFindings: [finding()],
+        }),
+      );
+      const urlEntry = round.engines.find((e) => e.engine === 'url')!;
+      expect(urlEntry.qr?.findings).toHaveLength(1);
+      expect(urlEntry.urls![0]!.sources).toEqual({ qr: 1, html_href: 1 });
+      expect(ScanEngineResultSchema.safeParse(urlEntry).success).toBe(true);
+      expect(round.engines.find((e) => e.engine === 'rspamd')).not.toHaveProperty('qr');
+      expect(sourcesOf({ qr: 2 })).toEqual({ qr: 2 });
+    });
   });
 });

@@ -203,6 +203,14 @@ export function urlResultsOf(prisma: PrismaClient, message: MessageKey) {
   });
 }
 
+/** The url engine's QR-code findings of a message (`qr_code_findings`, step ATP-2 QR10). */
+export function qrFindingsOf(prisma: PrismaClient, message: MessageKey) {
+  return prisma.qrCodeFinding.findMany({
+    where: { messageId: message.id, receivedAt: message.receivedAt },
+    orderBy: [{ scanId: 'asc' }, { imageIndex: 'asc' }, { symbolIndex: 'asc' }],
+  });
+}
+
 export function urlRewritesOf(prisma: PrismaClient, message: MessageKey) {
   return prisma.urlRewrite.findMany({
     where: { messageId: message.id, receivedAt: message.receivedAt },

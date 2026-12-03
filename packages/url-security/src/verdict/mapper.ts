@@ -123,6 +123,7 @@ const R_FLAGS: readonly UrlReasonCode[] = [
   'url.trailing_dot',
   'url.in_attachment',
   'url.charset_guess',
+  'url.from_qr',
 ];
 
 const isMaliciousCategory = (category: string | null): boolean =>

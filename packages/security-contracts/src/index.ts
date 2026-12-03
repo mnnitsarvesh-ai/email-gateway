@@ -32,6 +32,7 @@ export * from './settings';
 export * from './file-types';
 export * from './attachment';
 export * from './url';
+export * from './qr';
 export * from './bec';
 export * from './dlp';
 export * from './sandbox';

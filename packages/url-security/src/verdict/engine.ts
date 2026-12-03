@@ -31,7 +31,11 @@ export interface EngineAggregationInput {
    */
   contentComplete: boolean;
   urls: ReadonlyArray<{ seq: number; verdict: UrlVerdict; reasonCodes: readonly string[] }>;
-  /** Message codes with counts (extraction). */
+  /**
+   * Message codes with counts (extraction), plus the QR codes of step ATP-2 QR8:
+   * `qr.decode_incomplete` (verdict at least `unknown`, never the U0 skip) and `qr.url_threat`
+   * (code only: the QR URL's own codes already raise the verdict).
+   */
   messageCodes: Readonly<Partial<Record<string, number>>>;
 }
 
@@ -53,8 +57,18 @@ export function aggregateUrlEngine(input: EngineAggregationInput): EngineAggrega
     (code) => (input.messageCodes[code] ?? 0) > 0,
   );
 
-  // U0: complete extraction, zero http(s) URLs and zero dangerous-scheme links.
-  if (input.contentComplete && input.urls.length === 0 && !scriptLike && dangerous.length === 0) {
+  const qrIncomplete = (input.messageCodes['qr.decode_incomplete'] ?? 0) > 0;
+  const qrThreat = (input.messageCodes['qr.url_threat'] ?? 0) > 0;
+
+  // U0: complete extraction, zero http(s) URLs, zero dangerous-scheme links and (ATP-2 QR8)
+  // every image fully decoded.
+  if (
+    input.contentComplete &&
+    input.urls.length === 0 &&
+    !scriptLike &&
+    dangerous.length === 0 &&
+    !qrIncomplete
+  ) {
     return { outcome: 'skipped', reasonCodes: ['url.none'], signals: [] };
   }
 
@@ -77,6 +91,11 @@ export function aggregateUrlEngine(input: EngineAggregationInput): EngineAggrega
     codes.add('url.content_incomplete');
     verdicts.push('suspicious');
   }
+  if (qrIncomplete) {
+    codes.add('qr.decode_incomplete');
+    verdicts.push('unknown');
+  }
+  if (qrThreat) codes.add('qr.url_threat');
   let outcome = mostSevereVerdict(verdicts) ?? 'unknown';
   // clean.no_findings stays only when the engine outcome is clean.
   if (outcome !== 'clean') codes.delete('clean.no_findings');

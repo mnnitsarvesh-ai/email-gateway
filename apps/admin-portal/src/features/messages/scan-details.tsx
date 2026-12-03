@@ -17,6 +17,7 @@ import { RouteGate } from '@/lib/auth/route-gate';
 import { formatBytes, formatDuration, formatNumber, humanize } from '@/lib/format';
 import { CodeList, CursorPager, DetailList, EnumBadge, Section, YesNo } from './controls';
 import { attachmentSearchHref, detailSectionHref, messageHref } from './links';
+import { hasQrSource, QrSourceBadge } from './qr';
 import {
   AUTH_RESULT_TONE,
   DISPOSITION_TONE,
@@ -773,6 +774,11 @@ export const URL_COLUMNS: DataTableColumn<UrlRow>[] = [
           />{' '}
           ({row.original.hostKind})
         </span>
+        {hasQrSource(row.original.sources) ? (
+          <span>
+            <QrSourceBadge />
+          </span>
+        ) : null}
       </div>
     ),
   },

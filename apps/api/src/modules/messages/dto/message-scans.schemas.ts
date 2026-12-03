@@ -26,6 +26,9 @@ import {
   SANDBOX_VERDICTS,
   SCAN_VERDICTS,
   sandboxReportViewSchema,
+  QR_LIMIT_CODES,
+  qrEvidenceSchema,
+  qrFindingViewSchema,
   urlResultSchema,
 } from '@email-gateway/security-contracts';
 import { policyEvaluationViewSchema } from '@email-gateway/policy-dsl';
@@ -324,6 +327,84 @@ export const UrlRewriteViewSchema = z.object({
 });
 export type UrlRewriteView = z.output<typeof UrlRewriteViewSchema>;
 
+/** Most QR findings of one round in the view (step ATP-2 QR14). */
+export const QR_MAX_VIEW_FINDINGS = 2_000;
+
+const qrSummary = qrEvidenceSchema.shape;
+
+/** One QR-code finding (`qr_code_findings`, step ATP-2 QR10/QR14): metadata only. */
+export const QrFindingViewSchema = z.object({
+  imageIndex: qrFindingViewSchema.shape.imageIndex.describe(
+    'Deterministic image order of the round (inline images, attachments, then HTML data images)',
+  ),
+  symbolIndex: qrFindingViewSchema.shape.symbolIndex.describe(
+    'Symbol order within the image; 0 for an image-level `limit` / `error` row',
+  ),
+  origin: qrFindingViewSchema.shape.origin.describe(
+    '`inline_image` / `attachment_image` (MIME part `partIndex`) or `html_data_image` (a ' +
+      '`data:` image embedded in the HTML body)',
+  ),
+  partIndex: qrFindingViewSchema.shape.partIndex.describe(
+    'MIME part index of the image; null for `html_data_image`',
+  ),
+  imageType: qrFindingViewSchema.shape.imageType.describe('Image type from the header'),
+  width: qrFindingViewSchema.shape.width.describe('Pixels; null when the header was not read'),
+  height: qrFindingViewSchema.shape.height.describe('Pixels; null when the header was not read'),
+  frames: qrFindingViewSchema.shape.frames.describe('Frame count (GIF); null when unknown'),
+  status: qrFindingViewSchema.shape.status.describe(
+    '`decoded` (one row per symbol), `limit` (a decode limit stopped the image) or `error` ' +
+      '(the decoder failed)',
+  ),
+  limit: qrFindingViewSchema.shape.limit.describe('The limit hit when status is `limit`'),
+  error: qrFindingViewSchema.shape.error.describe('The error code when status is `error`'),
+  symbology: qrFindingViewSchema.shape.symbology.describe(
+    '`qr`, `micro_qr` or `rmqr` (decoded rows)',
+  ),
+  payloadKind: qrFindingViewSchema.shape.payloadKind.describe(
+    'Classification of the payload (`url`, `text`, `wifi`, `tel`, …); the payload text is never ' +
+      'returned or stored (except URLs, as message URLs)',
+  ),
+  payloadLength: qrFindingViewSchema.shape.payloadLength.describe('Payload length in characters'),
+  payloadTruncated: qrFindingViewSchema.shape.payloadTruncated.describe(
+    'The payload exceeded the read limit (its URL is then not taken)',
+  ),
+  urlSeq: qrFindingViewSchema.shape.urlSeq.describe(
+    "`urlSeq` of the message URL the payload's (first) URL became; null when none",
+  ),
+});
+export type QrFindingView = z.output<typeof QrFindingViewSchema>;
+
+/** The QR-code section of the `url` engine entry (step ATP-2 QR11/QR14). */
+export const QrScanViewSchema = z.object({
+  enabled: qrSummary.enabled.describe(
+    'Whether QR decoding ran (false when the platform switched it off; all counts 0)',
+  ),
+  images: qrSummary.images.describe('Images found in the message (inline, attachment, HTML data)'),
+  decoded: qrSummary.decoded.describe('Images with at least one decoded QR code'),
+  noCode: qrSummary.noCode.describe('Images decoded without a QR code'),
+  tooSmall: qrSummary.tooSmall.describe('Images skipped as too small to hold a QR code'),
+  unsupported: qrSummary.unsupported.describe('Images of a type not decoded (WebP, TIFF, SVG, …)'),
+  invalid: qrSummary.invalid.describe('Corrupt images the decoder rejected'),
+  incomplete: qrSummary.incomplete.describe(
+    'Images not fully decoded (a limit or a decoder error); > 0 makes the round incomplete',
+  ),
+  duplicates: qrSummary.duplicates.describe('Images identical to an earlier one (decoded once)'),
+  skipped: qrSummary.skipped.describe('Images not read because of the per-message image limit'),
+  symbols: qrSummary.symbols.describe('QR codes decoded'),
+  limits: z
+    .array(z.enum(QR_LIMIT_CODES))
+    .max(QR_LIMIT_CODES.length)
+    .describe('Limits hit in the round (`limit.pixels`, `limit.images`, …)'),
+  findings: z
+    .array(QrFindingViewSchema)
+    .max(QR_MAX_VIEW_FINDINGS)
+    .describe(
+      'One entry per decoded QR code and per image stopped by a limit or an error, by image ' +
+        'and symbol (≤ 2000); never image bytes, payload text or hashes',
+    ),
+});
+export type QrScanView = z.output<typeof QrScanViewSchema>;
+
 const BecScore = z.number().int().min(0).max(100);
 
 /** One fired rule (B15) with its evidence entries (≤ 5; B6 allows several per rule). */
@@ -403,6 +484,12 @@ export const ScanEngineResultSchema = z.object({
   rewrite: UrlRewriteViewSchema.nullable()
     .optional()
     .describe("Engine `url` only: the round's link rewriting; null before the final result"),
+  qr: QrScanViewSchema.nullable()
+    .optional()
+    .describe(
+      'Engine url only (step ATP-2): QR codes decoded from images; null for rounds without QR ' +
+        'evidence',
+    ),
   bec: BecScanViewSchema.nullable()
     .optional()
     .describe(

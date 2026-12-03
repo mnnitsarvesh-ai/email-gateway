@@ -952,7 +952,17 @@ export class ScanRepository implements ScanStore {
         skipDuplicates: true,
       });
     }
-    const seqs = [...new Set([...rows.results, ...rows.inspections].map((r) => r.urlSeq))];
+    // Step ATP-2 QR10: QR rows that name a URL are verified against the same read-back.
+    const qrWithUrl = rows.qr.filter(
+      (r): r is typeof r & { urlSeq: number; urlSha256: string } =>
+        r.urlSeq !== null && r.urlSha256 !== null,
+    );
+    if (rows.qr.some((r) => (r.urlSeq === null) !== (r.urlSha256 === null))) {
+      throw new Error('qr_code_findings row names a URL seq without its hash');
+    }
+    const seqs = [
+      ...new Set([...rows.results, ...rows.inspections, ...qrWithUrl].map((r) => r.urlSeq)),
+    ];
     if (seqs.length > 0) {
       const stored = await tx.messageUrl.findMany({
         where: { ...scope, urlSeq: { in: seqs } },
@@ -965,7 +975,7 @@ export class ScanRepository implements ScanStore {
         }
         bySeq.set(row.urlSeq, row.urlSha256);
       }
-      for (const r of [...rows.results, ...rows.inspections]) {
+      for (const r of [...rows.results, ...rows.inspections, ...qrWithUrl]) {
         if (bySeq.get(r.urlSeq) !== r.urlSha256) {
           throw new Error('message_urls seq does not name the scanned URL');
         }
@@ -995,6 +1005,37 @@ export class ScanRepository implements ScanStore {
           dynamicRequested: r.dynamicRequested,
           fetchCache: r.fetchCache,
           durationMs: Math.max(0, Math.round(r.durationMs)),
+        })),
+        skipDuplicates: true,
+      });
+    }
+    if (rows.qr.length > 0) {
+      // Unique per (scan, image, symbol, received_at): a redelivery writes nothing twice.
+      await tx.qrCodeFinding.createMany({
+        data: rows.qr.map((q) => ({
+          ...scope,
+          scanId: scan.scanId,
+          imageIndex: q.imageIndex,
+          symbolIndex: q.symbolIndex,
+          imageOrigin: q.imageOrigin,
+          partIndex: q.partIndex,
+          imageSha256: q.imageSha256,
+          imageType: q.imageType,
+          sizeBytes: Math.min(4_294_967_295, Math.max(0, Math.round(q.sizeBytes))),
+          width: q.width,
+          height: q.height,
+          frameCount: q.frameCount,
+          status: q.status,
+          limitCode: q.limitCode,
+          errorCode: q.errorCode,
+          symbology: q.symbology,
+          payloadKind: q.payloadKind,
+          payloadLength: q.payloadLength,
+          payloadTruncated: q.payloadTruncated,
+          payloadSha256: q.payloadSha256,
+          urlSeq: q.urlSeq,
+          decoderVersion: q.decoderVersion,
+          durationMs: Math.min(4_294_967_295, Math.max(0, Math.round(q.durationMs))),
         })),
         skipDuplicates: true,
       });

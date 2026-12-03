@@ -113,16 +113,18 @@ describe('url-map/2 codes', () => {
     expect(new Set(URL_MAPPER_CODES).size).toBe(URL_MAPPER_CODES.length);
     expect(URL_MAPPER_CODES[0]).toBe('url.feed_malicious');
     expect(URL_MAPPER_CODES).toContain('clean.no_findings');
-    expect(URL_MAPPER_CODES.slice(-7, -1)).toEqual([
+    expect(URL_MAPPER_CODES.slice(-9, -2)).toEqual([
       'url.none',
       'url.content_incomplete',
       'url.script_scheme',
       'url.data_uri',
       'url.unsafe_scheme',
       'limit.url_count',
+      'url.invalid',
     ]);
-    expect(URL_MAPPER_CODES.at(-1)).toBe('url.invalid');
-    expect(URL_MAPPER_CODES).toHaveLength(63);
+    // ATP-2 QR8: additive engine-level codes after the url-map/2 list.
+    expect(URL_MAPPER_CODES.slice(-2)).toEqual(['qr.decode_incomplete', 'qr.url_threat']);
+    expect(URL_MAPPER_CODES).toHaveLength(66);
     for (const code of URL_MAPPER_CODES) expect(code).toMatch(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/);
   });
 
@@ -134,6 +136,9 @@ describe('url-map/2 codes', () => {
     expect(URL_CODE_EFFECTS['url.tenant_indicator_malicious']).toBe('malicious');
     expect(URL_CODE_EFFECTS['url.tenant_indicator_suspicious']).toBe('suspicious');
     expect(URL_CODE_EFFECTS['url.intel_low_confidence']).toBe('none');
+    expect(URL_CODE_EFFECTS['url.from_qr']).toBe('none');
+    expect(URL_CODE_EFFECTS['qr.decode_incomplete']).toBe('unknown');
+    expect(URL_CODE_EFFECTS['qr.url_threat']).toBe('none');
   });
 
   it('orders codes by severity, then name', () => {
@@ -657,6 +662,14 @@ describe('mapUrlVerdict rules', () => {
     ]);
   });
 
+  it('ATP-2: url.from_qr propagates like url.in_attachment and never raises the verdict', () => {
+    const result = map({ flags: ['url.from_qr'] });
+    expect(result.verdict).toBe('clean');
+    expect(result.reasonCodes).toEqual(['clean.no_findings', 'url.from_qr']);
+    const risky = map({ flags: ['url.from_qr', 'url.userinfo'] });
+    expect(risky).toEqual({ verdict: 'suspicious', reasonCodes: ['url.userinfo', 'url.from_qr'] });
+  });
+
   it('allowedDomains suppresses lookalike/new-domain/structure/landing rules but never M1/M2', () => {
     const allowed = { allowedDomains: ['site.test'], blockedDomains: [] };
     const form = completed({
@@ -795,6 +808,55 @@ describe('aggregateUrlEngine', () => {
   });
 });
 
+describe('aggregateUrlEngine with the QR codes (ATP-2 QR8)', () => {
+  it('qr.decode_incomplete without URLs is unknown, never the U0 skip', () => {
+    expect(
+      aggregateUrlEngine({
+        contentComplete: true,
+        urls: [],
+        messageCodes: { 'qr.decode_incomplete': 1 },
+      }),
+    ).toEqual({
+      outcome: 'unknown',
+      reasonCodes: ['qr.decode_incomplete'],
+      signals: [{ name: 'url:qr.decode_incomplete', score: 0, options: [] }],
+    });
+  });
+
+  it('qr.decode_incomplete turns clean URLs into unknown and drops clean.no_findings', () => {
+    const result = aggregateUrlEngine({
+      contentComplete: true,
+      urls: [{ seq: 1, verdict: 'clean', reasonCodes: ['clean.no_findings'] }],
+      messageCodes: { 'qr.decode_incomplete': 1 },
+    });
+    expect(result).toMatchObject({ outcome: 'unknown', reasonCodes: ['qr.decode_incomplete'] });
+    expect(
+      aggregateUrlEngine({
+        contentComplete: true,
+        urls: [{ seq: 1, verdict: 'malicious', reasonCodes: ['url.feed_malicious'] }],
+        messageCodes: { 'qr.decode_incomplete': 1 },
+      }).outcome,
+    ).toBe('malicious');
+  });
+
+  it('qr.url_threat adds the code only, never a verdict', () => {
+    const result = aggregateUrlEngine({
+      contentComplete: true,
+      urls: [
+        { seq: 1, verdict: 'suspicious', reasonCodes: ['url.credential_form', 'url.from_qr'] },
+      ],
+      messageCodes: { 'qr.url_threat': 1 },
+    });
+    expect(result.outcome).toBe('suspicious');
+    expect(result.reasonCodes).toEqual(['url.credential_form', 'qr.url_threat', 'url.from_qr']);
+    expect(result.signals.map((s) => s.name)).toContain('url:qr.url_threat');
+    expect(
+      aggregateUrlEngine({ contentComplete: true, urls: [], messageCodes: { 'qr.url_threat': 0 } })
+        .outcome,
+    ).toBe('skipped');
+  });
+});
+
 describe('click policy and fetch selection', () => {
   it('maps verdicts to actions (clean allow, malicious block, configurable middle)', () => {
     expect(decideClick('clean', { suspicious: 'block', unknown: 'block' })).toBe('allow');
@@ -819,6 +881,7 @@ describe('click policy and fetch selection', () => {
       seq,
       shortened,
       risk,
+      fromQr: false,
       url: { truncated },
     });
     const candidates = [
@@ -841,6 +904,44 @@ describe('click policy and fetch selection', () => {
       fetch: [2, 6, 3],
       skippedLimit: [4],
       required: [2, 6],
+    });
+  });
+
+  it('ATP-2: QR URLs are eligible in every mode but off, after shorteners, before risk', () => {
+    const c = (
+      seq: number,
+      shortened: boolean,
+      risk: number,
+      fromQr: boolean,
+      truncated = false,
+    ) => ({
+      seq,
+      shortened,
+      risk,
+      fromQr,
+      url: { truncated },
+    });
+    const candidates = [
+      c(1, false, 0, false),
+      c(2, false, 3, false),
+      c(3, false, 0, true),
+      c(4, true, 0, false),
+      c(5, false, 1, true),
+      c(6, false, 0, true, true),
+      c(7, true, 0, true),
+    ];
+    expect(selectScanTimeFetch(candidates, 'off', 10)).toEqual({
+      fetch: [],
+      skippedLimit: [],
+      required: [4, 7],
+    });
+    expect(selectScanTimeFetch(candidates, 'shorteners', 10).fetch).toEqual([7, 4, 5, 3]);
+    expect(selectScanTimeFetch(candidates, 'suspicious', 10).fetch).toEqual([7, 4, 5, 3, 2]);
+    expect(selectScanTimeFetch(candidates, 'all', 10).fetch).toEqual([7, 4, 5, 3, 2, 1]);
+    expect(selectScanTimeFetch(candidates, 'all', 3)).toEqual({
+      fetch: [7, 4, 5],
+      skippedLimit: [3, 2, 1],
+      required: [4, 7],
     });
   });
 });

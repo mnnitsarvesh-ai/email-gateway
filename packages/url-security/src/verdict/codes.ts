@@ -96,6 +96,8 @@ export const URL_CODE_EFFECTS = {
   'url.fetch_skipped_limit': 'none',
   // R-TI (url-map/2): platform local-feed gate `informational`
   'url.intel_low_confidence': 'none',
+  // R-QR (ATP-2 QR8, additive): the URL was decoded from a QR code.
+  'url.from_qr': 'none',
   // C1
   'clean.no_findings': 'clean',
   // Engine level (U0, E1, message codes)
@@ -107,6 +109,10 @@ export const URL_CODE_EFFECTS = {
   'limit.url_count': 'suspicious',
   // U5: a link whose host fails IDNA / the URL parser (informational message count).
   'url.invalid': 'none',
+  // ATP-2 QR8 (additive, url-map/2 unchanged): an image was not fully decoded (blocks the U0
+  // skip); a QR-sourced URL ended suspicious/malicious (the URL's own codes already raise it).
+  'qr.decode_incomplete': 'unknown',
+  'qr.url_threat': 'none',
 } as const satisfies Record<string, UrlVerdict | 'none'>;
 
 export type UrlReasonCode = keyof typeof URL_CODE_EFFECTS;

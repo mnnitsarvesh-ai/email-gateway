@@ -4,8 +4,19 @@ import { DataTable } from '@/components/data-table';
 import { CopyableId, DateTime, UntrustedText } from '@/components/domain';
 import { EmptyState } from '@/components/states/empty-state';
 import { useCursorList } from '@/lib/api/hooks';
+import { ToneBadge } from '@/components/domain/tone-badge';
 import { formatBytes, formatNumber, humanize } from '@/lib/format';
 import { CodeList, DetailList, EnumBadge, Section, YesNo } from '../controls';
+import {
+  QrFindingStatusBadge,
+  QrSourceBadge,
+  hasQrSource,
+  qrContentLabel,
+  qrDecodeStatus,
+  qrOriginLabel,
+  qrSizeLabel,
+  type QrScan,
+} from '../qr';
 import { ATTACHMENT_COLUMNS, URL_COLUMNS } from '../scan-details';
 import { SCAN_VERDICT_TONE } from '../semantic';
 import { Block, DataGrid, NoData } from './parts';
@@ -114,6 +125,11 @@ function UrlRound({ round }: { round: ScanRound }) {
                     copy
                     copyLabel={`Copy URL ${url.urlSeq}`}
                   />
+                  {hasQrSource(url.sources) ? (
+                    <span>
+                      <QrSourceBadge />
+                    </span>
+                  ) : null}
                 </span>
               ),
             },
@@ -146,8 +162,74 @@ function UrlRound({ round }: { round: ScanRound }) {
       ) : (
         <NoData>No per-URL results in this round.</NoData>
       )}
+      {engine.qr ? <QrCodes qr={engine.qr} round={round.round} /> : null}
     </div>
   );
+}
+
+/** The round's QR codes (step ATP-2 QR14): decode status, counts and findings (metadata only). */
+function QrCodes({ qr, round }: { qr: QrScan; round: number }) {
+  const status = qrDecodeStatus(qr);
+  return (
+    <Block
+      title="QR codes"
+      description="QR codes decoded from the message's images. Their URLs are checked like any other URL; images are never shown."
+    >
+      <DetailList
+        items={[
+          {
+            label: 'Decode status',
+            value: <ToneBadge tone={status.tone}>{status.label}</ToneBadge>,
+          },
+          { label: 'Images scanned', value: formatNumber(qr.images) },
+          { label: 'QR codes found', value: formatNumber(qr.symbols) },
+          { label: 'Unsupported', value: formatNumber(qr.unsupported) },
+          { label: 'Skipped', value: formatNumber(qr.skipped) },
+        ]}
+      />
+      {qr.findings.length > 0 ? (
+        <DataGrid
+          caption={`QR findings of round ${round}`}
+          captionVisible
+          rows={qr.findings}
+          rowKey={(finding) => `${finding.imageIndex}-${finding.symbolIndex}`}
+          columns={[
+            {
+              header: 'Image',
+              rowHeader: true,
+              className: 'text-xs',
+              cell: (finding) => qrOriginLabel(finding),
+            },
+            {
+              header: 'Status',
+              cell: (finding) => <QrFindingStatusBadge finding={finding} />,
+            },
+            {
+              header: 'Content',
+              className: 'text-xs',
+              cell: (finding) => qrContentLabel(finding) ?? <Dash />,
+            },
+            {
+              header: 'URL',
+              className: 'text-xs tabular-nums',
+              cell: (finding) => (finding.urlSeq === null ? <Dash /> : `#${finding.urlSeq}`),
+            },
+            {
+              header: 'Size',
+              className: 'text-xs tabular-nums',
+              cell: (finding) => qrSizeLabel(finding) ?? <Dash />,
+            },
+          ]}
+        />
+      ) : (
+        <NoData>No QR code or undecoded image in this round.</NoData>
+      )}
+    </Block>
+  );
+}
+
+function Dash() {
+  return <span className="text-muted-foreground">—</span>;
 }
 
 /** Section 8: attachment analysis (`AttachmentsController_ofMessage` v1 + attachment and sandbox engines). */

@@ -258,6 +258,19 @@ export class UrlEngineHealth implements HealthIndicator {
   }
 }
 
+/** Readiness `qr-decoder` (decoder children ready, rlimit and permission mode; ATP-2 QR3). */
+@Injectable()
+export class QrDecoderHealth implements HealthIndicator {
+  readonly healthName = 'qr-decoder';
+  constructor(@Inject(SCAN_ENGINES) private readonly engines: EngineRuntime[]) {}
+
+  async checkHealth(): Promise<void | HealthDetails> {
+    const check = engineHealthCheck(this.engines, this.healthName);
+    if (!check) throw new Error('QR decoding does not run in this worker');
+    return (await check.check()) as void | HealthDetails;
+  }
+}
+
 /** Readiness `bec-engine` (model manifest and lexicons loaded; the LLM is not required; B16). */
 @Injectable()
 export class BecEngineHealth implements HealthIndicator {
@@ -946,6 +959,7 @@ export class ScanningModule {
         ClamavHealth,
         InspectorHealth,
         UrlEngineHealth,
+        QrDecoderHealth,
         BecEngineHealth,
         DlpEngineHealth,
         DlpExtractorHealth,
@@ -959,6 +973,7 @@ export class ScanningModule {
         ClamavHealth,
         InspectorHealth,
         UrlEngineHealth,
+        QrDecoderHealth,
         BecEngineHealth,
         DlpEngineHealth,
         DlpExtractorHealth,

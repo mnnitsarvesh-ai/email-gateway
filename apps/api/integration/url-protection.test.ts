@@ -6,8 +6,10 @@
  * message is 404; no cache outcome or per-URL duration), the `url` settings through the existing
  * settings routes (normalization, public suffixes refused, audit) and the platform
  * threat-indicator catalog (permission, MFA, API keys and tenants refused, normalization,
- * public suffix refused, 409, audit rows with the before-image, replica list). URL rows are
- * inserted as the email-worker / click-service write them (fixtures).
+ * public suffix refused, 409, audit rows with the before-image, replica list), and the QR-code
+ * section of the url engine entry (step ATP-2 QR14: `evidence.qr` summary, `qr_code_findings`
+ * rows, `sources.qr` on the scans and `/urls` views, another organization's rows never shown).
+ * URL rows are inserted as the email-worker / click-service write them (fixtures).
  */
 // ---- Route coverage (step 6.1 §3.8, test/route-coverage/legacy.ts) ----
 // @covers delete /api/v1/platform/threat-indicators/:id
@@ -52,6 +54,7 @@ const tokenOf = async (user: FixtureUser) =>
 
 async function deleteUrlFixtures(organizationIds: bigint[]): Promise<void> {
   const where = { organizationId: { in: organizationIds } };
+  await ctx.prisma.qrCodeFinding.deleteMany({ where });
   await ctx.prisma.urlClickEvent.deleteMany({ where });
   await ctx.prisma.urlDynamicInspection.deleteMany({ where });
   await ctx.prisma.urlRewrite.deleteMany({ where });
@@ -369,6 +372,264 @@ describe('GET /messages/{messageId}/scans: per-URL results and rewrite (U16)', (
 
     const foreign = await ctx.http.get(path).set(headers(readerB)).expect(404);
     expect(foreign.body).toMatchObject({ code: 'message_not_found' });
+  });
+});
+
+const QR_EVIDENCE = {
+  v: 1,
+  enabled: true,
+  images: 3,
+  decoded: 1,
+  noCode: 0,
+  tooSmall: 1,
+  unsupported: 0,
+  invalid: 0,
+  incomplete: 1,
+  duplicates: 0,
+  skipped: 0,
+  symbols: 1,
+  limits: ['limit.pixels'],
+};
+
+/** A url round with QR evidence, a QR-sourced URL and two findings (as the email-worker writes). */
+async function insertQrRound(message: LifecycleMessage): Promise<bigint> {
+  const base = {
+    receivedAt: message.receivedAt,
+    messageId: message.id,
+    organizationId: message.organizationId,
+  };
+  const startedAt = new Date(message.receivedAt.getTime() + 1_000);
+  const scan = await ctx.prisma.emailScan.create({
+    data: {
+      ...base,
+      scanKind: 'initial',
+      status: 'completed',
+      lifecycleRound: 0,
+      scanVerdict: 'unknown',
+      requiredEngines: ['url'],
+      reasonCodes: ['qr.decode_incomplete'],
+      startedAt,
+      completedAt: new Date(startedAt.getTime() + 900),
+      deadlineAt: new Date(startedAt.getTime() + 1_800_000),
+    },
+    select: { id: true },
+  });
+  await ctx.prisma.scanEngineResult.create({
+    data: {
+      ...base,
+      scanId: scan.id,
+      engine: 'url',
+      engineVersion: 'url/1;url-fetch/1;aaaaaaaa;bbbbbbbb',
+      outcome: 'unknown',
+      durationMs: 900,
+      attempt: 1,
+      isFinal: true,
+      reasonCodes: ['qr.decode_incomplete', 'qr.url_threat'],
+      settingsVersion: 'url-map/2;p=0123456789ab;t=none',
+      evidence: { signals: [], qr: QR_EVIDENCE },
+      completedAt: new Date(startedAt.getTime() + 900),
+    },
+  });
+  const url = `http://qr-login-${run}.test/account/verify`;
+  await ctx.prisma.messageUrl.create({
+    data: {
+      ...base,
+      urlSeq: 0,
+      url,
+      urlSha256: sha(url),
+      scheme: 'http',
+      host: `qr-login-${run}.test`,
+      registrableDomain: `qr-login-${run}.test`,
+      hostKind: 'domain',
+      flags: ['url.from_qr'],
+      sources: { qr: 1 },
+      occurrences: 1,
+      firstLifecycleRound: 0,
+      extractorVersion: 'url-extract/2',
+    },
+  });
+  await ctx.prisma.urlScanResult.create({
+    data: {
+      ...base,
+      scanId: scan.id,
+      urlSeq: 0,
+      urlSha256: sha(url),
+      verdict: 'malicious',
+      reasonCodes: ['url.credential_form', 'url.from_qr'],
+      reputation: [],
+      fetchStatus: 'not_attempted',
+      rewritten: false,
+      dynamicRequested: false,
+      fetchCache: 'none',
+      durationMs: 5,
+    },
+  });
+  const finding = {
+    ...base,
+    scanId: scan.id,
+    sizeBytes: 2_048,
+    imageSha256: sha(`image-${run}`),
+    decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7',
+    durationMs: 7,
+  };
+  await ctx.prisma.qrCodeFinding.create({
+    data: {
+      ...finding,
+      imageIndex: 0,
+      symbolIndex: 0,
+      imageOrigin: 'inline_image',
+      partIndex: 2,
+      imageType: 'png',
+      width: 180,
+      height: 180,
+      frameCount: 1,
+      status: 'decoded',
+      symbology: 'qr',
+      payloadKind: 'url',
+      payloadLength: url.length,
+      payloadSha256: sha(url),
+      urlSeq: 0,
+    },
+  });
+  await ctx.prisma.qrCodeFinding.create({
+    data: {
+      ...finding,
+      imageIndex: 1,
+      symbolIndex: 0,
+      imageOrigin: 'attachment_image',
+      partIndex: 3,
+      imageType: 'png',
+      width: 9_000,
+      height: 9_000,
+      status: 'limit',
+      limitCode: 'limit.pixels',
+    },
+  });
+  return scan.id;
+}
+
+describe('QR codes on the url engine entry and the URL views (step ATP-2 QR14)', () => {
+  it('returns the summary, the findings without hashes and sources.qr; tenant-scoped', async () => {
+    const message = await insertLifecycleMessage(ctx, orgA, { state: 'scanned' });
+    const scanId = await insertQrRound(message);
+    // A finding of organization B with the same message id, round and receivedAt: never shown.
+    await ctx.prisma.qrCodeFinding.create({
+      data: {
+        receivedAt: message.receivedAt,
+        messageId: message.id,
+        organizationId: orgB.id,
+        scanId,
+        imageIndex: 5,
+        symbolIndex: 0,
+        imageOrigin: 'html_data_image',
+        imageType: 'gif',
+        sizeBytes: 10,
+        status: 'error',
+        errorCode: 'decoder_crash',
+        decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7',
+        durationMs: 1,
+      },
+    });
+    const path = `/api/v1/messages/${message.publicId}/scans`;
+    const urlEngine = (body: { data?: { engines: { engine: string }[] }[] }) =>
+      body.data?.[0]?.engines.find((e) => e.engine === 'url') as
+        { qr?: { findings: unknown[] } | null; urls?: { sources: unknown }[] } | undefined;
+    await expect
+      .poll(
+        async () =>
+          urlEngine((await ctx.http.get(path).set(headers(readerA))).body)?.qr?.findings.length,
+        POLL,
+      )
+      .toBe(2);
+    const res = await ctx.http.get(path).set(headers(readerA)).expect(200);
+    const engine = urlEngine(res.body)!;
+    const { v: _v, ...summary } = QR_EVIDENCE;
+    expect(engine.qr).toEqual({
+      ...summary,
+      findings: [
+        {
+          imageIndex: 0,
+          symbolIndex: 0,
+          origin: 'inline_image',
+          partIndex: 2,
+          imageType: 'png',
+          width: 180,
+          height: 180,
+          frames: 1,
+          status: 'decoded',
+          limit: null,
+          error: null,
+          symbology: 'qr',
+          payloadKind: 'url',
+          payloadLength: `http://qr-login-${run}.test/account/verify`.length,
+          payloadTruncated: false,
+          urlSeq: 0,
+        },
+        {
+          imageIndex: 1,
+          symbolIndex: 0,
+          origin: 'attachment_image',
+          partIndex: 3,
+          imageType: 'png',
+          width: 9_000,
+          height: 9_000,
+          frames: null,
+          status: 'limit',
+          limit: 'limit.pixels',
+          error: null,
+          symbology: null,
+          payloadKind: null,
+          payloadLength: null,
+          payloadTruncated: false,
+          urlSeq: null,
+        },
+      ],
+    });
+    expect(engine.urls?.[0]).toMatchObject({
+      sources: { qr: 1 },
+      flags: ['url.from_qr'],
+      verdict: 'malicious',
+    });
+    const text = JSON.stringify(engine);
+    expect(text).not.toMatch(/sha256|decoderVersion|decoder_crash|html_data_image|"durationMs":\d/);
+
+    await expect
+      .poll(
+        async () =>
+          (
+            (await ctx.http.get(`/api/v1/messages/${message.publicId}/urls`).set(headers(readerA)))
+              .body as { data?: unknown[] }
+          ).data?.length,
+        POLL,
+      )
+      .toBe(1);
+    const urls = await ctx.http
+      .get(`/api/v1/messages/${message.publicId}/urls`)
+      .set(headers(readerA))
+      .expect(200);
+    expect(urls.body.data[0]).toMatchObject({ urlSeq: 0, sources: { qr: 1 } });
+
+    // Another organization: the message does not exist for it (404 on both views).
+    const foreign = await ctx.http.get(path).set(headers(readerB)).expect(404);
+    expect(foreign.body).toMatchObject({ code: 'message_not_found' });
+    await ctx.http
+      .get(`/api/v1/messages/${message.publicId}/urls`)
+      .set(headers(readerB))
+      .expect(404);
+  });
+
+  it('is null for a url round without QR evidence (rounds before ATP-2)', async () => {
+    const message = await insertLifecycleMessage(ctx, orgA, { state: 'scanned' });
+    await insertUrlRound(message);
+    const path = `/api/v1/messages/${message.publicId}/scans`;
+    await expect
+      .poll(async () => {
+        const body = (await ctx.http.get(path).set(headers(readerA))).body as {
+          data?: { engines: { engine: string; qr?: unknown }[] }[];
+        };
+        return body.data?.[0]?.engines.find((e) => e.engine === 'url')?.qr;
+      }, POLL)
+      .toBeNull();
   });
 });
 

@@ -96,6 +96,9 @@ export const PARTITION_REGISTRY: readonly PartitionSpec[] = Object.freeze([
   monthly('url_scan_results', 'received_at', 6, 'core'),
   monthly('url_rewrites', 'received_at', 6, 'core'),
   monthly('url_dynamic_inspections', 'received_at', 6, 'core'),
+  // Step ATP-2 (docs/plan/steps/42-atp-qr-code-phishing.md §3.1, QR10): decoded QR symbols and
+  // incomplete images of a url round live as long as the URL results of the round.
+  monthly('qr_code_findings', 'received_at', 6, 'core'),
   // Clicks are partitioned by the click instant (a click can come months after the message).
   monthly('url_click_events', 'clicked_at', 6, 'core'),
   // Step 4.4 (docs/plan/steps/12-phishing-bec.md §3, B14): the BEC result of a scan round lives

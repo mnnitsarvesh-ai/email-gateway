@@ -1,6 +1,10 @@
 /** Extraction types (docs/plan/steps/11-url-protection.md U4). */
 
-export const EXTRACTOR_VERSION = 'url-extract/1';
+/**
+ * Version of the extractor. `url-extract/2` (step ATP-2 QR7): source `qr` (URLs decoded from QR
+ * codes, flag `url.from_qr`) and `url.in_attachment` only for URLs seen in an attachment part.
+ */
+export const EXTRACTOR_VERSION = 'url-extract/2';
 
 /** Where an occurrence was found; also the `source` label of `scan_url_extracted_total`. */
 export const URL_SOURCES = [
@@ -11,6 +15,7 @@ export const URL_SOURCES = [
   'meta_refresh',
   'srcset',
   'attachment',
+  'qr',
 ] as const;
 export type UrlSource = (typeof URL_SOURCES)[number];
 
@@ -20,7 +25,8 @@ export type ExtractionFlag =
   | 'url.control_chars'
   | 'url.text_mismatch'
   | 'url.in_attachment'
-  | 'url.charset_guess';
+  | 'url.charset_guess'
+  | 'url.from_qr';
 
 /** Message-level codes (counted per message, no URL rows). */
 export const MESSAGE_CODES = [
@@ -43,7 +49,7 @@ export interface UrlOccurrence {
   raw: string;
   /** The absolute candidate after base resolution and `www.` → `http://` (input of U5). */
   candidate: string;
-  source: Exclude<UrlSource, 'attachment'>;
+  source: Exclude<UrlSource, 'attachment' | 'qr'>;
   /** Element and attribute (HTML only). */
   element: string | null;
   attribute: string | null;

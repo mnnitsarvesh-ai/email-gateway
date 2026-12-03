@@ -31,6 +31,9 @@ import {
 } from '../../engine';
 import { IntelMetrics } from '../../intel/intel-lookup';
 import type { PartRead, PartSource } from '../../parts/part-reader';
+import type { QrDecodeOutcome, QrDecoder } from './qr/decoder/pool';
+import { QrMetrics } from './qr/qr-metrics';
+import { QrScanner } from './qr/qr-scanner';
 import type { RewriteStore } from './rewrite-store';
 import { UrlMetrics } from './url-metrics';
 import { FeedErrorScope, UrlEngine, type UrlEngineLimits } from './url.engine';
@@ -260,6 +263,8 @@ function capturedLogger() {
 
 interface Setup {
   html?: string | null;
+  /** Builds the QR scanner over the setup's parts (ATP-2); default: QR decoding off. */
+  qr?: (parts: PartSource, registry: MetricsService) => QrScanner;
   limits?: Partial<UrlEngineLimits>;
   tokenKey?: typeof KEY | null;
   listed?: Record<string, ProviderAnswer['category']>;
@@ -309,6 +314,7 @@ function setup(options: Setup = {}) {
     probes: { redis: null, dns: () => Promise.resolve('ok'), mode: 'direct' },
     metrics,
     intelMetrics: new IntelMetrics(registry, 'url'),
+    qr: options.qr ? options.qr(parts, registry) : null,
     logger,
     now: () => NOW,
   });
@@ -391,9 +397,9 @@ describe('url engine (step 4.3 U3)', () => {
     expect(
       rows.messageUrls.map((u) => [u.urlSeq, u.url, u.firstLifecycleRound, u.extractorVersion]),
     ).toEqual([
-      [0, 'http://clean-site.test/a', 0, 'url-extract/1'],
-      [1, 'http://examplebank-login.test/verify', 0, 'url-extract/1'],
-      [2, 'http://evil-dbl.test/x', 0, 'url-extract/1'],
+      [0, 'http://clean-site.test/a', 0, 'url-extract/2'],
+      [1, 'http://examplebank-login.test/verify', 0, 'url-extract/2'],
+      [2, 'http://evil-dbl.test/x', 0, 'url-extract/2'],
     ]);
     expect(rows.results.map((r) => [r.urlSeq, r.verdict])).toEqual([
       [0, 'clean'],
@@ -549,6 +555,7 @@ describe('url engine (step 4.3 U3)', () => {
         sizeBytes: bytes.length,
         sha256: sha(bytes),
         objectKey: key,
+        disposition: 'attachment',
       },
     ];
     s.parts.objects.set(key, { kind: 'ok', bytes });
@@ -884,5 +891,270 @@ describe('url engine readiness (U3)', () => {
       dns: 'ok',
       egress: 'direct',
     });
+  });
+});
+
+/** A decoder answering by image bytes (the real pool is covered by qr/decoder/pool.test.ts). */
+class TableDecoder implements QrDecoder {
+  readonly calls: string[] = [];
+  readyCount = 2;
+  rlimitMode = 'prlimit' as const;
+  permissionModel = true;
+  started = 0;
+  stopped = 0;
+  constructor(readonly table = new Map<string, QrDecodeOutcome>()) {}
+  start(): Promise<void> {
+    this.started += 1;
+    return Promise.resolve();
+  }
+  stop(): Promise<void> {
+    this.stopped += 1;
+    return Promise.resolve();
+  }
+  decode(bytes: Buffer): Promise<QrDecodeOutcome> {
+    this.calls.push(sha(bytes));
+    return Promise.resolve(
+      this.table.get(sha(bytes)) ?? {
+        kind: 'result',
+        result: {
+          status: 'no_code',
+          limit: null,
+          imageType: 'png',
+          width: 100,
+          height: 100,
+          frames: 1,
+          symbols: [],
+          symbolsCapped: false,
+        },
+      },
+    );
+  }
+}
+
+const qrDecoded = (text: string): QrDecodeOutcome => ({
+  kind: 'result',
+  result: {
+    status: 'decoded',
+    limit: null,
+    imageType: 'png',
+    width: 132,
+    height: 132,
+    frames: 1,
+    symbols: [{ symbology: 'qr', text, length: text.length, truncated: false, sha256: sha(text) }],
+    symbolsCapped: false,
+  },
+});
+
+/** A distinct PNG-looking image of 64 px (the table decoder decides what it holds). */
+const pngImage = (n: number): Buffer => {
+  const bytes = Buffer.alloc(40 + n);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12, 'latin1');
+  bytes.writeUInt32BE(64, 16);
+  bytes.writeUInt32BE(64, 20);
+  bytes[39] = n;
+  return bytes;
+};
+
+function qrSetup(options: Setup & { decoder?: TableDecoder } = {}) {
+  const decoder = options.decoder ?? new TableDecoder();
+  const s = setup({
+    ...options,
+    qr: (parts, registry) =>
+      new QrScanner({
+        decoder,
+        parts,
+        limits: {
+          maxImageBytes: 8_388_608,
+          maxImagePixels: 36_000_000,
+          minDimension: 21,
+          maxFrames: 100,
+          maxImages: 20,
+          maxTotalBytes: 33_554_432,
+          messageBudgetMs: 15_000,
+          maxSymbols: 8,
+          maxPayloadChars: 4_096,
+          concurrency: 2,
+        },
+        metrics: QrMetrics.for(registry),
+        logger: createLogger({ service: 'url-engine-qr-test', level: 'silent' }),
+      }),
+  });
+  const attach = (
+    partIndex: number,
+    bytes: Buffer,
+    disposition: 'inline' | 'attachment' = 'inline',
+  ): void => {
+    const key = `org/7/part/2026/11/05/55/${String(partIndex)}.img`;
+    s.parts.objects.set(key, { kind: 'ok', bytes });
+    s.store.attachments.push({
+      partIndex,
+      filename: null,
+      declaredContentType: 'image/png',
+      detectedContentType: 'image/png',
+      sizeBytes: bytes.length,
+      sha256: sha(bytes),
+      objectKey: key,
+      disposition,
+    });
+    (s.store.parse as UrlParseRow).attachmentCount = s.store.attachments.length;
+  };
+  return { ...s, decoder, attach };
+}
+
+describe('url engine QR decoding (step ATP-2)', () => {
+  it('turns a QR URL into a message URL with source qr, url.from_qr, a finding row and evidence', async () => {
+    const html = htmlOf('http://clean-site.test/a');
+    const s = qrSetup({ html });
+    const image = pngImage(1);
+    s.attach(1, image);
+    s.decoder.table.set(sha(image), qrDecoded('https://qr-landing.test/pay?x=1'));
+    const result = definite(await s.engine.scan(ctx(html), signal()));
+    const rows = result.childRows!.urls!;
+    const qrUrl = rows.messageUrls.find((u) => u.host === 'qr-landing.test')!;
+    expect(qrUrl.sources).toEqual({ qr: 1 });
+    expect(qrUrl.flags).toEqual(['url.from_qr']);
+    expect(qrUrl.extractorVersion).toBe('url-extract/2');
+    const qrResult = rows.results.find((r) => r.urlSeq === qrUrl.urlSeq)!;
+    expect(qrResult.reasonCodes).toContain('url.from_qr');
+    // Fetched at scan time in the default mode (no click-time check for a phone scan).
+    expect(s.fetcher.calls).toContain(qrUrl.url);
+    expect(qrResult.rewritten).toBe(false);
+    expect(rows.qr).toEqual([
+      expect.objectContaining({
+        imageIndex: 0,
+        symbolIndex: 0,
+        imageOrigin: 'inline_image',
+        partIndex: 1,
+        imageSha256: sha(image),
+        status: 'decoded',
+        symbology: 'qr',
+        payloadKind: 'url',
+        urlSeq: qrUrl.urlSeq,
+        urlSha256: qrUrl.urlSha256,
+        decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7',
+      }),
+    ]);
+    expect(result.evidence?.qr).toMatchObject({ v: 1, enabled: true, images: 1, decoded: 1 });
+    expect(result.result.reasonCodes).not.toContain('qr.url_threat');
+    expect(result.result.reasonCodes).not.toContain('qr.decode_incomplete');
+  });
+
+  it('qr.url_threat when a QR URL is suspicious or malicious', async () => {
+    const s = qrSetup({ html: null, listed: { 'quish.test': 'phishing' } });
+    const image = pngImage(2);
+    s.attach(1, image, 'attachment');
+    s.decoder.table.set(sha(image), qrDecoded('http://quish.test/login'));
+    const result = definite(await s.engine.scan(ctx(null), signal()));
+    expect(result.result.outcome).toBe('malicious');
+    expect(result.result.reasonCodes).toEqual(
+      expect.arrayContaining(['url.dnsbl_phishing', 'qr.url_threat']),
+    );
+    expect(result.result.signals.map((x) => x.name)).toContain('url:qr.url_threat');
+    const url = result.childRows!.urls!.messageUrls[0]!;
+    // An attachment-disposition image: url.in_attachment too.
+    expect(url.flags).toEqual(['url.from_qr', 'url.in_attachment']);
+  });
+
+  it('no URL but an incomplete image → unknown qr.decode_incomplete, never skipped', async () => {
+    const s = qrSetup({ html: '<p>no links</p>' });
+    const image = pngImage(3);
+    s.attach(1, image);
+    s.decoder.table.set(sha(image), { kind: 'limit', code: 'limit.memory' });
+    const result = definite(await s.engine.scan(ctx('<p>no links</p>'), signal()));
+    expect(result.result).toMatchObject({
+      outcome: 'unknown',
+      reasonCodes: ['qr.decode_incomplete'],
+    });
+    const rows = result.childRows!.urls!;
+    expect(rows.qr).toEqual([
+      expect.objectContaining({
+        status: 'limit',
+        limitCode: 'limit.memory',
+        symbolIndex: 0,
+        urlSeq: null,
+        urlSha256: null,
+      }),
+    ]);
+    expect(result.evidence?.qr).toMatchObject({ incomplete: 1, limits: ['limit.memory'] });
+  });
+
+  it('no URL and only a tracking pixel → skipped url.none, no rows', async () => {
+    const s = qrSetup({ html: '<p>hi</p>' });
+    const pixel = Buffer.concat([
+      Buffer.from('GIF89a'),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0, 0x3b]),
+    ]);
+    s.attach(1, pixel);
+    s.store.attachments[0]!.detectedContentType = 'image/gif';
+    const result = definite(await s.engine.scan(ctx('<p>hi</p>'), signal()));
+    expect(result.result).toMatchObject({ outcome: 'skipped', reasonCodes: ['url.none'] });
+    expect(result.childRows!.urls!.qr).toEqual([]);
+    expect(result.evidence?.qr).toMatchObject({ images: 1, tooSmall: 1, incomplete: 0 });
+    expect(s.decoder.calls).toEqual([]);
+  });
+
+  it('decodes HTML data images; a URL in the body and in the QR is one row with both sources', async () => {
+    const image = pngImage(4);
+    const html = `<a href="http://both.test/x">x</a><img src="data:image/png;base64,${image.toString('base64')}">`;
+    const s = qrSetup({ html });
+    s.decoder.table.set(sha(image), qrDecoded('http://both.test/x'));
+    const rows = definite(await s.engine.scan(ctx(html), signal())).childRows!.urls!;
+    expect(rows.messageUrls).toHaveLength(1);
+    expect(rows.messageUrls[0]).toMatchObject({ sources: { html_href: 1, qr: 1 } });
+    expect(rows.qr[0]).toMatchObject({ imageOrigin: 'html_data_image', partIndex: null });
+    expect(rows.qr[0]!.urlSeq).toBe(rows.messageUrls[0]!.urlSeq);
+  });
+
+  it('fetch mode off: the tenant choice stands for QR URLs', async () => {
+    const s = qrSetup({ html: null });
+    const image = pngImage(5);
+    s.attach(1, image);
+    s.decoder.table.set(sha(image), qrDecoded('https://qr-only.test/'));
+    await s.engine.scan(ctx(null, { scanTimeFetch: 'off' }), signal());
+    expect(s.fetcher.calls).toEqual([]);
+  });
+
+  it('an unavailable decoder pool is a retryable attempt failure; a missing image is not', async () => {
+    const s = qrSetup({ html: null });
+    const image = pngImage(6);
+    s.attach(1, image);
+    s.decoder.table.set(sha(image), { kind: 'failure', reason: 'unavailable' });
+    expect(failure(await s.engine.scan(ctx(null), signal()))).toMatchObject({
+      errorCode: 'qr_decoder_unavailable',
+      retryable: true,
+    });
+    const m = qrSetup({ html: null });
+    m.attach(1, pngImage(7));
+    m.parts.objects.clear();
+    expect(failure(await m.engine.scan(ctx(null), signal()))).toMatchObject({
+      errorCode: 'part_unavailable',
+      retryable: false,
+    });
+  });
+
+  it('QR decoding off: evidence enabled false, no decode, no code', async () => {
+    const s = setup({ html: null });
+    const result = definite(await s.engine.scan(ctx(null), signal()));
+    expect(result.evidence?.qr).toMatchObject({ enabled: false, images: 0 });
+    expect(result.childRows!.urls!.qr).toEqual([]);
+  });
+
+  it('starts and stops the pool and reports its readiness', async () => {
+    const s = qrSetup();
+    await s.engine.start();
+    await s.engine.stop();
+    expect([s.decoder.started, s.decoder.stopped]).toEqual([1, 1]);
+    const check = s.engine.healthChecks().find((c) => c.name === 'qr-decoder')!;
+    await expect(check.check()).resolves.toEqual({
+      ready: 2,
+      rlimits: 'prlimit',
+      permissionModel: true,
+      decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7',
+    });
+    s.decoder.readyCount = 0;
+    await expect(check.check()).rejects.toThrow(/no QR decoder child/);
   });
 });

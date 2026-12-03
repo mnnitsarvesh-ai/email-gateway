@@ -1,7 +1,8 @@
 /**
  * Engine and metadata rows of the step 7.2 details sections (design §1.4, §9; WP5): parse row,
  * the stored header subset, attachments and URLs with their results, the final engine rows of
- * the initial round (Rspamd symbols with address options, URL, attachment, BEC, DLP), the
+ * the initial round (Rspamd symbols with address options, URL with the QR-code findings of
+ * step ATP-2, attachment, BEC, DLP), the
  * authentication results, the BEC and DLP results, the risk score and the policy evaluation
  * (computed with the real `@email-gateway/risk-scoring` and `@email-gateway/policy-dsl`
  * functions, as the email-worker and the policy-engine compute them), the lifecycle history and
@@ -285,6 +286,26 @@ const BEC_RULES = [
   },
 ];
 
+/**
+ * The url engine's QR summary (`evidence.qr`, step ATP-2 QR11) of a round with a QR URL: two
+ * images, one decoded, one stopped by the pixel limit (incomplete).
+ */
+const QR_EVIDENCE = {
+  v: 1,
+  enabled: true,
+  images: 2,
+  decoded: 1,
+  noCode: 0,
+  tooSmall: 0,
+  unsupported: 0,
+  invalid: 0,
+  incomplete: 1,
+  duplicates: 0,
+  skipped: 0,
+  symbols: 1,
+  limits: ['limit.pixels'],
+};
+
 /** Masked DLP findings (never the matched values; dlp.test.ts FINDINGS shape). */
 const DLP_FINDINGS = [
   {
@@ -399,10 +420,12 @@ export async function writeMessageDetails(
           host: url.host,
           registrableDomain: 'e2e-portal.test',
           hostKind: 'domain',
-          sources: { html_href: 1 },
+          // Step ATP-2: a URL decoded from a QR-code image (source `qr`, flag `url.from_qr`).
+          sources: url.fromQr ? { qr: 1 } : { html_href: 1 },
+          flags: url.fromQr ? ['url.from_qr'] : [],
           occurrences: 1,
           firstLifecycleRound: 0,
-          extractorVersion: 'url-extract/1',
+          extractorVersion: url.fromQr ? 'url-extract/2' : 'url-extract/1',
         },
       });
       if (m.scanId === null) continue;
@@ -421,6 +444,54 @@ export async function writeMessageDetails(
           fetchCache: 'none',
           durationMs: 3,
         },
+      });
+    }
+    // Step ATP-2: the QR-code findings of the round (metadata only, as the url engine writes
+    // them): a decoded inline image naming the QR URL's seq, and an attachment image stopped by
+    // the pixel limit.
+    const qrSeq = urls.findIndex((u) => u.fromQr);
+    if (qrSeq >= 0 && m.scanId !== null) {
+      const finding = {
+        ...base,
+        scanId: m.scanId,
+        imageType: 'png',
+        decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7',
+        durationMs: 6,
+      };
+      await p.qrCodeFinding.createMany({
+        data: [
+          {
+            ...finding,
+            imageIndex: 0,
+            symbolIndex: 0,
+            imageOrigin: 'inline_image',
+            partIndex: 2,
+            imageSha256: sha(`e2e-portal:qr:${m.id.toString()}:0`),
+            sizeBytes: 1_840,
+            width: 180,
+            height: 180,
+            frameCount: 1,
+            status: 'decoded',
+            symbology: 'qr',
+            payloadKind: 'url',
+            payloadLength: urls[qrSeq]!.url.length,
+            payloadSha256: sha(urls[qrSeq]!.url),
+            urlSeq: qrSeq,
+          },
+          {
+            ...finding,
+            imageIndex: 1,
+            symbolIndex: 0,
+            imageOrigin: 'attachment_image',
+            partIndex: 3,
+            imageSha256: sha(`e2e-portal:qr:${m.id.toString()}:1`),
+            sizeBytes: 96_000,
+            width: 9_000,
+            height: 9_000,
+            status: 'limit',
+            limitCode: 'limit.pixels',
+          },
+        ],
       });
     }
     if (urls.length > 0 && m.scanId !== null) {
@@ -546,7 +617,8 @@ export async function writeMessageDetails(
         durationMs: 95,
         reasonCodes: outcome === 'clean' ? ['clean.no_findings'] : ['url.feed_malicious'],
         settingsVersion: 'url-map/1;p=0123456789ab;t=none',
-        evidence: { signals: [] },
+        // Step ATP-2: the round's QR summary (QR11) when a URL came from a QR code.
+        evidence: urls.some((u) => u.fromQr) ? { signals: [], qr: QR_EVIDENCE } : { signals: [] },
       });
     }
     let bec: RoundRows['bec'] = null;

@@ -79440,6 +79440,123 @@ export interface operations {
                   | 'error'
                   | 'skipped'
                   | null;
+                /** @description Engine url only (step ATP-2): QR codes decoded from images; null for rounds without QR evidence */
+                qr?: {
+                  /** @description Images with at least one decoded QR code */
+                  decoded: number;
+                  /** @description Images identical to an earlier one (decoded once) */
+                  duplicates: number;
+                  /** @description Whether QR decoding ran (false when the platform switched it off; all counts 0) */
+                  enabled: boolean;
+                  /** @description One entry per decoded QR code and per image stopped by a limit or an error, by image and symbol (≤ 2000); never image bytes, payload text or hashes */
+                  findings: {
+                    /**
+                     * @description The error code when status is `error`
+                     * @enum {string|null}
+                     */
+                    error: 'decoder_crash' | null;
+                    /** @description Frame count (GIF); null when unknown */
+                    frames: number | null;
+                    /** @description Pixels; null when the header was not read */
+                    height: number | null;
+                    /** @description Deterministic image order of the round (inline images, attachments, then HTML data images) */
+                    imageIndex: number;
+                    /**
+                     * @description Image type from the header
+                     * @enum {string}
+                     */
+                    imageType: 'png' | 'jpeg' | 'gif' | 'bmp' | 'unknown';
+                    /**
+                     * @description The limit hit when status is `limit`
+                     * @enum {string|null}
+                     */
+                    limit:
+                      | 'limit.bytes'
+                      | 'limit.pixels'
+                      | 'limit.frames'
+                      | 'limit.cpu_time'
+                      | 'limit.memory'
+                      | 'limit.time'
+                      | 'limit.symbols'
+                      | 'limit.payload'
+                      | 'limit.images'
+                      | 'limit.message_bytes'
+                      | 'limit.message_time'
+                      | null;
+                    /**
+                     * @description `inline_image` / `attachment_image` (MIME part `partIndex`) or `html_data_image` (a `data:` image embedded in the HTML body)
+                     * @enum {string}
+                     */
+                    origin: 'inline_image' | 'attachment_image' | 'html_data_image';
+                    /** @description MIME part index of the image; null for `html_data_image` */
+                    partIndex: number | null;
+                    /**
+                     * @description Classification of the payload (`url`, `text`, `wifi`, `tel`, …); the payload text is never returned or stored (except URLs, as message URLs)
+                     * @enum {string|null}
+                     */
+                    payloadKind:
+                      | 'url'
+                      | 'text'
+                      | 'wifi'
+                      | 'tel'
+                      | 'sms'
+                      | 'email'
+                      | 'contact'
+                      | 'geo'
+                      | 'other'
+                      | null;
+                    /** @description Payload length in characters */
+                    payloadLength: number | null;
+                    /** @description The payload exceeded the read limit (its URL is then not taken) */
+                    payloadTruncated: boolean;
+                    /**
+                     * @description `decoded` (one row per symbol), `limit` (a decode limit stopped the image) or `error` (the decoder failed)
+                     * @enum {string}
+                     */
+                    status: 'decoded' | 'limit' | 'error';
+                    /** @description Symbol order within the image; 0 for an image-level `limit` / `error` row */
+                    symbolIndex: number;
+                    /**
+                     * @description `qr`, `micro_qr` or `rmqr` (decoded rows)
+                     * @enum {string|null}
+                     */
+                    symbology: 'qr' | 'micro_qr' | 'rmqr' | null;
+                    /** @description `urlSeq` of the message URL the payload's (first) URL became; null when none */
+                    urlSeq: number | null;
+                    /** @description Pixels; null when the header was not read */
+                    width: number | null;
+                  }[];
+                  /** @description Images found in the message (inline, attachment, HTML data) */
+                  images: number;
+                  /** @description Images not fully decoded (a limit or a decoder error); > 0 makes the round incomplete */
+                  incomplete: number;
+                  /** @description Corrupt images the decoder rejected */
+                  invalid: number;
+                  /** @description Limits hit in the round (`limit.pixels`, `limit.images`, …) */
+                  limits: (
+                    | 'limit.bytes'
+                    | 'limit.pixels'
+                    | 'limit.frames'
+                    | 'limit.cpu_time'
+                    | 'limit.memory'
+                    | 'limit.time'
+                    | 'limit.symbols'
+                    | 'limit.payload'
+                    | 'limit.images'
+                    | 'limit.message_bytes'
+                    | 'limit.message_time'
+                  )[];
+                  /** @description Images decoded without a QR code */
+                  noCode: number;
+                  /** @description Images not read because of the per-message image limit */
+                  skipped: number;
+                  /** @description QR codes decoded */
+                  symbols: number;
+                  /** @description Images skipped as too small to hold a QR code */
+                  tooSmall: number;
+                  /** @description Images of a type not decoded (WebP, TIFF, SVG, …) */
+                  unsupported: number;
+                } | null;
                 reasonCodes: string[];
                 requiredScore: number | null;
                 /** @description Engine `url` only: the round's link rewriting; null before the final result */
@@ -79779,6 +79896,7 @@ export interface operations {
                       | 'url.charset_guess'
                       | 'url.fetch_skipped_limit'
                       | 'url.intel_low_confidence'
+                      | 'url.from_qr'
                       | 'clean.no_findings'
                       | 'url.none'
                       | 'url.content_incomplete'
@@ -79787,6 +79905,8 @@ export interface operations {
                       | 'url.unsafe_scheme'
                       | 'limit.url_count'
                       | 'url.invalid'
+                      | 'qr.decode_incomplete'
+                      | 'qr.url_threat'
                     )[];
                     signals: {
                       blockedRequests: number;
@@ -79882,6 +80002,7 @@ export interface operations {
                     | 'url.charset_guess'
                     | 'url.fetch_skipped_limit'
                     | 'url.intel_low_confidence'
+                    | 'url.from_qr'
                     | 'clean.no_findings'
                     | 'url.none'
                     | 'url.content_incomplete'
@@ -79890,6 +80011,8 @@ export interface operations {
                     | 'url.unsafe_scheme'
                     | 'limit.url_count'
                     | 'url.invalid'
+                    | 'qr.decode_incomplete'
+                    | 'qr.url_threat'
                   )[];
                   host: string;
                   /** @enum {string} */
@@ -79965,6 +80088,7 @@ export interface operations {
                     | 'url.charset_guess'
                     | 'url.fetch_skipped_limit'
                     | 'url.intel_low_confidence'
+                    | 'url.from_qr'
                     | 'clean.no_findings'
                     | 'url.none'
                     | 'url.content_incomplete'
@@ -79973,6 +80097,8 @@ export interface operations {
                     | 'url.unsafe_scheme'
                     | 'limit.url_count'
                     | 'url.invalid'
+                    | 'qr.decode_incomplete'
+                    | 'qr.url_threat'
                   )[];
                   registrableDomain: string | null;
                   /** @description Reputation answers (≤ 12; listed first); never the cache outcome */
@@ -80437,6 +80563,7 @@ export interface operations {
                     | 'phish_link_mismatch_auth'
                     | 'phish_link_mismatch'
                     | 'phish_brand_display_name'
+                    | 'qr_url_threat'
                     | 'attachment_malware'
                     | 'attachment_disguised_exec'
                     | 'attachment_known_suspicious'
@@ -82917,6 +83044,7 @@ export interface operations {
                   | 'phish_link_mismatch_auth'
                   | 'phish_link_mismatch'
                   | 'phish_brand_display_name'
+                  | 'qr_url_threat'
                   | 'attachment_malware'
                   | 'attachment_disguised_exec'
                   | 'attachment_known_suspicious'
@@ -83507,6 +83635,7 @@ export interface operations {
                 | 'url.charset_guess'
                 | 'url.fetch_skipped_limit'
                 | 'url.intel_low_confidence'
+                | 'url.from_qr'
                 | 'clean.no_findings'
                 | 'url.none'
                 | 'url.content_incomplete'
@@ -83515,6 +83644,8 @@ export interface operations {
                 | 'url.unsafe_scheme'
                 | 'limit.url_count'
                 | 'url.invalid'
+                | 'qr.decode_incomplete'
+                | 'qr.url_threat'
               )[];
               host: string;
               /** @enum {string} */

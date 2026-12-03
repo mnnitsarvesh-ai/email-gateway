@@ -15,7 +15,9 @@ import { TI_GATES, TI_SCOPES, TI_TRUST_TIERS } from './threat-intel';
 
 /**
  * Mapping version of the URL verdict map (U10; step ATP-1 TI6, ADR-0109: `url-map/2` gates
- * local-feed answers by source trust and confidence and adds the tenant-indicator codes).
+ * local-feed answers by source trust and confidence and adds the tenant-indicator codes). Step
+ * ATP-2 (QR8, ADR-0113) adds `url.from_qr`, `qr.decode_incomplete` and `qr.url_threat`
+ * additively without a version bump: no existing input maps differently.
  */
 export const URL_MAPPING_VERSION = 'url-map/2';
 
@@ -119,6 +121,8 @@ export const URL_REASON_CODES = [
   'url.fetch_skipped_limit',
   // R-TI (url-map/2, TI6): platform local-feed answer below the suspicious gate.
   'url.intel_low_confidence',
+  // R-QR (ATP-2 QR8, additive): the URL was decoded from a QR code in an image.
+  'url.from_qr',
   // C1: clean.
   'clean.no_findings',
   // Engine level: U0 (no URLs), E1 (incomplete content), message codes (U4), invalid IDN (U5).
@@ -129,6 +133,9 @@ export const URL_REASON_CODES = [
   'url.unsafe_scheme',
   'limit.url_count',
   'url.invalid',
+  // ATP-2 QR8 (additive): an image was not fully decoded; a QR-sourced URL is suspicious/malicious.
+  'qr.decode_incomplete',
+  'qr.url_threat',
 ] as const;
 export type UrlReasonCode = (typeof URL_REASON_CODES)[number];
 export const urlReasonCodeSchema = z.enum(URL_REASON_CODES);
@@ -138,7 +145,7 @@ export const isUrlReasonCode = (value: string): value is UrlReasonCode =>
 
 /**
  * Codes that describe the engine's result as a whole, never one URL (U0, E1, U4 message codes,
- * U5 `url.invalid`).
+ * U5 `url.invalid`, ATP-2 QR8 `qr.decode_incomplete` / `qr.url_threat`).
  */
 export const URL_ENGINE_LEVEL_CODES = Object.freeze([
   'url.none',
@@ -148,6 +155,8 @@ export const URL_ENGINE_LEVEL_CODES = Object.freeze([
   'url.unsafe_scheme',
   'limit.url_count',
   'url.invalid',
+  'qr.decode_incomplete',
+  'qr.url_threat',
 ] as const satisfies readonly UrlReasonCode[]);
 
 /** Informational codes (rule R): they never change a verdict. */
@@ -164,6 +173,7 @@ export const URL_INFORMATIONAL_CODES = Object.freeze([
   'url.charset_guess',
   'url.fetch_skipped_limit',
   'url.intel_low_confidence',
+  'url.from_qr',
 ] as const satisfies readonly UrlReasonCode[]);
 
 /** Decisions of the click-service (U14; Prisma `UrlClickDecision`). */
@@ -657,6 +667,8 @@ export const URL_SOURCES = [
   'meta_refresh',
   'srcset',
   'attachment',
+  // ATP-2 QR7: decoded from a QR code in an image part or an HTML `data:` image.
+  'qr',
 ] as const;
 export type UrlSource = (typeof URL_SOURCES)[number];
 

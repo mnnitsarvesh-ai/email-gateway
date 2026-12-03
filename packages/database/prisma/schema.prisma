@@ -547,6 +547,33 @@ enum UrlFetchCache {
   none
 }
 
+/// Where a decoded image comes from (step ATP-2 QR5; security-contracts QR_IMAGE_ORIGINS).
+enum QrImageOrigin {
+  inline_image
+  attachment_image
+  html_data_image
+}
+
+/// Stored status of a `qr_code_findings` row (QR10; QR_DECODE_STATUSES).
+enum QrDecodeStatus {
+  decoded
+  limit
+  error
+}
+
+/// Classification of a decoded QR payload (QR6; QR_PAYLOAD_KINDS).
+enum QrPayloadKind {
+  url
+  text
+  wifi
+  tel
+  sms
+  email
+  contact
+  geo
+  other
+}
+
 enum UrlRewriteStatus {
   rewritten
   skipped
@@ -3374,7 +3401,7 @@ model MessageUrl {
   /// JSON array of extraction reason codes (URL_REASON_CODES), e.g. `url.userinfo`.
   flags               Json?
   /// `{ <source>: count }` (sources of U18: text, html_href, html_src, form_action,
-  /// meta_refresh, srcset, attachment).
+  /// meta_refresh, srcset, attachment; step ATP-2: qr).
   sources             Json
   occurrences         Int         @db.UnsignedSmallInt
   /// Lifecycle round of the scan that first stored the URL.
@@ -3439,6 +3466,64 @@ model UrlScanResult {
   @@index([messageId, receivedAt])
   @@index([organizationId, urlSha256])
   @@map("url_scan_results")
+}
+
+/// PARTITIONED by RANGE COLUMNS(received_at), monthly (6 months, core; step ATP-2 QR10, §3.1,
+/// ADR-0113). One row per decoded QR symbol, and one row (`symbol_index` 0, symbol columns NULL)
+/// per image with status `limit` or `error`, of a scan round with a definite final result of the
+/// `url` engine, written with the URL rows in that final row's finalize transaction (idempotent on
+/// the unique key). Metadata only: never image bytes, never non-URL payload text (kind, length
+/// and SHA-256; no hash for `wifi`). Images without a code, too small, unsupported, invalid,
+/// duplicate or count-skipped have no row (counted in `scan_engine_results.evidence.qr`). No
+/// foreign keys.
+model QrCodeFinding {
+  id               BigInt         @default(autoincrement()) @db.UnsignedBigInt
+  receivedAt       DateTime       @map("received_at") @db.DateTime(3)
+  messageId        BigInt         @map("message_id") @db.UnsignedBigInt
+  organizationId   BigInt         @map("organization_id") @db.UnsignedBigInt
+  /// email_scans.id of the round.
+  scanId           BigInt         @map("scan_id") @db.UnsignedBigInt
+  /// Deterministic image order of the round (QR5).
+  imageIndex       Int            @map("image_index") @db.UnsignedSmallInt
+  /// Symbol order within the image; 0 for image-level (`limit` / `error`) rows.
+  symbolIndex      Int            @map("symbol_index") @db.UnsignedTinyInt
+  imageOrigin      QrImageOrigin  @map("image_origin")
+  /// email_attachments.part_index of the image; NULL for `html_data_image`.
+  partIndex        Int?           @map("part_index") @db.UnsignedSmallInt
+  /// SHA-256 of the image bytes; NULL for an oversize `data:` URI that was not decoded.
+  imageSha256      String?        @map("image_sha256") @db.Char(64)
+  /// `png`, `jpeg`, `gif`, `bmp` or `unknown` (from the header).
+  imageType        String         @map("image_type") @db.VarChar(8)
+  sizeBytes        Int            @map("size_bytes") @db.UnsignedInt
+  width            Int?           @db.UnsignedInt
+  height           Int?           @db.UnsignedInt
+  frameCount       Int?           @map("frame_count") @db.UnsignedSmallInt
+  status           QrDecodeStatus
+  /// QR_LIMIT_CODES (`limit.bytes`, `limit.pixels`, …) when `status = limit`.
+  limitCode        String?        @map("limit_code") @db.VarChar(32)
+  /// `decoder_crash` when `status = error`.
+  errorCode        String?        @map("error_code") @db.VarChar(32)
+  /// `qr`, `micro_qr` or `rmqr` (decoded rows).
+  symbology        String?        @db.VarChar(16)
+  payloadKind      QrPayloadKind? @map("payload_kind")
+  /// Characters of the payload text (at most QR_MAX_PAYLOAD_CHARS are read).
+  payloadLength    Int?           @map("payload_length") @db.UnsignedSmallInt
+  payloadTruncated Boolean        @default(false) @map("payload_truncated")
+  /// SHA-256 of the payload text; never for `wifi` (it holds a credential).
+  payloadSha256    String?        @map("payload_sha256") @db.Char(64)
+  /// message_urls.url_seq of the payload's (first) URL.
+  urlSeq           Int?           @map("url_seq") @db.UnsignedSmallInt
+  /// `qr-decode/<n>;zxing-wasm=<version>` (QR_DECODER_VERSION).
+  decoderVersion   String         @map("decoder_version") @db.VarChar(48)
+  /// Decode round trip of the image (never returned to tenants).
+  durationMs       Int            @map("duration_ms") @db.UnsignedInt
+  createdAt        DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@id([id, receivedAt])
+  @@unique([scanId, imageIndex, symbolIndex, receivedAt])
+  @@index([messageId, receivedAt])
+  @@index([organizationId, receivedAt])
+  @@map("qr_code_findings")
 }
 
 /// PARTITIONED by RANGE COLUMNS(received_at), monthly (6 months, core; step 4.3 §3, U11). One

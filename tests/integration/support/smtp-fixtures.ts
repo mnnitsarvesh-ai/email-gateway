@@ -730,6 +730,8 @@ export class SmtpFixtures {
     await this.prisma.urlDynamicInspection.deleteMany({ where });
     await this.prisma.urlRewrite.deleteMany({ where });
     await this.prisma.urlScanResult.deleteMany({ where });
+    // Step ATP-2: the url engine's QR-code findings (partitioned, no foreign keys).
+    await this.prisma.qrCodeFinding.deleteMany({ where });
     await this.prisma.messageUrl.deleteMany({ where });
     // Step 4.4 (docs/plan/steps/12-phishing-bec.md §3): the bec engine's result rows (no
     // foreign keys) and feedback recorded against them.

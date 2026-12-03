@@ -269,3 +269,57 @@ describe('step ATP-1 additive placements (TI8)', () => {
     expect(attachment.evidence.unmappedCodes).toEqual([]);
   });
 });
+
+describe('step ATP-2 additive placements (QR9)', () => {
+  it('places the QR codes without changing existing signals', () => {
+    const qr = RISK_SIGNALS.find((s) => s.id === 'qr_url_threat')!;
+    expect(qr).toMatchObject({
+      group: 'phishing_content',
+      weight: 250,
+      trustReducible: false,
+      codes: ['url:qr.url_threat'],
+    });
+    expect([...qr.directions].sort()).toEqual(['inbound', 'internal']);
+    expect(signalForAssertion('url:qr.url_threat')?.id).toBe('qr_url_threat');
+    expect(signalForAssertion('url:qr.decode_incomplete')?.id).toBe('coverage_limits');
+    expect(signalForAssertion('url:url.from_qr')).toBeUndefined();
+    expect(isInformationalAssertion('url', 'url.from_qr')).toBe(true);
+    const coverage = RISK_SIGNALS.find((s) => s.id === 'coverage_limits')!;
+    expect([coverage.group, coverage.weight]).toEqual(['coverage', 60]);
+  });
+
+  it('a QR URL threat adds the quishing signal on top of the URL group (max groups)', () => {
+    const urlOnly = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'suspicious', ['url.credential_form', 'url.from_qr'])),
+      PROFILE,
+    );
+    const withQr = scoreRisk(
+      build(
+        withCodes(cleanRows(), 'url', 'suspicious', [
+          'url.credential_form',
+          'url.from_qr',
+          'qr.url_threat',
+        ]),
+      ),
+      PROFILE,
+    );
+    expect(urlOnly.evidence.unmappedCodes).toEqual([]);
+    expect(withQr.evidence.unmappedCodes).toEqual([]);
+    expect(withQr.contributions.map((c) => c.signal)).toContain('qr_url_threat');
+    expect(urlOnly.contributions.map((c) => c.signal)).not.toContain('qr_url_threat');
+    expect(withQr.score).toBeGreaterThan(urlOnly.score);
+  });
+
+  it('an incomplete decode is a coverage limit and never scores like a threat', () => {
+    const result = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'unknown', ['qr.decode_incomplete'])),
+      PROFILE,
+    );
+    expect(result.evidence.unmappedCodes).toEqual([]);
+    expect(result.contributions.map((c) => c.signal).sort()).toEqual([
+      'coverage_limits',
+      'engine_unknown_url',
+    ]);
+    expect(result.contributions.map((c) => c.signal)).not.toContain('qr_url_threat');
+  });
+});

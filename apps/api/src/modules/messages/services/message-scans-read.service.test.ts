@@ -65,6 +65,7 @@ function setup(rows: ScanRoundRow[], found = true) {
     urlRewrites: vi.fn(() => Promise.resolve([] as unknown[])),
     urlInspections: vi.fn(() => Promise.resolve([] as unknown[])),
     urlClicks: vi.fn(() => Promise.resolve([] as unknown[])),
+    qrFindings: vi.fn(() => Promise.resolve([] as unknown[])),
     dlpResults: vi.fn(() => Promise.resolve([] as unknown[])),
     dlpEvidence: vi.fn(() => Promise.resolve([] as unknown[])),
     dlpPublicIds: vi.fn(() => Promise.resolve(NO_DLP_IDS)),
@@ -183,6 +184,7 @@ describe('MessageScansReadService (step 4.1 S16)', () => {
     await without.service.list(reader, scope, message.publicId, { limit: 10 });
     expect(without.scans.messageUrls).not.toHaveBeenCalled();
     expect(without.scans.urlClicks).not.toHaveBeenCalled();
+    expect(without.scans.qrFindings).not.toHaveBeenCalled();
 
     const { service, scans } = setup([round(30n, 2)]);
     scans.engineResults.mockResolvedValue([
@@ -222,6 +224,7 @@ describe('MessageScansReadService (step 4.1 S16)', () => {
     expect(scans.urlRewrites).toHaveBeenCalledWith(scope, message, [30n]);
     expect(scans.urlInspections).toHaveBeenCalledWith(scope, message, [30n]);
     expect(scans.urlClicks).toHaveBeenCalledWith(scope, message);
+    expect(scans.qrFindings).toHaveBeenCalledWith(scope, message, [30n]);
     expect(page.data[0]!.engines[0]).toMatchObject({
       engine: 'url',
       outcome: 'skipped',
@@ -229,6 +232,7 @@ describe('MessageScansReadService (step 4.1 S16)', () => {
       completedAt: '2026-11-05T08:00:05.000Z',
       urls: [],
       rewrite: { status: 'skipped', skipReason: 'no_urls' },
+      qr: null,
     });
   });
 

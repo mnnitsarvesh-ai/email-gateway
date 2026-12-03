@@ -122,12 +122,31 @@ describe('Security scan details (/messages/[messageId]/scans)', () => {
     expect(await screen.findByText('javascript:alert(document.domain)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+    // Only a URL with `sources.qr` carries the QR code badge (step ATP-2).
+    expect(screen.queryByText('QR code')).not.toBeInTheDocument();
     expectNoInjectedMarkup(container);
     await expectNoAxeViolations(container);
 
     await user.click(screen.getByRole('tab', { name: 'Policy evaluations' }));
     expect(await screen.findAllByText('Decided by')).not.toHaveLength(0);
     await waitFor(() => expect(currentTestUrl()).toContain('tab=policy'));
+    await expectNoAxeViolations(container);
+  });
+
+  it('marks a URL decoded from a QR code with an accessible badge (step ATP-2)', async () => {
+    mockScans({
+      UrlProtectionController_ofMessage_v1: () =>
+        okJson({
+          data: [urlRow({ sources: { qr: 1 }, flags: ['url.from_qr'] })],
+          nextCursor: null,
+        }),
+    });
+    const { container } = renderWithProviders(<ScanDetails messageId={MESSAGE_ID} />, {
+      route: `/messages/${MESSAGE_ID}/scans?tab=urls`,
+    });
+    const badge = await screen.findByText('QR code');
+    expect(badge).toHaveAttribute('title', 'This URL was decoded from a QR code in an image');
+    expect(screen.getByText('url.from_qr')).toBeInTheDocument();
     await expectNoAxeViolations(container);
   });
 

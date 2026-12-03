@@ -11,6 +11,7 @@ export * from './landing';
 export * from './lookalike';
 export * from './net';
 export * from './normalize';
+export * from './qr';
 export * from './reputation';
 export * from './rewrite';
 export * from './token';

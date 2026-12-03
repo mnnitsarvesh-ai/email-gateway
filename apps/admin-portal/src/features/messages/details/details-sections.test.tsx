@@ -10,7 +10,7 @@ import {
   type MockHandler,
   type SystemRoleKey,
 } from '@/test';
-import { expectNoInjectedMarkup, scanRound } from '../test-data';
+import { expectNoInjectedMarkup, qrScan, scanRound, urlRow } from '../test-data';
 import { MessageDetails } from './message-details';
 import { sectionAllowed, sectionById, type SectionId } from './sections';
 import {
@@ -346,6 +346,93 @@ describe('Email details: section details', () => {
       },
     });
     expect(await screen.findByText(/No masked DLP result for this round/)).toBeInTheDocument();
+  });
+
+  it('urls: QR-sourced URLs carry a badge; the round shows the QR codes block (step ATP-2)', async () => {
+    const round = fullRound();
+    const { container } = renderSection('urls', {
+      overrides: {
+        UrlProtectionController_ofMessage_v1: () =>
+          okJson({
+            data: [
+              urlRow({ sources: { qr: 1 }, flags: ['url.from_qr'] }),
+              urlRow({ urlSeq: 1, url: 'https://plain.example.test/' }),
+            ],
+            nextCursor: null,
+          }),
+        MessageScansController_scansOf_v1: () =>
+          okJson({
+            messageId: MESSAGE_ID,
+            data: [
+              {
+                ...round,
+                engines: round.engines.map((e) =>
+                  e.engine === 'url'
+                    ? {
+                        ...e,
+                        urls: e.urls!.map((u) => ({ ...u, sources: { qr: 1, html_href: 1 } })),
+                        qr: qrScan(),
+                      }
+                    : e,
+                ),
+              },
+            ],
+            nextCursor: null,
+          }),
+      },
+    });
+    const block = (await screen.findByRole('heading', { name: 'QR codes', level: 3 }))
+      .parentElement!.parentElement!.parentElement as HTMLElement;
+    // URL table row + round grid row: one badge each (the plain URL has none).
+    expect(screen.getAllByText('QR code')).toHaveLength(2);
+    expect(within(block).getByText('Incomplete (image dimensions)')).toBeInTheDocument();
+    expect(within(block).getByText('Images scanned').nextElementSibling).toHaveTextContent('3');
+    expect(within(block).getByText('QR codes found').nextElementSibling).toHaveTextContent('1');
+    expect(within(block).getByText('Unsupported').nextElementSibling).toHaveTextContent('2');
+    expect(within(block).getByText('Skipped').nextElementSibling).toHaveTextContent('4');
+    const grid = within(block).getByRole('table', { name: 'QR findings of round 0' });
+    const rows = within(grid).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent(/Inline image part 2.*Decoded.*URL.*#0.*180 × 180/);
+    expect(rows[1]).toHaveTextContent(
+      /Attachment part 3.*Decode incomplete \(frame count\).*—.*—.*640 × 480, 150 frames/,
+    );
+    expect(rows[2]).toHaveTextContent(
+      /Image embedded in HTML.*Decoded.*Wi-Fi network \(truncated\)/,
+    );
+    expect(rows[3]).toHaveTextContent(/Inline image part 5.*Decoder error/);
+    expect(container.querySelector('img')).toBeNull();
+    expect(within(block).queryAllByRole('link')).toHaveLength(0);
+    expect(within(block).queryAllByRole('button')).toHaveLength(0);
+    await expectNoAxeViolations(container);
+  });
+
+  it('urls: a disabled or pre-ATP-2 round (qr null) is stated or absent', async () => {
+    const round = fullRound();
+    const withQr = (qr: ReturnType<typeof qrScan> | null) => () =>
+      okJson({
+        messageId: MESSAGE_ID,
+        data: [
+          {
+            ...round,
+            engines: round.engines.map((e) => (e.engine === 'url' ? { ...e, qr } : e)),
+          },
+        ],
+        nextCursor: null,
+      });
+    const disabled = renderSection('urls', {
+      overrides: {
+        MessageScansController_scansOf_v1: withQr(
+          qrScan({ enabled: false, images: 0, incomplete: 0, limits: [], findings: [] }),
+        ),
+      },
+    });
+    expect(await screen.findByText('Disabled')).toBeInTheDocument();
+    expect(screen.getByText('No QR code or undecoded image in this round.')).toBeInTheDocument();
+    disabled.unmount();
+    renderSection('urls', { overrides: { MessageScansController_scansOf_v1: withQr(null) } });
+    expect(await screen.findByText('Links rewritten')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'QR codes' })).not.toBeInTheDocument();
   });
 
   it('delivery: events can be narrowed to one recipient and the history pages with the v0 cursor', async () => {
