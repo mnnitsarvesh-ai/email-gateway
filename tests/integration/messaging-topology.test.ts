@@ -24,7 +24,7 @@ import { stack } from './support/env';
  * step 3.3 L7; v3: step 4.1 S2; v4: step 4.2 A2; v5: step 4.3 U2; v6: step 4.4 B3; v7: step 4.5
  * D2; v8: step 4.6 X11; v9: step 5.2 P15; v10: step 5.3 Q27; v11: step 6.2 §4.3; v12: step 8.1 A26;
  * v13: step 8.4 §4.1; v14: step 8.2 D12; v15: step AI-R D8; v16: step AI-6 D5; v17: step API-1
- * D7; v18: step API-3 C2.1, C12; v19: step API-4 A8.3): checks through the management API. The prune case adds one stray binding to the dormant
+ * D7; v18: step API-3 C2.1, C12; v19: step API-4 A8.3; v20: step ATP-5 C8): checks through the management API. The prune case adds one stray binding to the dormant
  * `scan.auth` and lets `init.mjs` remove it again.
  */
 /**
@@ -51,9 +51,11 @@ import { stack } from './support/env';
  * retry binding): 78 (73 queue + 5 exchange bindings). v18 (step API-3 C2.1, C12): email.mailbox
  * adds mail.threat.late_signal.v1 and email.notifications mail.report.feedback_requested.v1: 80
  * (75 queue + 5 exchange bindings). v19 (step API-4 A8.3): email.webhooks adds
- * mail.message.copy_detected.v1: 81 (76 queue + 5 exchange bindings).
+ * mail.message.copy_detected.v1: 81 (76 queue + 5 exchange bindings). v20 (step ATP-5 C8):
+ * email.campaigns adds two (mail.message.scanned.v1 + its retry binding): 83 (78 queue + 5
+ * exchange bindings).
  */
-const TOPOLOGY_BINDINGS = 81;
+const TOPOLOGY_BINDINGS = 83;
 const api = new ManagementApi();
 const vhost = stack.rabbitmqVhost();
 
@@ -85,8 +87,8 @@ describe(`RabbitMQ topology v${TOPOLOGY_VERSION} on the real vhost`, () => {
     }
   });
 
-  it('has exactly the twenty-six durable quorum queues, each under its policy eg.<queue>', () => {
-    expect(QUEUE_NAMES).toHaveLength(26);
+  it('has exactly the twenty-seven durable quorum queues, each under its policy eg.<queue>', () => {
+    expect(QUEUE_NAMES).toHaveLength(27);
     expect(queues.map((q) => q.name).sort()).toEqual([...QUEUE_NAMES].sort());
     for (const queue of queues) {
       expect(queue.type, queue.name).toBe('quorum');
@@ -157,10 +159,10 @@ describe(`RabbitMQ topology v${TOPOLOGY_VERSION} on the real vhost`, () => {
     expect(bindings.filter((b) => b.destination_type === 'exchange')).toHaveLength(5);
   });
 
-  it('is topology v19: the vhost description and the rescan bindings (steps 4.1 S2, 4.2 A2, 4.3 U2, 4.4 B3, 4.5 D2, 4.6 X11, 5.2 P15, 5.3 Q27, 6.2, 8.1, 8.4, 8.2, AI-R, AI-6, API-1, API-3, API-4)', async () => {
-    expect(TOPOLOGY_VERSION).toBe(19);
+  it('is topology v20: the vhost description and the rescan bindings (steps 4.1 S2, 4.2 A2, 4.3 U2, 4.4 B3, 4.5 D2, 4.6 X11, 5.2 P15, 5.3 Q27, 6.2, 8.1, 8.4, 8.2, AI-R, AI-6, API-1, API-3, API-4, ATP-5)', async () => {
+    expect(TOPOLOGY_VERSION).toBe(20);
     const info = await api.get<{ description?: string }>(`/vhosts/${encodeURIComponent(vhost)}`);
-    expect(info.description).toBe('email-gateway topology v19');
+    expect(info.description).toBe('email-gateway topology v20');
     const rescan = bindings
       .filter(
         (b) =>
@@ -623,6 +625,49 @@ describe(`RabbitMQ topology v${TOPOLOGY_VERSION} on the real vhost`, () => {
     for (const user of await consumerUsers('email.quarantine')) expect(user).toBe(engine);
   });
 
+  it('email.campaigns is a lossy work queue without dead-lettered heads (v20) for the policy-engine campaigns role (eg-policy-engine) only', async () => {
+    expect(queueDefinition('email.campaigns')).toMatchObject({
+      role: 'work',
+      homeExchange: 'email.policy',
+      lossy: true,
+      lossyDeadLetterHeads: false,
+      consumer: {
+        kind: 'ledger',
+        ledgerName: 'policy-engine.campaigns',
+        service: 'policy-engine',
+      },
+    });
+    expect(bindingsOf('email.campaigns')).toEqual(
+      [
+        'email.security [org.*.mail.message.scanned.v1]',
+        'email.policy [retry.email.campaigns.#]',
+      ].sort(),
+    );
+    // Drop-head at 500 000 without dead-letter keys (like ato.mail): never blocks the relay.
+    expect(queues.find((q) => q.name === 'email.campaigns')?.effective_policy_definition).toEqual({
+      'delivery-limit': 20,
+      overflow: 'drop-head',
+      'max-length': 500_000,
+    });
+    const reached = (exchange: string, key: string) =>
+      bindings
+        .filter((b) => b.source === exchange && topicMatches(b.routing_key, key))
+        .map((b) => `${b.destination_type}:${b.destination}`)
+        .sort();
+    expect(reached('email.policy', 'retry.email.campaigns.org.42.mail.message.scanned.v1')).toEqual(
+      ['queue:email.campaigns'],
+    );
+    expect(
+      reached('email.events', 'dead-letter.email.campaigns.org.42.mail.message.scanned.v1'),
+    ).toEqual(['queue:email.dead-letter']);
+    // Campaign events reach only the firehose (through email.events).
+    for (const type of ['mail.campaign.detected.v1', 'mail.campaign.updated.v1']) {
+      expect(reached('email.security', `org.42.${type}`), type).toEqual(['exchange:email.events']);
+    }
+    const engine = process.env.RABBITMQ_POLICY_ENGINE_USER || 'eg-policy-engine';
+    for (const user of await consumerUsers('email.campaigns')) expect(user).toBe(engine);
+  });
+
   it('routes the policy and quarantine events on the live bindings (v10/v11/v12): decision → firehose and webhook fanout, release request → email.quarantine, archive request → email.archive, notifications → email.notifications', () => {
     const route = (exchange: string, type: string) =>
       bindings
@@ -661,7 +706,12 @@ describe(`RabbitMQ topology v${TOPOLOGY_VERSION} on the real vhost`, () => {
     // v12 (step 8.1 A26): no longer dormant (see the email.archive case below).
     expect(queueDefinition('email.archive').role).toBe('work');
     // Retry hops on email.policy reach exactly their own queue.
-    for (const queue of ['email.policy.evaluate', 'email.notifications', 'email.quarantine']) {
+    for (const queue of [
+      'email.policy.evaluate',
+      'email.notifications',
+      'email.quarantine',
+      'email.campaigns',
+    ]) {
       const reached = bindings
         .filter(
           (b) =>
@@ -846,6 +896,8 @@ describe(`RabbitMQ topology v${TOPOLOGY_VERSION} on the real vhost`, () => {
     expect(reached('email.security', 'org.42.mail.message.scanned.v1')).toEqual([
       'exchange:email.events',
       'queue:ato.mail',
+      // v20 (step ATP-5 C8): the campaign correlator.
+      'queue:email.campaigns',
       'queue:email.policy.evaluate',
       'queue:email.webhooks',
     ]);

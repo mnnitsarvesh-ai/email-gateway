@@ -1,3 +1,5 @@
+import { CAMPAIGN_RETENTION_LOCKS } from './campaigns/campaigns.module';
+import { CampaignsConsumer } from './campaigns/campaigns.consumer';
 import { Test } from '@nestjs/testing';
 import {
   AmqpConnection,
@@ -74,6 +76,8 @@ describe('AppModule wiring', () => {
       .useValue(stub('s3', { client: {}, mailBucket: 'test-mail' }))
       .overrideProvider(SWEEPER_LOCKS)
       .useValue(idleLocks)
+      .overrideProvider(CAMPAIGN_RETENTION_LOCKS)
+      .useValue(idleLocks)
       .compile();
     await moduleRef.init();
     try {
@@ -94,6 +98,10 @@ describe('AppModule wiring', () => {
         'quarantine_entries',
         'quarantine_pending_approvals',
         'amqp_connection_up',
+        // Step ATP-5: the campaigns role.
+        'campaign_events_total',
+        'campaigns_created_total',
+        'campaign_correlation_duration_seconds',
       ]) {
         expect(metrics).toContain(`# TYPE ${name} `);
       }
@@ -103,11 +111,12 @@ describe('AppModule wiring', () => {
         QuarantineReleaseConsumer,
       );
       expect(moduleRef.get(QuarantineSweeper, { strict: false }).running).toBe(true);
-      // Started at bootstrap: both consumers subscribe once the broker connects.
-      expect(amqp.calls.setups).toBe(2);
+      expect(moduleRef.get(CampaignsConsumer, { strict: false })).toBeInstanceOf(CampaignsConsumer);
+      // Started at bootstrap: the three consumers subscribe once the broker connects.
+      expect(amqp.calls.setups).toBe(3);
       expect(amqp.calls.topology).toContainEqual({
         exchanges: ['email.policy', 'email.events'],
-        queues: ['email.policy.evaluate', 'email.quarantine'],
+        queues: ['email.policy.evaluate', 'email.quarantine', 'email.campaigns'],
       });
     } finally {
       await moduleRef.close();
@@ -117,6 +126,7 @@ describe('AppModule wiring', () => {
   it.each([
     ['evaluate', ['email.policy.evaluate'], true, false],
     ['quarantine', ['email.quarantine'], false, true],
+    ['campaigns', ['email.campaigns'], false, false],
   ] as const)(
     'POLICY_ENGINE_ROLES=%s loads only its modules (Q28)',
     async (roles, queues, evaluate, quarantine) => {
@@ -134,6 +144,8 @@ describe('AppModule wiring', () => {
         .useValue(stub('s3', { client: {}, mailBucket: 'test-mail' }))
         .overrideProvider(SWEEPER_LOCKS)
         .useValue(idleLocks)
+        .overrideProvider(CAMPAIGN_RETENTION_LOCKS)
+        .useValue(idleLocks)
         .compile();
       await moduleRef.init();
       try {
@@ -148,6 +160,7 @@ describe('AppModule wiring', () => {
         expect(has(PolicyEvaluateConsumer)).toBe(evaluate);
         expect(has(QuarantineReleaseConsumer)).toBe(quarantine);
         expect(has(QuarantineSweeper)).toBe(quarantine);
+        expect(has(CampaignsConsumer)).toBe(roles === 'campaigns');
         expect(amqp.calls.setups).toBe(1);
         expect(amqp.calls.topology).toContainEqual({
           exchanges: ['email.policy', 'email.events'],

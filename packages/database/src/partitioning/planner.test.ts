@@ -36,10 +36,21 @@ const daily = (...names: string[]): ExistingPartition[] => [
 const utc = (iso: string) => new Date(iso);
 
 describe('registry', () => {
-  it('lists the 43 partitioned tables (D3, steps 2.3, 3.1, 4.1, 4.2, 4.3, 4.4, 4.5, 5.1, 6.2, 8.1, 8.4, 8.6, API-1 and ATP-2) with their retention', () => {
-    expect(PARTITION_REGISTRY).toHaveLength(43);
-    expect(new Set(PARTITION_REGISTRY.map((s) => s.table)).size).toBe(43);
+  it('lists the 45 partitioned tables (D3, steps 2.3, 3.1, 4.1, 4.2, 4.3, 4.4, 4.5, 5.1, 6.2, 8.1, 8.4, 8.6, API-1, ATP-2 and ATP-5) with their retention', () => {
+    expect(PARTITION_REGISTRY).toHaveLength(45);
+    expect(new Set(PARTITION_REGISTRY.map((s) => s.table)).size).toBe(45);
     const byTable = Object.fromEntries(PARTITION_REGISTRY.map((s) => [s.table, s]));
+    // Step ATP-5 (§3, C10): fingerprints and campaign members live as long as email_scans.
+    for (const table of ['message_fingerprints', 'campaign_members']) {
+      expect(byTable[table], table).toMatchObject({
+        column: 'received_at',
+        granularity: 'month',
+        retention: 6,
+        drop: true,
+        tier: 'core',
+      });
+      expect(byTable[table]!.guard).toBeUndefined();
+    }
     // Step API-1 (§3.2): the per-mailbox copy records live as long as email_messages (core).
     expect(byTable.api_message_copies).toMatchObject({
       column: 'received_at',

@@ -13,6 +13,8 @@ import {
   S3Service,
 } from '@email-gateway/common';
 import { createLogger } from '@email-gateway/logger';
+import { CampaignsModule } from './campaigns/campaigns.module';
+import { CAMPAIGNS_QUEUE } from './campaigns/campaigns.consumer';
 import { hasRole, type WorkerConfig } from './config';
 import { PolicyEngineCoreModule } from './core.module';
 import { EvaluationModule } from './evaluation/evaluation.module';
@@ -38,6 +40,11 @@ export const SERVICE_NAME = 'policy-engine';
  * on `email.quarantine` and the leader-elected sweeper (expiry, approvals, purge, adoption,
  * digests, retention). Compose runs both in one container; Kubernetes runs `policy-engine`
  * (evaluate) and `quarantine-worker` (quarantine) from the same image.
+ *
+ * Step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md C4, C10, ADR-0117): `campaigns` =
+ * the cross-email campaign correlator on `email.campaigns` (ledger `policy-engine.campaigns`, Redis
+ * windows per organization) and the leader-locked campaign lifecycle job. Kubernetes runs it as
+ * `campaign-correlator` from the same image.
  *
  * Data plane: the MySQL **writer** only (ADR-0014), S3 (mail bucket), Redis (readiness, as in
  * phase 0), Prometheus metrics on GET /metrics. Readiness: mysql, rabbitmq (the role's queues
@@ -66,6 +73,7 @@ export class AppModule {
             queues: [
               ...(hasRole(config, 'evaluate') ? [POLICY_EVALUATE_QUEUE] : []),
               ...(hasRole(config, 'quarantine') ? [QUARANTINE_QUEUE] : []),
+              ...(hasRole(config, 'campaigns') ? [CAMPAIGNS_QUEUE] : []),
             ],
           },
         }),
@@ -75,6 +83,7 @@ export class AppModule {
         PolicyEngineCoreModule.forRoot(config, logger),
         ...(hasRole(config, 'evaluate') ? [EvaluationModule.forRoot(config, logger)] : []),
         ...(hasRole(config, 'quarantine') ? [QuarantineModule.forRoot(config, logger)] : []),
+        ...(hasRole(config, 'campaigns') ? [CampaignsModule.forRoot(config, logger)] : []),
         HealthModule.forRoot({
           service: { name: SERVICE_NAME, version: config.SERVICE_VERSION },
           indicators: [PrismaService, AmqpConnection, RedisService, S3Service],

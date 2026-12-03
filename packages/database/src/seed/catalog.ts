@@ -391,6 +391,17 @@ export const PERMISSIONS = Object.freeze([
       'Triage, assign, annotate and open advanced threat protection security incidents ' +
       '(step ATP-4)',
   },
+  // Step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md C11, §3; ADR-0117): read access to
+  // the organization's threat campaigns, held by every role holding threat_incidents:read
+  // (organization_admin and super_admin through TENANT_PERMISSIONS / ALL_PERMISSIONS;
+  // security_analyst, compliance_auditor and platform_admin explicitly). NOT in
+  // TENANT_READ_PERMISSIONS. The migration `atp_campaign_correlation` writes the same row
+  // (category `threat_incidents`, explicit).
+  {
+    key: 'threat_campaigns:read',
+    description: 'View advanced threat protection campaigns (step ATP-5)',
+    category: 'threat_incidents',
+  },
 ] as const satisfies readonly PermissionDef[]);
 
 /** Every permission key of the catalog. */
@@ -531,6 +542,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'assistant:use',
       // Step ATP-4 (A6): ATP security incidents, read only (as ato:read).
       'threat_incidents:read',
+      // Step ATP-5 (C11): ATP campaigns (as threat_incidents:read).
+      'threat_campaigns:read',
     ],
   },
   {
@@ -627,6 +640,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       // Step ATP-4 (A6): ATP security incidents (as ato:read / ato:manage).
       'threat_incidents:read',
       'threat_incidents:manage',
+      // Step ATP-5 (C11): ATP campaigns (as threat_incidents:read).
+      'threat_campaigns:read',
     ],
   },
   {
@@ -671,6 +686,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'assistant:use',
       // Step ATP-4 (A6): ATP security incidents, read only (as ato:read).
       'threat_incidents:read',
+      // Step ATP-5 (C11): ATP campaigns (as threat_incidents:read).
+      'threat_campaigns:read',
     ],
   },
   {

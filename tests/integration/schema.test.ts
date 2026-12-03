@@ -102,6 +102,9 @@ const PARTITIONED: Record<string, string> = {
   api_message_copies: 'received_at',
   // Step ATP-2 §3.1: decoded QR symbols and incomplete images of a url round.
   qr_code_findings: 'received_at',
+  // Step ATP-5 §3: campaign fingerprints of an inbound round and campaign membership snapshots.
+  message_fingerprints: 'received_at',
+  campaign_members: 'received_at',
 };
 
 /**
@@ -383,22 +386,28 @@ const TENANT_OWNED = [
   'api_mode_domain_settings',
   // Step ATP-1 §3.1: indicator cache generations (`platform` with NULL, `org:<id>` per tenant).
   'threat_intel_generations',
+  // Step ATP-5 §3: tenant campaign correlation (organization_id NOT NULL on all five).
+  'message_fingerprints',
+  'threat_campaigns',
+  'campaign_members',
+  'campaign_indicators',
+  'threat_campaign_events',
 ];
 
 const ALL_TABLES = [...NOT_TENANT_OWNED, ...TENANT_OWNED];
 
 describe('MySQL schema', () => {
-  it('has exactly the 201 data-model tables plus _prisma_migrations', async () => {
+  it('has exactly the 206 data-model tables plus _prisma_migrations', async () => {
     const rows = await prisma.$queryRaw<{ name: string }[]>`
       SELECT TABLE_NAME AS name FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
-    expect(ALL_TABLES).toHaveLength(201);
-    expect(new Set(ALL_TABLES).size).toBe(201);
+    expect(ALL_TABLES).toHaveLength(206);
+    expect(new Set(ALL_TABLES).size).toBe(206);
     expect(rows.map((r) => r.name).sort()).toEqual([...ALL_TABLES, '_prisma_migrations'].sort());
   });
 
   it('partitions the 43 high-volume tables by RANGE COLUMNS with a pmax partition', async () => {
-    expect(Object.keys(PARTITIONED)).toHaveLength(43);
+    expect(Object.keys(PARTITIONED)).toHaveLength(45);
     const rows = await prisma.$queryRaw<
       { tableName: string; method: string; expression: string; partitionName: string }[]
     >`
@@ -8407,7 +8416,7 @@ describe('step API-3 API-mode clawback and report schema (37-api-mode-clawback-r
     // No backfill: nothing is a report mailbox or has a clawback before API-3 writers run, and
     // the partition registry is unchanged (no new partitioned table).
     // Step ATP-2 added qr_code_findings later (43).
-    expect(Object.keys(PARTITIONED)).toHaveLength(43);
+    expect(Object.keys(PARTITIONED)).toHaveLength(45);
   });
 
   it('dedupes signals and targets, cascades targets, enforces RESTRICT and the §3.4 purge order', async () => {
@@ -8718,7 +8727,7 @@ describe('step API-4 API-mode parity and onboarding schema (38-api-mode-parity-o
     expect(PARTITIONED[table]).toBeUndefined();
     // No new partitioned table (§3.2).
     // Step ATP-2 added qr_code_findings later (43).
-    expect(Object.keys(PARTITIONED)).toHaveLength(43);
+    expect(Object.keys(PARTITIONED)).toHaveLength(45);
   });
 
   it('adds the §3.1 columns, appended enum values and indexes to existing tables', async () => {
@@ -9248,7 +9257,7 @@ describe('step ATP-1 threat intelligence schema (39-atp-threat-intelligence.md �
     expect(PARTITIONED[table]).toBeUndefined();
     // No new partitioned table (§3).
     // Step ATP-2 added qr_code_findings later (43).
-    expect(Object.keys(PARTITIONED)).toHaveLength(43);
+    expect(Object.keys(PARTITIONED)).toHaveLength(45);
   });
 
   it('evolves threat_indicators and malware_signatures (§3.2, §3.3): columns, cidr, keys, indexes', async () => {

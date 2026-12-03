@@ -290,6 +290,9 @@ export function scoreRisk(input: ScoringInput, resolved: ResolvedProfile): RiskR
     for (const code of sandbox.reasonCodes) collect('sandbox', code);
   }
 
+  // Step ATP-5 C9: prior membership of a campaign ≥ medium (inbound only, by the signal).
+  if (input.campaign) collect('campaign', `member.${input.campaign.severity}`);
+
   const has = (id: string): boolean => fired.has(id);
 
   // (c) Hard blocks, before trust.

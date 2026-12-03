@@ -44,11 +44,15 @@ export interface IncidentCategoryDefinition {
   readonly featureKey: string | null;
   /** The category's answer to a mutation while its feature is off. */
   notEnabled(): CodedHttpException;
-  /** Display strings of subjects by `subject_ref_id` (bounded batch; replica or writer). */
+  /**
+   * Display strings of subjects by `subject_ref_id` (bounded batch; replica or writer), all of
+   * one subject type (step ATP-5: `email_threat` has `message` and `campaign` subjects).
+   */
   subjectDisplays(
     db: Db,
     organizationId: bigint,
     refIds: readonly bigint[],
+    subjectType?: string,
   ): Promise<Map<bigint, string | null>>;
   /**
    * Opens a manual incident for a resolved subject (`POST /incidents`, D12) in the caller's
@@ -248,6 +252,11 @@ export function emailThreatSubjectDisplay(receivedAt: Date): string {
   return `Message received ${receivedAt.toISOString()}`;
 }
 
+/** Step ATP-5 C7: the display of a campaign subject (no content: the detection time only). */
+export function emailThreatCampaignDisplay(detectedAt: Date): string {
+  return `Campaign detected ${detectedAt.toISOString()}`;
+}
+
 /** The ATP view of a message (`atpScoreOf(risk_score)`, `atp_severity`); null without a score. */
 function messageAtp(message: unknown): { score: number; severity: string | null } | null {
   if (message === null || typeof message !== 'object') return null;
@@ -271,9 +280,27 @@ const emailThreatCategory: IncidentCategoryDefinition = {
   reportSenders: false,
   // Never answered: the category has no plan feature (kept for the interface).
   notEnabled: incidentCategoryUnsupported,
-  async subjectDisplays(db: Db, organizationId: bigint, refIds: readonly bigint[]) {
+  async subjectDisplays(
+    db: Db,
+    organizationId: bigint,
+    refIds: readonly bigint[],
+    subjectType?: string,
+  ) {
     const out = new Map<bigint, string | null>();
     if (refIds.length === 0) return out;
+    if (subjectType === 'campaign') {
+      // Step ATP-5 C7: `threat_campaigns` ids (never looked up as message ids).
+      const campaigns = await db.threatCampaign.findMany({
+        where: { organizationId, id: { in: [...new Set(refIds)] } },
+        select: { id: true, organizationId: true, detectedAt: true },
+      });
+      for (const c of campaigns) {
+        if (c.organizationId === organizationId) {
+          out.set(c.id, emailThreatCampaignDisplay(c.detectedAt));
+        }
+      }
+      return out;
+    }
     // `message_identities` is the unpartitioned registry of `email_messages` ids (same id).
     const rows = await db.messageIdentity.findMany({
       where: { organizationId, id: { in: [...new Set(refIds)] } },

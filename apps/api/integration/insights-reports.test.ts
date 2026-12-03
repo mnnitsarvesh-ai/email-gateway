@@ -990,11 +990,41 @@ describe('step ATP-4: GET /reports/atp (docs/plan/steps/44-atp-score-response-in
         incident(3, 'open', 'high', new Date(aFrom.getTime() - 3 * DAY_MS)),
       ],
     });
+    // Step ATP-5 C11: two active campaigns (high detected in the window, medium before it) and
+    // one dormant campaign detected in the window.
+    const campaign = (
+      n: number,
+      status: 'active' | 'dormant',
+      severity: 'medium' | 'high',
+      detectedAt: Date,
+    ) => ({
+      organizationId: target.id,
+      status,
+      severity,
+      seedKind: 'url' as const,
+      seedHash: hex(7000 + n),
+      memberCount: 3,
+      threatMemberCount: 1,
+      recipientTotal: 3,
+      firstSeenAt: detectedAt,
+      lastSeenAt: detectedAt,
+      detectedAt,
+      severityChangedAt: detectedAt,
+      correlatorVersion: 'campaign-correlator/1',
+    });
+    await p.threatCampaign.createMany({
+      data: [
+        campaign(1, 'active', 'high', at(1)),
+        campaign(2, 'active', 'medium', new Date(aFrom.getTime() - 3 * DAY_MS)),
+        campaign(3, 'dormant', 'high', at(2)),
+      ],
+    });
   }
 
   const deleteAtp = async (ids: bigint[]) => {
     const where = { organizationId: { in: ids } };
     await ctx.prisma.securityIncident.deleteMany({ where });
+    await ctx.prisma.threatCampaign.deleteMany({ where });
     await ctx.prisma.qrCodeFinding.deleteMany({ where });
     await ctx.prisma.sandboxSubmission.deleteMany({ where });
     await ctx.prisma.urlScanResult.deleteMany({ where });
@@ -1038,7 +1068,12 @@ describe('step ATP-4: GET /reports/atp (docs/plan/steps/44-atp-score-response-in
         active: { total: 3, critical: 1, high: 2, medium: 0, low: 0 },
         openedInWindow: 3,
       },
-      campaigns: { available: false, availableFrom: 'ATP-5' },
+      campaigns: {
+        available: true,
+        active: 2,
+        bySeverity: { low: 0, medium: 1, high: 1, critical: 0 },
+        detectedInWindow: 2,
+      },
     });
     // Counts only: no address, URL hash or object key.
     expect(JSON.stringify(res.body)).not.toMatch(/@|org\/|[0-9a-f]{64}/);
@@ -1122,6 +1157,22 @@ describe('step ATP-4: GET /reports/atp (docs/plan/steps/44-atp-score-response-in
     ] as const) {
       const { tables, text } = await explain(ctx, sql);
       const t = tables.find((y) => y.table_name === 'security_incidents')!;
+      expect(t.key, text).toBe(key);
+      expect(['range', 'ref']).toContain(t.access_type);
+    }
+    // Step ATP-5 C11: organization first on the campaign indexes.
+    for (const [sql, key] of [
+      [
+        reportSql.atpActiveCampaigns(scope, 10_000),
+        'threat_campaigns_organization_id_status_severity_last_seen_a_idx',
+      ],
+      [
+        reportSql.atpDetectedCampaigns(scope, window, 10_000),
+        'threat_campaigns_organization_id_last_seen_at_id_idx',
+      ],
+    ] as const) {
+      const { tables, text } = await explain(ctx, sql);
+      const t = tables.find((y) => y.table_name === 'threat_campaigns')!;
       expect(t.key, text).toBe(key);
       expect(['range', 'ref']).toContain(t.access_type);
     }

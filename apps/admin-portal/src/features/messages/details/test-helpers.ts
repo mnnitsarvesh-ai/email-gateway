@@ -509,6 +509,8 @@ export interface RecordedRequest {
 export function detailHandlers(): Partial<Record<OperationId, MockHandler>> {
   return {
     MessagesController_detail_v1: () => okJson(messageDetail()),
+    // Step ATP-5 C12: the summary's campaign chips (`GET /campaigns?messageId=`).
+    CampaignsController_list_v1: () => okJson({ data: [], nextCursor: null }),
     MessageLifecycleController_lifecycle_v1: () => okJson(lifecycleBody()),
     MessageLifecycleController_history_v1: () =>
       okJson({

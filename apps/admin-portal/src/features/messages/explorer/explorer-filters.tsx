@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { useApiQuery } from '@/lib/api/hooks';
 import { FilterMultiSelect, FilterSelect, FilterText, optionsOf } from '../controls';
 import { ATP_SEVERITIES, ATP_SEVERITY_LABELS } from '../atp';
-import { messageHref } from '../links';
+import { campaignHref, messageHref } from '../links';
 import {
   DELIVERY_STATUSES,
   MAX_LIST_VALUES,
@@ -202,6 +202,27 @@ export function ExplorerFilters({
       {riskError ? (
         <p role="alert" className="text-xs font-medium text-destructive">
           {riskError}
+        </p>
+      ) : null}
+      {state.campaign ? (
+        <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          Showing the messages of{' '}
+          <Link
+            href={campaignHref(state.campaign)}
+            className="text-primary underline-offset-2 hover:underline"
+          >
+            a threat campaign
+          </Link>
+          .
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6"
+            onClick={() => setState({ campaign: undefined })}
+          >
+            <XIcon aria-hidden />
+            Remove the campaign filter
+          </Button>
         </p>
       ) : null}
       {state.domainId && !can.domains ? (

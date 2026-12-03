@@ -63,8 +63,9 @@ describe('risk-signals/2: versions, new signals and reserved ids', () => {
     }
   });
 
-  it('reserves campaign_member without mapping it', () => {
-    expect([...RISK_RESERVED_SIGNAL_IDS]).toEqual(['campaign_member']);
+  it('maps campaign_member since step ATP-5 C9 and reserves nothing', () => {
+    expect([...RISK_RESERVED_SIGNAL_IDS]).toEqual([]);
+    expect(RISK_SIGNAL_IDS).toContain('campaign_member');
     for (const id of RISK_RESERVED_SIGNAL_IDS) expect(RISK_SIGNAL_IDS).not.toContain(id);
   });
 });

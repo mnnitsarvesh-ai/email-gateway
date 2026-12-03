@@ -10,6 +10,8 @@ import {
   VerdictBadge,
 } from '@/components/domain';
 import { useApiQuery } from '@/lib/api/hooks';
+import { useCan } from '@/lib/auth/me';
+import { CampaignChips } from '@/features/campaigns/campaign-chips';
 import type { SuccessBody } from '@/lib/api/types';
 import { formatBytes, formatNumber, humanize } from '@/lib/format';
 import { DetailList, EnumBadge, Section, YesNo } from '../controls';
@@ -37,6 +39,7 @@ export function SubjectValue({ message }: { message: MessageDetailBody }) {
 /** Section 1: message summary (`MessagesController_detail`, `MessageLifecycleController_lifecycle`). */
 export function SummarySection({ message }: { message: MessageDetailBody }) {
   const m = message;
+  const canCampaigns = useCan('CampaignsController_list_v1');
   return (
     <div className="grid gap-4">
       <Section
@@ -97,6 +100,12 @@ export function SummarySection({ message }: { message: MessageDetailBody }) {
               ),
             },
             { label: 'Risk score', value: <RiskScore score={m.riskScore} /> },
+            // Step ATP-5 C12: the threat campaigns the message belongs to.
+            {
+              label: 'Campaigns',
+              hidden: !canCampaigns,
+              value: <CampaignChips messageId={m.id} />,
+            },
             { label: 'Recipients', value: formatNumber(m.recipientCount) },
             { label: 'Attachments', value: formatNumber(m.attachmentCount) },
             { label: 'Size', value: formatBytes(m.sizeBytes) },

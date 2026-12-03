@@ -21,7 +21,9 @@
  * docs/plan/steps/39-atp-threat-intelligence.md §6.1, TI5; ADR-0108/0109) the threat-intelligence
  * vocabularies and the confidence and source-trust gate, and (step ATP-4
  * docs/plan/steps/44-atp-score-response-incidents.md A1, A2; ADR-0115) the ATP view of the risk
- * score (severities, score and severity helpers) and the risk contribution confidences.
+ * score (severities, score and severity helpers) and the risk contribution confidences, and (step
+ * ATP-5 docs/plan/steps/45-atp-campaign-correlation.md C2–C6; ADR-0117) the campaign
+ * correlation vocabulary, severity rule and member milestones.
  *
  * Engines classify, policy decides (§2.0 invariant 8): nothing here rejects, quarantines or
  * delivers. The adapter interface itself lives with the adapters (email-worker
@@ -43,3 +45,4 @@ export * from './ato';
 export * from './security-incidents';
 export * from './threat-intel';
 export * from './atp';
+export * from './campaign';

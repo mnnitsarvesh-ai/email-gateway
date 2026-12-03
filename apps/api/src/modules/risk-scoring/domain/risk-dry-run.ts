@@ -1,5 +1,6 @@
 import {
   buildScoringInput,
+  campaignMembershipForRound,
   type ResolvedProfile,
   type RiskResult,
   RiskInputError,
@@ -43,7 +44,13 @@ export function roundRowsOf(
   scan: DryRunScanRow,
   rows: DryRunRows,
 ): RoundRows {
+  // Step ATP-5 C9: the same membership rule as the email-worker reader (omitted when none).
+  const campaign =
+    scan.startedAt === null
+      ? undefined
+      : campaignMembershipForRound(rows.campaignMembers, scan.startedAt);
   return {
+    ...(campaign ? { campaign } : {}),
     scan: {
       requiredEngines: scan.requiredEngines,
       scanKind: scan.scanKind as RoundRows['scan']['scanKind'],

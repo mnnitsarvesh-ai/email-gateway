@@ -7,6 +7,11 @@
  * `openOrLinkEmailThreatIncident`, executed by the policy-engine in its evaluation transaction) or
  * by an analyst (origin `manual`, the generic `POST /incidents`).
  *
+ * Step ATP-5 C7 (docs/plan/steps/45-atp-campaign-correlation.md; ADR-0117) adds the subject type
+ * `campaign`: one `threat_campaigns` row (`subject_ref_id` = campaign id, `subject_ref_time` NULL,
+ * `subject_public_id` = campaign public id), opened by the policy-engine campaign correlator
+ * (origin `detection`, `openOrLinkCampaignIncident` in `./email-threat-campaign`) or an analyst.
+ *
  * Content rule: ids, public ids, enums, integers and codes only — never a subject, address, body,
  * attachment name, indicator value or feed source name (incident rows, events, webhooks, alerts).
  */
@@ -43,8 +48,10 @@ export const EMAIL_THREAT_PERMISSIONS = Object.freeze({
 export const EMAIL_THREAT_DETECTOR_VERSION = 'policy-escalate/1';
 /** Category timeline event of every executed ESCALATE (opened or linked). */
 export const EMAIL_THREAT_ESCALATED_EVENT = 'atp.escalated';
-/** Report section ids of the category. */
-export const EMAIL_THREAT_REPORT_SECTIONS = ['atp.message', 'atp.risk'] as const;
+/** Report section ids of the category (`atp.campaign` for campaign subjects, step ATP-5 C7). */
+export const EMAIL_THREAT_REPORT_SECTIONS = ['atp.message', 'atp.risk', 'atp.campaign'] as const;
+/** Step ATP-5 C7: the campaign subject type of `email_threat`. */
+export const EMAIL_THREAT_CAMPAIGN_SUBJECT_TYPE = 'campaign' as const;
 /** At most this many risk contributions in the detail and the report. */
 export const EMAIL_THREAT_MAX_CONTRIBUTIONS = 10;
 /** Severity of an ESCALATE without an explicit severity on a message without a risk row. */
@@ -156,14 +163,76 @@ async function loadAll(tx: IncidentTx, incident: IncidentRow) {
   return { message, risk };
 }
 
+/**
+ * Bounded, content-free facts of a campaign subject (step ATP-5 C7): status, severity, seed kind,
+ * counts, first/last seen and the indicator count per kind — never an indicator value.
+ */
+async function campaignDetail(
+  tx: IncidentTx,
+  incident: Pick<IncidentRow, 'organizationId' | 'subjectRefId' | 'subjectPublicId'>,
+): Promise<Record<string, unknown>> {
+  const campaign = await tx.threatCampaign.findFirst({
+    where: { id: incident.subjectRefId, organizationId: incident.organizationId },
+    select: {
+      id: true,
+      status: true,
+      severity: true,
+      seedKind: true,
+      memberCount: true,
+      threatMemberCount: true,
+      maliciousMemberCount: true,
+      recipientTotal: true,
+      firstSeenAt: true,
+      lastSeenAt: true,
+      detectedAt: true,
+    },
+  });
+  const indicators = campaign
+    ? await tx.campaignIndicator.groupBy({
+        by: ['kind'],
+        where: { campaignId: campaign.id, organizationId: incident.organizationId },
+        _count: { _all: true },
+      })
+    : [];
+  return {
+    campaignId: incident.subjectPublicId,
+    available: campaign !== null,
+    status: campaign?.status ?? null,
+    severity: campaign?.severity ?? null,
+    seedKind: campaign?.seedKind ?? null,
+    memberCount: campaign?.memberCount ?? null,
+    threatMemberCount: campaign?.threatMemberCount ?? null,
+    maliciousMemberCount: campaign?.maliciousMemberCount ?? null,
+    recipientTotal: campaign?.recipientTotal ?? null,
+    firstSeenAt: campaign?.firstSeenAt.toISOString() ?? null,
+    lastSeenAt: campaign?.lastSeenAt.toISOString() ?? null,
+    detectedAt: campaign?.detectedAt.toISOString() ?? null,
+    indicatorCounts: Object.fromEntries(
+      [...indicators]
+        .sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0))
+        .map((g) => [g.kind, g._count._all]),
+    ),
+  };
+}
+
 /** The `IncidentCategoryHandler` of `email_threat` (register it wherever these incidents are opened or read). */
 export function emailThreatIncidentHandler(): IncidentCategoryHandler {
   return {
     category: EMAIL_THREAT_INCIDENT_CATEGORY,
-    subjectTypes: [EMAIL_THREAT_SUBJECT_TYPE],
+    subjectTypes: [EMAIL_THREAT_SUBJECT_TYPE, EMAIL_THREAT_CAMPAIGN_SUBJECT_TYPE],
     permissions: { ...EMAIL_THREAT_PERMISSIONS },
     async resolveSubject(tx, organizationId, ref): Promise<ResolvedSubject | null> {
-      if (ref.type !== EMAIL_THREAT_SUBJECT_TYPE || !UUID.test(ref.publicId)) return null;
+      if (!UUID.test(ref.publicId)) return null;
+      if (ref.type === EMAIL_THREAT_CAMPAIGN_SUBJECT_TYPE) {
+        // Step ATP-5 C7: a campaign by public id inside the organization (another tenant's = null).
+        const campaign = await tx.threatCampaign.findUnique({
+          where: { publicId: ref.publicId },
+          select: { id: true, organizationId: true, publicId: true },
+        });
+        if (!campaign || campaign.organizationId !== organizationId) return null;
+        return { refId: campaign.id, refTime: null, publicId: campaign.publicId };
+      }
+      if (ref.type !== EMAIL_THREAT_SUBJECT_TYPE) return null;
       const identity = await tx.messageIdentity.findUnique({
         where: { publicId: ref.publicId },
         select: { id: true, organizationId: true, receivedAt: true, publicId: true },
@@ -173,12 +242,28 @@ export function emailThreatIncidentHandler(): IncidentCategoryHandler {
       if (!message) return null;
       return { refId: message.id, refTime: message.receivedAt, publicId: identity.publicId };
     },
+    async lockSubject(tx, incident) {
+      // Step ATP-5 C7: campaign row before the incident row (the correlator's order).
+      if (incident.subjectType !== EMAIL_THREAT_CAMPAIGN_SUBJECT_TYPE) return;
+      await tx.$queryRaw`
+        SELECT id FROM threat_campaigns
+        WHERE id = ${incident.subjectRefId} AND organization_id = ${incident.organizationId}
+        FOR UPDATE`;
+    },
     async loadDetail(tx, incident) {
+      if (incident.subjectType === EMAIL_THREAT_CAMPAIGN_SUBJECT_TYPE) {
+        return { campaign: await campaignDetail(tx, incident) };
+      }
       const { message, risk } = await loadAll(tx, incident);
       return { message: messageDetail(incident, message), risk: riskDetail(risk) };
     },
     feedbackSchema: null,
     async reportSections(tx, incident): Promise<IncidentReportSection[]> {
+      if (incident.subjectType === EMAIL_THREAT_CAMPAIGN_SUBJECT_TYPE) {
+        return [
+          { id: 'atp.campaign', title: 'Campaign', data: await campaignDetail(tx, incident) },
+        ];
+      }
       const { message, risk } = await loadAll(tx, incident);
       return [
         { id: 'atp.message', title: 'Message', data: messageDetail(incident, message) },

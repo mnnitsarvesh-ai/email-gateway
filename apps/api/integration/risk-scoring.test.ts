@@ -51,6 +51,10 @@ import {
 } from './support/lifecycle';
 
 const POLL = { timeout: 15_000, interval: 200 };
+
+/** The stored result carries the ATP-5 `campaign_member` contribution. */
+const buildScoringInputCampaign = (result: { contributions: readonly { signal: string }[] }) =>
+  result.contributions.some((c) => c.signal === 'campaign_member');
 const VERSIONS = '/api/v1/risk-scoring/profile/versions';
 
 let ctx: IntegrationApp;
@@ -73,6 +77,8 @@ async function purgeRisk(orgIds: bigint[]): Promise<void> {
   await ctx.prisma.emailAuthResult.deleteMany({ where });
   await ctx.prisma.scanEngineResult.deleteMany({ where });
   await ctx.prisma.emailScan.deleteMany({ where });
+  await ctx.prisma.campaignMember.deleteMany({ where });
+  await ctx.prisma.threatCampaign.deleteMany({ where });
 }
 
 const auditOf = (org: FixtureOrganization, action: string, resourceId: string) =>
@@ -91,6 +97,11 @@ async function insertScoredRound(
   snapshot: { id: bigint; publicId: string; versionNo: number; overrides: unknown } | null,
   /** Step ATP-4: store the row as a pre-ATP-4 `risk-signals/1` row (no confidences). */
   legacySignalMap = false,
+  /**
+   * Step ATP-5 C9: the message joined a `high` campaign before the round started (and a
+   * `critical` one after it, which the round must not see).
+   */
+  campaignMember = false,
 ) {
   const startedAt = new Date(message.receivedAt.getTime() + 1_000);
   const completedAt = new Date(startedAt.getTime() + 2_000);
@@ -174,6 +185,44 @@ async function insertScoredRound(
     bec: null,
     dlp: null,
   };
+  if (campaignMember) {
+    for (const [severity, joinedAt] of [
+      ['high', new Date(startedAt.getTime() - 500)],
+      ['critical', new Date(startedAt.getTime() + 500)],
+    ] as const) {
+      const campaign = await ctx.prisma.threatCampaign.create({
+        data: {
+          organizationId: message.organizationId,
+          severity,
+          seedKind: 'url',
+          seedHash: `${severity}-${message.id.toString()}`.padEnd(64, '0'),
+          memberCount: 3,
+          threatMemberCount: 1,
+          recipientTotal: 3,
+          firstSeenAt: message.receivedAt,
+          lastSeenAt: message.receivedAt,
+          detectedAt: joinedAt,
+          severityChangedAt: joinedAt,
+          correlatorVersion: 'campaign-correlator/1',
+        },
+        select: { id: true },
+      });
+      await ctx.prisma.campaignMember.create({
+        data: {
+          ...base,
+          campaignId: campaign.id,
+          lifecycleRound: 0,
+          joinedAt,
+          matchedKind: 'url',
+          isThreat: true,
+          scanVerdict: 'suspicious',
+          recipientCount: 2,
+          campaignSeverity: severity,
+        },
+      });
+    }
+    rows.campaign = { severities: ['high'] };
+  }
   const resolved = resolveProfile(
     'rsk-default/1',
     snapshot === null
@@ -480,6 +529,26 @@ describe('dry-run and the scans read API risk section (R12, R15)', () => {
       .send({ profile: 'active', revision: 1 })
       .expect(409);
     expect(revision1.body.code).toBe('risk_revision_unavailable');
+  });
+
+  it('reproduces the stored input of a campaign member (ATP-5 C9: memberships before the round)', async () => {
+    const member = await insertLifecycleMessage(ctx, orgA, { state: 'scanned' });
+    const round = await insertScoredRound(member, null, false, true);
+    expect(buildScoringInputCampaign(round.result)).toBe(true);
+    let body: Record<string, unknown> = {};
+    await expect
+      .poll(async () => {
+        const res = await ctx.http
+          .post(`/api/v1/messages/${member.publicId}/scans/${round.scanId.toString()}/risk/dry-run`)
+          .set(headers(analystA))
+          .send({ profile: 'active' });
+        body = res.body as Record<string, unknown>;
+        return res.status;
+      }, POLL)
+      .toBe(200);
+    expect(body.reproducible).toBe(true);
+    expect((body.result as { inputSha256: string }).inputSha256).toBe(round.result.inputSha256);
+    expect(JSON.stringify(body.result)).toContain('campaign_member');
   });
 
   it('shows the stored score in GET /messages/{messageId}/scans (public ids only)', async () => {

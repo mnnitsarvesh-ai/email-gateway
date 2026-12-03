@@ -452,6 +452,13 @@ describe('ATP report (step ATP-4 A8)', () => {
       ]),
     ),
     atpOpenedIncidents: vi.fn(() => Promise.resolve(4)),
+    atpActiveCampaigns: vi.fn(() =>
+      Promise.resolve([
+        { severity: 'high' as const, count: 2 },
+        { severity: 'medium' as const, count: 1 },
+      ]),
+    ),
+    atpDetectedCampaigns: vi.fn(() => Promise.resolve(5)),
     ...over,
   });
 
@@ -490,7 +497,12 @@ describe('ATP report (step ATP-4 A8)', () => {
       active: { total: 3, low: 0, medium: 0, high: 2, critical: 1 },
       openedInWindow: 4,
     });
-    expect(report.campaigns).toEqual({ available: false, availableFrom: 'ATP-5' });
+    expect(report.campaigns).toEqual({
+      available: true,
+      active: 3,
+      bySeverity: { low: 0, medium: 1, high: 2, critical: 0 },
+      detectedInWindow: 5,
+    });
     expect(repo.atpSeverity).toHaveBeenCalledWith(
       scope,
       expect.objectContaining({ granularity: 'hour' }),
@@ -517,6 +529,8 @@ describe('ATP report (step ATP-4 A8)', () => {
         atpQr: vi.fn(() => Promise.resolve({ decoded: 0, threats: 0 })),
         atpActiveIncidents: vi.fn(() => Promise.resolve([])),
         atpOpenedIncidents: vi.fn(() => Promise.resolve(0)),
+        atpActiveCampaigns: vi.fn(() => Promise.resolve([])),
+        atpDetectedCampaigns: vi.fn(() => Promise.resolve(0)),
       }),
     );
     const report = await service.atp(scope, {}, now);

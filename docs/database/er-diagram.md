@@ -41,6 +41,8 @@ flowchart LR
     message_urls[(message_urls P)]
     url_scan_results[(url_scan_results P)]
     qr_code_findings[(qr_code_findings P)]
+    message_fingerprints[(message_fingerprints P)]
+    campaign_members[(campaign_members P)]
     url_rewrites[(url_rewrites P)]
     url_dynamic_inspections[(url_dynamic_inspections P)]
     url_click_events[(url_click_events P)]
@@ -142,6 +144,8 @@ flowchart LR
   email_messages -.-> message_urls
   email_scans -.-> url_scan_results
   email_scans -.-> qr_code_findings
+  email_scans -.-> message_fingerprints
+  email_messages -.-> campaign_members
   email_scans -.-> url_rewrites
   email_scans -.-> url_dynamic_inspections
   message_urls -.-> url_click_events
@@ -2213,3 +2217,59 @@ erDiagram
 ```
 
 `message_idempotency` stands alone: its key is the consumer name and the event id. So does `message_consumer_progress` (step 3.2 review round 1), with the same key. `stream_cursors` (step 2.3) holds the durable positions of the delivery-worker's outbox pollers and Postfix log tailers; it references nothing. `maintenance_watermarks` belongs to the partition-maintenance job (the registry purge watermark, see [retention.md](retention.md)). `api_idempotency_keys` (step 3.3 L11) is the api's Idempotency-Key store: unpartitioned and without a foreign key (the row outlives nothing it references and is purged one day after it expires), one row per organization and key. Step 6.2: `webhook_events` and `webhook_delivery_attempts` are partitioned (logical references only); `webhook_replays` and the three notification tables are unpartitioned with real foreign keys.
+
+### Campaign correlation (step ATP-5)
+
+```mermaid
+erDiagram
+  organizations ||--o{ threat_campaigns : "organization_id (RESTRICT)"
+  threat_campaigns ||--o{ campaign_indicators : "campaign_id (CASCADE)"
+  threat_campaigns ||--o{ threat_campaign_events : "campaign_id (CASCADE)"
+  threat_campaigns ||..o{ campaign_members : "campaign_id (no FK, partitioned)"
+  email_messages ||..o{ campaign_members : "message_id + received_at"
+  email_scans ||..o{ message_fingerprints : "scan_id + received_at, ≤ 8 per round"
+  threat_campaigns ||..o| security_incidents : "subject_type campaign, subject_ref_id"
+  threat_campaigns {
+    bigint id PK
+    char public_id UK
+    bigint organization_id FK "UQ with seed_kind, seed_hash"
+    enum status "active, dormant"
+    enum severity "low..critical, never decreases"
+    enum seed_kind
+    char seed_hash
+    int member_count
+    datetime last_seen_at
+  }
+  campaign_members {
+    bigint id PK
+    datetime received_at PK
+    bigint campaign_id "UQ with message_id, received_at"
+    bigint message_id
+    enum matched_kind
+    enum campaign_severity "snapshot at join"
+    datetime joined_at
+  }
+  message_fingerprints {
+    bigint id PK
+    datetime received_at PK
+    bigint scan_id "UQ with kind, value_hash, received_at"
+    enum kind
+    char value_hash
+    bigint simhash "signed two's complement"
+  }
+  campaign_indicators {
+    bigint id PK
+    bigint campaign_id FK "UQ with kind, value_hash"
+    enum kind
+    char value_hash
+    varchar display_value
+    int message_count
+  }
+  threat_campaign_events {
+    bigint id PK
+    bigint campaign_id FK
+    enum event_type
+    datetime occurred_at
+    json data
+  }
+```

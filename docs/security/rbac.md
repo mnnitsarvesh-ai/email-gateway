@@ -97,6 +97,7 @@ The `permissions` table is seeded from `PERMISSIONS` in `packages/database/src/s
 | `threat_intel:manage`          | Add, change and remove the organization's own threat indicators (step ATP-1; category `threat_intel`)                                    |
 | `threat_incidents:read`        | View advanced threat protection security incidents (step ATP-4; category `threat_incidents`)                                             |
 | `threat_incidents:manage`      | Triage, assign, annotate and open advanced threat protection security incidents (step ATP-4; category `threat_incidents`)                |
+| `threat_campaigns:read`        | View advanced threat protection campaigns (step ATP-5; category `threat_incidents`)                                                      |
 
 Step 8.6 (ADR-0089) also re-scoped `archive:read` to "View archive configuration, retention policies, key versions and status (no records)" (it is in the read set) and exports `ARCHIVE_ACCESS_PERMISSIONS` = `archive:search`, `archive:retrieve`, `archive:export`, `archive:legal_hold`, `archive:manage`, `ediscovery:manage` (the permissions that open archived mail or govern it).
 
@@ -206,6 +207,7 @@ Generated from the seed catalog (`SYSTEM_ROLES`); if the catalog changes, regene
 | `threat_intel:manage`          |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 | `threat_incidents:read`        |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
 | `threat_incidents:manage`      |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
+| `threat_campaigns:read`        |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
 
 **Platform roles** are the roles that hold any `platform:*` permission: `super_admin` and `platform_admin` (`PLATFORM_ROLE_KEYS`). They can be assigned only to users of the platform organization (`kind = platform`); assigning one in a customer organization is `400`. Customer organizations never see platform roles in `GET /roles` or `GET /roles/{key}` (`404`). Domain Admin is organization-wide; per-domain scoping of roles is out of scope for now.
 
@@ -636,6 +638,16 @@ Design [44-atp-score-response-incidents.md](../plan/steps/44-atp-score-response-
 | `threat_incidents:manage` | `POST /incidents` (category `email_threat`, subject `{ type: "message", id }`), `PATCH /incidents/{id}`, `POST /incidents/{id}/notes` for `email_threat` incidents                    | super_admin, organization_admin, security_analyst                                     |
 
 An `email_threat` incident is invisible (`404 incident_not_found`) without `threat_incidents:read`, exactly like an account takeover incident without `ato:read`; holding one category's permission never shows the other category. The category has no plan feature (always on). `GET /reports/atp` needs `report:read` like the other reports (counts only, no incident content).
+
+## Advanced threat protection campaigns (step ATP-5)
+
+Design [45-atp-campaign-correlation.md](../plan/steps/45-atp-campaign-correlation.md) C11; [ADR-0117](../architecture/adr/0117-tenant-campaign-correlation.md). One new tenant permission (migration `atp_campaign_correlation`, category `threat_incidents`, MFA-free), granted by the migration to **every role (system or custom) holding `threat_incidents:read`**.
+
+| Permission              | Routes                                                                                                                                                                                                  | Holders (seed catalog)                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `threat_campaigns:read` | `GET /campaigns`, `GET /campaigns/{id}`, `…/indicators`, `…/timeline`; `…/members` also needs `message:read`; the Email Explorer filter `GET /messages?campaign=` (else `403 message_filter_forbidden`) | super_admin, platform_admin, organization_admin, security_analyst, compliance_auditor |
+
+A campaign of another organization is `404 campaign_not_found` (never 403). The incident link of a campaign is shown only to holders of `threat_incidents:read`. Campaign reads are tenant-scoped metadata (not audited, like the incident detail reads).
 
 ## Threat intelligence (step ATP-1)
 

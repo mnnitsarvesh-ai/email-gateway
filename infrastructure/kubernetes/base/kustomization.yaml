@@ -43,6 +43,9 @@ resources:
   # Quarantine (step 5.3 Q28): the policy-engine image with the quarantine role (release executor,
   # sweeper, digests); separate from the delivery gate.
   - quarantine-worker.yaml
+  # Campaign correlation (step ATP-5 C4, ADR-0117): the policy-engine image with the campaigns
+  # role (email.campaigns consumer and the campaign lifecycle job).
+  - campaign-correlator.yaml
   - delivery-worker.yaml
   - notification-worker.yaml
   # Webhooks (step 6.2 W1, ADR-0055; docs/deployment/webhooks.md): the webhook-worker image as two

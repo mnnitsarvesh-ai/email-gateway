@@ -102,6 +102,54 @@ export class Fixtures {
     return { id: identity.id, publicId: identity.publicId, receivedAt };
   }
 
+  /**
+   * A synthetic `threat_campaigns` row (step ATP-5 C7 tests: the subject of a campaign incident).
+   * Counts and enums only.
+   */
+  async campaign(organizationId: bigint, severity: 'low' | 'medium' | 'high' | 'critical') {
+    const at = new Date('2026-12-03T07:00:00.000Z');
+    return this.prisma.threatCampaign.create({
+      data: {
+        organizationId,
+        severity,
+        seedKind: 'url',
+        seedHash: randomUUID().replace(/-/g, '').padEnd(64, '0'),
+        memberCount: 3,
+        threatMemberCount: 1,
+        recipientTotal: 3,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        detectedAt: at,
+        severityChangedAt: at,
+        correlatorVersion: 'campaign-correlator/1',
+      },
+      select: { id: true, publicId: true, organizationId: true },
+    });
+  }
+
+  /** A `campaign_members` row (snapshot fields synthetic; ids and enums only). */
+  async campaignMember(
+    organizationId: bigint,
+    campaignId: bigint,
+    message: { id: bigint; receivedAt: Date },
+  ) {
+    await this.prisma.campaignMember.create({
+      data: {
+        receivedAt: message.receivedAt,
+        organizationId,
+        campaignId,
+        messageId: message.id,
+        lifecycleRound: 0,
+        joinedAt: message.receivedAt,
+        matchedKind: 'seed',
+        isThreat: false,
+        scanVerdict: 'clean',
+        recipientCount: 1,
+        campaignSeverity: 'low',
+      },
+    });
+  }
+
   /** An active legal hold of the organization (no case; legacy criteria). */
   async legalHold(organizationId: bigint) {
     return this.prisma.archiveLegalHold.create({
@@ -122,6 +170,7 @@ export class Fixtures {
     if (ids.length > 0) {
       const where = { organizationId: { in: ids } };
       await this.prisma.archiveLegalHold.deleteMany({ where });
+      await this.prisma.campaignMember.deleteMany({ where });
       for (const m of this.messages) {
         await this.prisma.emailMessage.deleteMany({
           where: { id: m.id, receivedAt: m.receivedAt },
@@ -131,6 +180,7 @@ export class Fixtures {
       await this.prisma.securityIncidentLink.deleteMany({ where });
       await this.prisma.securityIncidentEvent.deleteMany({ where });
       await this.prisma.securityIncident.deleteMany({ where });
+      await this.prisma.threatCampaign.deleteMany({ where });
       await this.prisma.messageOutbox.deleteMany({ where });
       await this.prisma.auditLog.deleteMany({ where });
       await this.prisma.atoAccount.deleteMany({ where });

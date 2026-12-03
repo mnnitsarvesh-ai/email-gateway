@@ -27,6 +27,7 @@ const scanSelect = {
   status: true,
   requiredEngines: true,
   riskProfileVersionId: true,
+  startedAt: true,
 } satisfies Prisma.EmailScanSelect;
 
 export type DryRunScanRow = Prisma.EmailScanGetPayload<{ select: typeof scanSelect }>;
@@ -84,12 +85,26 @@ const storedSelect = {
 
 export type DryRunStoredRow = Prisma.MessageRiskScoreGetPayload<{ select: typeof storedSelect }>;
 
+const campaignMemberSelect = {
+  campaignSeverity: true,
+  joinedAt: true,
+} satisfies Prisma.CampaignMemberSelect;
+
+export type DryRunCampaignMemberRow = Prisma.CampaignMemberGetPayload<{
+  select: typeof campaignMemberSelect;
+}>;
+
 /** The round's row set of the dry-run (R12 `RoundRows` before mapping). */
 export interface DryRunRows {
   finals: DryRunFinalRow[];
   auth: DryRunAuthRow | null;
   bec: DryRunBecRow | null;
   dlp: DryRunDlpRow | null;
+  /**
+   * Step ATP-5 C9: the message's `campaign_members` snapshots that joined before the round's
+   * `email_scans.started_at` (empty without a start time), as the email-worker reads them.
+   */
+  campaignMembers: DryRunCampaignMemberRow[];
 }
 
 /**
@@ -140,14 +155,18 @@ export class RiskDryRunRepository {
     });
   }
 
-  /** The final engine rows, the rspamd authentication row and the BEC and DLP results. */
+  /**
+   * The final engine rows, the rspamd authentication row, the BEC and DLP results and (ATP-5 C9)
+   * the message's campaign memberships that predate the round.
+   */
   async roundRows(
     scope: TenantScope,
     message: DryRunMessageRow,
-    scanId: bigint,
+    scan: Pick<DryRunScanRow, 'id' | 'startedAt'>,
   ): Promise<DryRunRows> {
-    const key = { messageId: message.id, receivedAt: message.receivedAt, scanId };
-    const [finals, auth, bec, dlp] = await Promise.all([
+    const key = { messageId: message.id, receivedAt: message.receivedAt, scanId: scan.id };
+    const startedAt = scan.startedAt;
+    const [finals, auth, bec, dlp, campaignMembers] = await Promise.all([
       this.db.scanEngineResult.findMany({
         where: tenantWhere(scope, { ...key, isFinal: true }),
         select: finalSelect,
@@ -160,8 +179,19 @@ export class RiskDryRunRepository {
       }),
       this.db.becScanResult.findFirst({ where: tenantWhere(scope, key), select: becSelect }),
       this.db.dlpScanResult.findFirst({ where: tenantWhere(scope, key), select: dlpSelect }),
+      startedAt === null
+        ? Promise.resolve([])
+        : this.db.campaignMember.findMany({
+            where: tenantWhere(scope, {
+              messageId: message.id,
+              receivedAt: message.receivedAt,
+              joinedAt: { lt: startedAt },
+            }),
+            select: campaignMemberSelect,
+            take: 64,
+          }),
     ]);
-    return { finals, auth, bec, dlp };
+    return { finals, auth, bec, dlp, campaignMembers };
   }
 
   /** The stored score of `revision` of the round, if any. */

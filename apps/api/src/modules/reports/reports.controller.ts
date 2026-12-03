@@ -122,7 +122,8 @@ export class ReportsController {
       'final verdict `bec`, messages with malicious URL results and the number of those results, ' +
       'sandbox submissions by status and verdict, decoded QR symbols and those whose URL was ' +
       'judged a threat, `email_threat` security incidents (active now by severity, detected in ' +
-      'the window) and `campaigns` (not available until step ATP-5). Same window as the threat ' +
+      'the window) and `campaigns` (step ATP-5: active tenant campaigns now by severity and ' +
+      'campaigns detected in the window). Same window as the threat ' +
       'report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole ' +
       'hours). Counts only: never a subject, address, URL or file name. ' +
       COMMON,

@@ -1613,6 +1613,7 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'risk.signal.bec_vendor_unauthenticated',
         'risk.signal.bec_vendor_unknown_sender',
         'risk.signal.bec_wire_or_invoice',
+        'risk.signal.campaign_member',
         'risk.signal.coverage_dlp_partial',
         'risk.signal.coverage_input_missing',
         'risk.signal.coverage_limits',

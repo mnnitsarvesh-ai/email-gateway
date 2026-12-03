@@ -13,6 +13,7 @@ import {
   KeyRound,
   Layers,
   LayoutDashboard,
+  Network,
   Link2,
   Mail,
   MailCheck,
@@ -173,6 +174,16 @@ export const NAVIGATION: readonly NavSection[] = [
         icon: Siren,
         gate: ['IncidentsController_list_v1'],
         childGate: ['IncidentsController_get_v1'],
+      },
+      {
+        // Step ATP-5 C12: tenant threat campaigns (`threat_campaigns:read`), next to Incidents.
+        id: 'campaigns',
+        profiles: GATEWAY_ONLY,
+        label: 'Campaigns',
+        href: '/campaigns',
+        icon: Network,
+        gate: ['CampaignsController_list_v1'],
+        childGate: ['CampaignsController_get_v1'],
       },
       {
         id: 'policies',

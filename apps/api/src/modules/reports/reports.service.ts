@@ -229,7 +229,8 @@ export class ReportsService {
   /**
    * The advanced threat protection summary (step ATP-4 A8): messages by ATP severity, BEC,
    * malicious URLs, sandbox submissions by outcome, QR analysis, `email_threat` incidents (active
-   * now and detected in the window) and the campaigns placeholder (ATP-5). Same window rules as
+   * now and detected in the window) and tenant campaigns (step ATP-5 C11: active now by
+   * severity, detected in the window). Same window rules as
    * the threats report (aligned to whole hours, default 7 days, at most
    * `REPORTS_MAX_RANGE_DAYS`); one statement per source, organization first and partition-pruned.
    * Counts and codes only: no message content.
@@ -243,16 +244,27 @@ export class ReportsService {
     });
     const params = { from: window.from.toISOString(), to: window.to.toISOString() };
     return this.executor.run(scope, 'atp', params, async () => {
-      const [severityRows, bec, maliciousUrls, sandboxRows, qr, activeRows, openedInWindow] =
-        await Promise.all([
-          this.repository.atpSeverity(scope, window),
-          this.repository.atpBec(scope, window),
-          this.repository.atpMaliciousUrls(scope, window),
-          this.repository.atpSandbox(scope, window),
-          this.repository.atpQr(scope, window),
-          this.repository.atpActiveIncidents(scope),
-          this.repository.atpOpenedIncidents(scope, window),
-        ]);
+      const [
+        severityRows,
+        bec,
+        maliciousUrls,
+        sandboxRows,
+        qr,
+        activeRows,
+        openedInWindow,
+        campaignRows,
+        detectedInWindow,
+      ] = await Promise.all([
+        this.repository.atpSeverity(scope, window),
+        this.repository.atpBec(scope, window),
+        this.repository.atpMaliciousUrls(scope, window),
+        this.repository.atpSandbox(scope, window),
+        this.repository.atpQr(scope, window),
+        this.repository.atpActiveIncidents(scope),
+        this.repository.atpOpenedIncidents(scope, window),
+        this.repository.atpActiveCampaigns(scope),
+        this.repository.atpDetectedCampaigns(scope, window),
+      ]);
       const severity = { total: 0, ...zeroCounts(ATP_REPORT_SEVERITY_KEYS) };
       for (const row of severityRows) {
         severity.total += row.count;
@@ -271,6 +283,8 @@ export class ReportsService {
         active.total += row.count;
         active[row.severity] += row.count;
       }
+      const campaignBySeverity = zeroCounts(ATP_REPORT_INCIDENT_SEVERITIES);
+      for (const row of campaignRows) campaignBySeverity[row.severity] += row.count;
       return {
         from: window.from.toISOString(),
         to: window.to.toISOString(),
@@ -281,7 +295,12 @@ export class ReportsService {
         sandbox: { submissions, statuses, verdicts },
         qr,
         incidents: { active, openedInWindow },
-        campaigns: { available: false, availableFrom: 'ATP-5' },
+        campaigns: {
+          available: true,
+          active: campaignRows.reduce((n, row) => n + row.count, 0),
+          bySeverity: campaignBySeverity,
+          detectedInWindow,
+        },
       };
     });
   }

@@ -95,6 +95,9 @@ describe('EVENT_REGISTRY', () => {
       'mail.report.feedback_requested.v1': ['email.policy', 'organization'],
       // Step API-4 A8: API-mode copy detections (exchange of copy_scanned.v1).
       'mail.message.copy_detected.v1': ['email.security', 'message'],
+      // Step ATP-5 C6: tenant campaign events (aggregate campaign).
+      'mail.campaign.detected.v1': ['email.security', 'campaign'],
+      'mail.campaign.updated.v1': ['email.security', 'campaign'],
     });
     for (const definition of Object.values(EVENT_REGISTRY)) {
       expect(EXCHANGE_NAMES).toContain(definition.exchange);

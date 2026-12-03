@@ -108,7 +108,7 @@ test('the 12 widgets show the seeded figures for the last 7 days', async ({ page
   await expect(page.getByText(/request id/i)).toHaveCount(0);
 });
 
-test('step ATP-4: the Advanced threat protection section and the campaigns placeholder', async ({
+test('steps ATP-4/ATP-5: the Advanced threat protection section and the campaigns tile', async ({
   page,
 }) => {
   await signIn(page, 'alphaAdmin', { next: '/dashboard?range=7d' });
@@ -134,8 +134,12 @@ test('step ATP-4: the Advanced threat protection section and the campaigns place
     'href',
     '/incidents?category=email_threat',
   );
-  const campaigns = section.getByRole('region', { name: 'Campaigns' });
-  await expect(campaigns).toContainText('Available with campaign correlation (ATP-5).');
-  await expect(campaigns).toContainText('Arrives in step ATP-5');
+  // Step ATP-5: the seeded alpha campaign (seed/campaigns.ts) is active; the tile links to
+  // /campaigns.
+  const campaigns = tile(page, 'Active campaigns');
+  await expect(campaigns.locator('p').first()).not.toHaveText('0');
+  await expect(campaigns).toContainText(/\d+ high/);
+  await expect(campaigns.getByRole('link')).toHaveAttribute('href', '/campaigns');
+  await expect(section.getByText('Arrives in step ATP-5')).toHaveCount(0);
   await expect(page.getByText(/request id/i)).toHaveCount(0);
 });

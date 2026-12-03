@@ -65,6 +65,8 @@ beforeEach(() => {
   t.doubles.reports.atpQr = () => Promise.resolve({ decoded: 0, threats: 0 });
   t.doubles.reports.atpActiveIncidents = () => Promise.resolve([]);
   t.doubles.reports.atpOpenedIncidents = () => Promise.resolve(0);
+  t.doubles.reports.atpActiveCampaigns = () => Promise.resolve([]);
+  t.doubles.reports.atpDetectedCampaigns = () => Promise.resolve(0);
 });
 
 const ALL_REPORTS = [
@@ -206,7 +208,7 @@ describe('GET /reports/threats', () => {
 });
 
 describe('GET /reports/atp (step ATP-4 A8)', () => {
-  it('serves every section with zero fill, the campaigns placeholder and strict queries', async () => {
+  it('serves every section with zero fill, the campaigns section and strict queries', async () => {
     t.doubles.reports.atpSeverity = () =>
       Promise.resolve([
         { severity: 'high', count: 2 },
@@ -215,6 +217,7 @@ describe('GET /reports/atp (step ATP-4 A8)', () => {
     t.doubles.reports.atpBec = () => Promise.resolve(1);
     t.doubles.reports.atpActiveIncidents = () =>
       Promise.resolve([{ severity: 'critical', count: 1 }]);
+    t.doubles.reports.atpActiveCampaigns = () => Promise.resolve([{ severity: 'high', count: 2 }]);
     const res = await get('/api/v1/reports/atp');
     expect(res.status).toBe(200);
     expect(AtpReportSchema.safeParse(res.body).success).toBe(true);
@@ -225,7 +228,12 @@ describe('GET /reports/atp (step ATP-4 A8)', () => {
       sandbox: { submissions: 0 },
       qr: { decoded: 0, threats: 0 },
       incidents: { active: { total: 1, critical: 1 }, openedInWindow: 0 },
-      campaigns: { available: false, availableFrom: 'ATP-5' },
+      campaigns: {
+        available: true,
+        active: 2,
+        bySeverity: { low: 0, medium: 0, high: 2, critical: 0 },
+        detectedInWindow: 0,
+      },
     });
     expect((await get('/api/v1/reports/atp?granularity=hour')).status).toBe(400);
     expect((await get('/api/v1/reports/atp?from=2020-01-01T00:00:00Z')).status).toBe(400);

@@ -11,7 +11,8 @@ describe('emailThreatIncidentHandler (step ATP-4 A6)', () => {
   it('declares category email_threat, subject message and the threat_incidents permissions', () => {
     const handler = emailThreatIncidentHandler();
     expect(handler.category).toBe('email_threat');
-    expect(handler.subjectTypes).toEqual(['message']);
+    // Step ATP-5 C7: campaign subjects.
+    expect(handler.subjectTypes).toEqual(['message', 'campaign']);
     expect(handler.permissions).toEqual({
       read: 'threat_incidents:read',
       manage: 'threat_incidents:manage',

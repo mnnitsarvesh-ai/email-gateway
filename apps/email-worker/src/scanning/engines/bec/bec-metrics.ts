@@ -75,6 +75,7 @@ export class BecMetrics {
   readonly historySweeperErrors: Counter;
   readonly outboundObservations: Counter<'status'>;
   readonly senderIntelChecks: Counter<'status'>;
+  readonly fingerprintRuns: Counter<'status'>;
 
   /** One instance per registry (the engine, the repository hook and the sweeper share it). */
   static for(registry: MetricsService): BecMetrics {
@@ -161,6 +162,12 @@ export class BecMetrics {
       ['status'],
     );
     for (const status of BEC_SENDER_TI_STATUSES) this.senderIntelChecks.inc({ status }, 0);
+    this.fingerprintRuns = metrics.counter(
+      'scan_bec_fingerprints_total',
+      'Campaign fingerprint computations of inbound mail (step ATP-5 C2), by status (computed, unavailable)',
+      ['status'],
+    );
+    for (const status of ['computed', 'unavailable']) this.fingerprintRuns.inc({ status }, 0);
     // Zero series so the alert rules see them before the first event.
     for (const status of OUTBOUND_OBSERVATION_STATUSES)
       this.outboundObservations.inc({ status }, 0);
@@ -234,5 +241,10 @@ export class BecMetrics {
   /** Step ATP-4 A3: one sender TI check (lookup counts are `ti_lookup_total{consumer="bec"}`). */
   senderIntel(status: BecSenderTiStatus): void {
     this.senderIntelChecks.inc({ status });
+  }
+
+  /** Step ATP-5 C2: one campaign fingerprint computation of an inbound round. */
+  fingerprints(status: 'computed' | 'unavailable'): void {
+    this.fingerprintRuns.inc({ status });
   }
 }

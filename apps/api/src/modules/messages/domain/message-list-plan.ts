@@ -26,6 +26,7 @@ export const DRIVER_PRIORITY = [
   'recipient',
   'subject',
   'url',
+  'campaign',
   'senderDomain',
   'recipientDomain',
   'urlDomain',
@@ -64,6 +65,8 @@ export const DRIVER_KIND: Readonly<Record<MessageListDriver, DriverKind>> = Obje
   // Step ATP-3 SA13 (B18.14): the existing `message_urls` indexes.
   url: 'foreign',
   urlDomain: 'foreign',
+  // Step ATP-5 C11: `campaign_members (organization_id, campaign_id, received_at, message_id)`.
+  campaign: 'foreign',
   subjectPrefix: 'prefix',
   quarantineStatus: 'foreign',
   deliveryStatus: 'foreign',
@@ -108,6 +111,8 @@ export const FILTER_PERMISSIONS = Object.freeze({
   subjectPrefix: 'message:reveal',
   deliveryStatus: 'delivery:read',
   quarantineStatus: 'quarantine:read',
+  // Step ATP-5 C11: campaign membership is campaign data.
+  campaign: 'threat_campaigns:read',
 } as const satisfies Partial<Record<MessageListFilterName, string>>);
 export type GatedFilter = keyof typeof FILTER_PERMISSIONS;
 

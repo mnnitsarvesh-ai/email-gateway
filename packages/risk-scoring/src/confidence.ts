@@ -98,6 +98,8 @@ export const RISK_SIGNAL_CONFIDENCE: Readonly<Record<string, RiskConfidence>> = 
   phish_link_mismatch: M,
   phish_brand_display_name: M,
   qr_url_threat: M,
+  // Step ATP-5 C9: tenant campaign membership (a correlation heuristic).
+  campaign_member: M,
   // attachment_malware
   attachment_malware: H,
   url_download_malware: H,

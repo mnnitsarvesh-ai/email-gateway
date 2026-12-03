@@ -849,6 +849,13 @@ export class Fixtures {
         await this.prisma.archiveLegalHold.deleteMany({ where });
         await this.prisma.emailArchive.deleteMany({ where });
         await this.prisma.organizationSetting.deleteMany({ where });
+        // Step ATP-5: campaigns (indicators and events cascade), members, fingerprints and the
+        // URL results the campaign suite writes.
+        await this.prisma.campaignMember.deleteMany({ where });
+        await this.prisma.threatCampaign.deleteMany({ where });
+        await this.prisma.messageFingerprint.deleteMany({ where });
+        await this.prisma.urlScanResult.deleteMany({ where });
+        await this.prisma.attachmentScanResult.deleteMany({ where });
         await this.prisma.messageUrl.deleteMany({ where });
         await this.prisma.policyExecutionLog.deleteMany({ where });
         await this.prisma.messageOutbox.deleteMany({ where });

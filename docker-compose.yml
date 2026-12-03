@@ -77,7 +77,7 @@
 # relay with NOTIFICATION_SMTP_HOST (e.g. the smtp-test mail-sink) and recreate it.
 #
 # Quarantine (step 5.3, docs/plan/steps/17-quarantine.md, ADR-0046..0049, topology v10): the
-# `policy-engine` runs both roles here (POLICY_ENGINE_ROLES=evaluate,quarantine): it writes the
+# `policy-engine` runs every role here (POLICY_ENGINE_ROLES=evaluate,quarantine,campaigns): it writes the
 # per-recipient entries in its evaluation transaction and, as the quarantine role, consumes
 # email.quarantine (release executor) and runs the expiry/purge/adoption sweeper and the digest
 # scheduler; it also signs click tokens for URL_REWRITE after the scan (URL_TOKEN_KEY_CURRENT,
@@ -2090,9 +2090,26 @@ services:
       POLICY_COPY_MAX_HEADER_BYTES: ${POLICY_COPY_MAX_HEADER_BYTES:-262144}
       POLICY_ATP_INCIDENT_RETENTION_DAYS: ${POLICY_ATP_INCIDENT_RETENTION_DAYS:-730}
       POLICY_ATP_INCIDENT_RETENTION_INTERVAL_MS: ${POLICY_ATP_INCIDENT_RETENTION_INTERVAL_MS:-3600000}
-      # Quarantine (step 5.3 §5, Q28): Compose runs both roles in this one container (Kubernetes
-      # runs policy-engine = evaluate and quarantine-worker = quarantine).
-      POLICY_ENGINE_ROLES: ${POLICY_ENGINE_ROLES:-evaluate,quarantine}
+      # Quarantine (step 5.3 §5, Q28): Compose runs every role in this one container (Kubernetes
+      # runs policy-engine = evaluate, quarantine-worker = quarantine and, step ATP-5,
+      # campaign-correlator = campaigns).
+      POLICY_ENGINE_ROLES: ${POLICY_ENGINE_ROLES:-evaluate,quarantine,campaigns}
+      # Campaign correlation (step ATP-5 §3; the campaigns role, email.campaigns, Redis windows).
+      CAMPAIGN_CORRELATION_ENABLED: ${CAMPAIGN_CORRELATION_ENABLED:-true}
+      CAMPAIGN_PREFETCH: ${CAMPAIGN_PREFETCH:-16}
+      CAMPAIGN_DB_TX_TIMEOUT_MS: ${CAMPAIGN_DB_TX_TIMEOUT_MS:-120000}
+      CAMPAIGN_WINDOW_HOURS: ${CAMPAIGN_WINDOW_HOURS:-72}
+      CAMPAIGN_MIN_MESSAGES: ${CAMPAIGN_MIN_MESSAGES:-3}
+      CAMPAIGN_MIN_THREAT_MESSAGES: ${CAMPAIGN_MIN_THREAT_MESSAGES:-1}
+      CAMPAIGN_MAX_WINDOW_MEMBERS: ${CAMPAIGN_MAX_WINDOW_MEMBERS:-500}
+      CAMPAIGN_BACKFILL_MAX: ${CAMPAIGN_BACKFILL_MAX:-200}
+      CAMPAIGN_MAX_INDICATORS: ${CAMPAIGN_MAX_INDICATORS:-1000}
+      CAMPAIGN_ACTIVE_DAYS: ${CAMPAIGN_ACTIVE_DAYS:-7}
+      CAMPAIGN_INCIDENT_MIN_SEVERITY: ${CAMPAIGN_INCIDENT_MIN_SEVERITY:-medium}
+      CAMPAIGN_RETENTION_DAYS: ${CAMPAIGN_RETENTION_DAYS:-365}
+      CAMPAIGN_RETENTION_INTERVAL_MS: ${CAMPAIGN_RETENTION_INTERVAL_MS:-3600000}
+      CAMPAIGN_LOCK_TTL_MS: ${CAMPAIGN_LOCK_TTL_MS:-15000}
+      CAMPAIGN_LOCK_WAIT_MS: ${CAMPAIGN_LOCK_WAIT_MS:-30000}
       QUARANTINE_MAX_HOLD_DAYS: ${QUARANTINE_MAX_HOLD_DAYS:-60}
       QUARANTINE_MAX_REVIEW_DAYS: ${QUARANTINE_MAX_REVIEW_DAYS:-13}
       LIFECYCLE_DEADLINE_QUARANTINED_HOURS: ${LIFECYCLE_DEADLINE_QUARANTINED_HOURS:-2160}

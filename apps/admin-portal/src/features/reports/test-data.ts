@@ -365,7 +365,12 @@ export function atpReport(
     },
     qr: { decoded: 8, threats: 2 },
     incidents: { active: { total: 4, low: 0, medium: 1, high: 2, critical: 1 }, openedInWindow: 6 },
-    campaigns: { available: false, availableFrom: 'ATP-5' },
+    campaigns: {
+      available: true,
+      active: 3,
+      bySeverity: { low: 0, medium: 1, high: 1, critical: 1 },
+      detectedInWindow: 2,
+    },
     ...over,
   };
 }

@@ -273,6 +273,8 @@ export async function createInsightApp(
     atpQr: () => Promise.resolve({ decoded: 0, threats: 0 }),
     atpActiveIncidents: () => Promise.resolve([]),
     atpOpenedIncidents: () => Promise.resolve(0),
+    atpActiveCampaigns: () => Promise.resolve([]),
+    atpDetectedCampaigns: () => Promise.resolve(0),
   } as InsightDoubles['reports'];
   const billing = {
     plan: () =>

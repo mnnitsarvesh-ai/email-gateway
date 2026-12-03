@@ -35,6 +35,8 @@ export const RISK_READS = [
   'auth',
   'bec',
   'dlp',
+  // Step ATP-5 C9: the message's campaign memberships before the round.
+  'campaign',
 ] as const;
 export type RiskRead = (typeof RISK_READS)[number];
 

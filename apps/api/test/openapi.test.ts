@@ -236,8 +236,10 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // 488; plus the 25 threat-intelligence operations of step ATP-1
     // (docs/plan/steps/39-atp-threat-intelligence.md §6.2): 513; plus the report PDF of step
     // AI-7b (docs/plan/steps/41-assistant-report-pdf.md §4.2): 514; plus `GET /reports/atp` of
-    // step ATP-4 (docs/plan/steps/44-atp-score-response-incidents.md A8): 515, all under /api/v1.
-    expect(count).toBe(515);
+    // step ATP-4 (docs/plan/steps/44-atp-score-response-incidents.md A8): 515; plus the 5 campaign
+    // reads of step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md C11): 520, all under
+    // /api/v1.
+    expect(count).toBe(520);
   });
 
   it('gives every /api/v1 operation a tag', () => {

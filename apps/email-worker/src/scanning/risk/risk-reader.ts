@@ -1,5 +1,9 @@
 import { Prisma } from '@email-gateway/database';
-import type { RoundRows } from '@email-gateway/risk-scoring';
+import {
+  type CampaignMemberSnapshot,
+  campaignMembershipForRound,
+  type RoundRows,
+} from '@email-gateway/risk-scoring';
 import type { RiskRead } from './risk-metrics';
 
 /**
@@ -268,7 +272,59 @@ export class RiskRoundReader {
       auth: has('rspamd') ? await this.auth(tx, round) : null,
       bec: has('bec') ? await this.bec(tx, round) : null,
       dlp: has('dlp') ? await this.dlp(tx, round) : null,
+      ...(await this.campaign(tx, round)),
     };
+  }
+
+  /**
+   * Step ATP-5 C9: the `campaign_severity` snapshots of the message's `campaign_members` rows that
+   * joined before the round's `email_scans.started_at` (the shared rule
+   * `campaignMembershipForRound`; organization-first on the `(message_id, received_at)` index).
+   * Member rows are immutable snapshots, so a plain read suffices. Returns `{}` (field omitted)
+   * when the message was no member before the round.
+   */
+  private async campaign(
+    tx: Prisma.TransactionClient,
+    round: RiskRound,
+  ): Promise<Pick<RoundRows, 'campaign'>> {
+    const scans = await tx.$queryRaw<RawRow[]>`
+      SELECT id, received_at, message_id, organization_id, started_at
+      FROM email_scans WHERE id = ${round.scanId} AND received_at = ${round.receivedAt}`;
+    const scan = scans[0];
+    if (!scan) this.wrong('scan', 'round row absent');
+    if (
+      big(scan.id) !== round.scanId ||
+      big(scan.message_id) !== round.messageId ||
+      big(scan.organization_id) !== round.organizationId
+    ) {
+      this.wrong('scan', 'identity echo');
+    }
+    const startedAt = scan.started_at;
+    if (!(startedAt instanceof Date)) return {};
+    const rows = await tx.$queryRaw<RawRow[]>`
+      SELECT message_id, received_at, organization_id, campaign_severity, joined_at
+      FROM campaign_members
+      WHERE organization_id = ${round.organizationId} AND message_id = ${round.messageId}
+        AND received_at = ${round.receivedAt} AND joined_at < ${startedAt}`;
+    const members: CampaignMemberSnapshot[] = [];
+    for (const row of rows) {
+      if (
+        big(row.message_id) !== round.messageId ||
+        big(row.organization_id) !== round.organizationId ||
+        !sameTime(row.received_at, round.receivedAt)
+      ) {
+        this.wrong('campaign', 'member echo');
+      }
+      if (!(row.joined_at instanceof Date)) this.wrong('campaign', 'joined_at');
+      members.push({
+        campaignSeverity: String(
+          row.campaign_severity,
+        ) as CampaignMemberSnapshot['campaignSeverity'],
+        joinedAt: row.joined_at,
+      });
+    }
+    const campaign = campaignMembershipForRound(members, startedAt);
+    return campaign ? { campaign } : {};
   }
 
   private async auth(tx: Prisma.TransactionClient, round: RiskRound): Promise<RoundRows['auth']> {

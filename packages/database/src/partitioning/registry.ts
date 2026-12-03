@@ -52,14 +52,15 @@ const monthly = (
 });
 
 /**
- * The 42 partitioned tables: the 16 of D3, the two delivery tables of step 2.3 (§3), the parse
+ * The 45 partitioned tables: the 16 of D3, the two delivery tables of step 2.3 (§3), the parse
  * stage table of step 3.1 (§3), the authentication results table of step 4.1 (§3), the
  * per-attachment results and sandbox submissions of step 4.2 (§3), the five URL tables of
  * step 4.3 (§3), the BEC results table of step 4.4 (§3), the two DLP tables of step 4.5 (§3),
  * the risk scores table of step 5.1 (§3), the webhook events and delivery attempts of
  * step 6.2 (§3), the archive capture intents and disposal log of step 8.1 (§3), the four
  * account takeover tables of step 8.4 (§3.3, D22), the journal intake messages and archive
- * record sources of step 8.6 (§3.2) and the API-mode message copies of step API-1 (§3.2).
+ * record sources of step 8.6 (§3.2), the API-mode message copies of step API-1 (§3.2) and the
+ * fingerprints and campaign members of step ATP-5 (§3).
  */
 export const PARTITION_REGISTRY: readonly PartitionSpec[] = Object.freeze([
   monthly('email_messages', 'received_at', 6, 'core'),
@@ -115,6 +116,12 @@ export const PARTITION_REGISTRY: readonly PartitionSpec[] = Object.freeze([
   // Step 5.1 (docs/plan/steps/15-risk-scoring.md §3, R14): the risk scores of a scan round
   // (revision 0 and the sandbox revision 1) live as long as the scan rounds (email_scans).
   monthly('message_risk_scores', 'received_at', 6, 'core'),
+  // Step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md §3, C10; ADR-0117): the
+  // content-free fingerprints of an inbound round and the campaign membership snapshots live as
+  // long as the scan rounds (6 months, core). Campaigns themselves are not partitioned (purged
+  // row by row 365 days after their last member by the policy-engine `campaigns` role).
+  monthly('message_fingerprints', 'received_at', 6, 'core'),
+  monthly('campaign_members', 'received_at', 6, 'core'),
   // Legal hold and per-tenant archive retention are row-level (step 8.1): the archive-worker's
   // lifecycle role disposes of records one by one (docs/plan/steps/23-journaling-archiving.md
   // A13, A14); partitions are never dropped.

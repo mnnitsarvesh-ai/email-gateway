@@ -164,6 +164,7 @@ const scanRow = {
   status: 'completed' as const,
   requiredEngines: ['rspamd', 'dlp'],
   riskProfileVersionId: null as bigint | null,
+  startedAt: new Date(RECEIVED.getTime() + 1_000) as Date | null,
 };
 const finalRow = (
   engine: string,
@@ -194,6 +195,7 @@ const rows: DryRunRows = {
     coverage: 'complete',
     categories: [{ category: 'payment_card', count: 1, maxSeverity: 'high', maxConfidence: 0.9 }],
   },
+  campaignMembers: [],
 };
 // The stored revision-0 score as the email-worker writes it (platform default, R11 mapping).
 const storedResult = scoreRisk(

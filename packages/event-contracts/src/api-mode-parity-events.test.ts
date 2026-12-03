@@ -100,8 +100,8 @@ describe('mail.message.copy_detected.v1 (A8, §6)', () => {
     expect(EVENT_REGISTRY[type].exchange).toBe('email.security');
   });
 
-  it('routes only to email.webhooks and the firehose (topology v19)', () => {
-    expect(TOPOLOGY_VERSION).toBe(19);
+  it('routes only to email.webhooks and the firehose (topology v19, unchanged by v20)', () => {
+    expect(TOPOLOGY_VERSION).toBeGreaterThanOrEqual(19);
     expect(routeMessage('email.security', eventRoutingKey('42', type))).toEqual([
       'email.analytics',
       'email.webhooks',

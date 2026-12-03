@@ -46,6 +46,8 @@ export class FakeRiskDb {
   auth: Row[] = [];
   bec: Row[] = [];
   dlp: Row[] = [];
+  /** Step ATP-5 C9: campaign_members rows (snake_case). */
+  members: Row[] = [];
   versions: Row[] = [];
   profiles: Row[] = [];
   readonly riskRows: Row[] = [];
@@ -143,6 +145,19 @@ export class FakeRiskDb {
     // Step 8.6: the completion reads the message's ingest source (fixtures are gateway mail).
     if (sql.includes('ingest_source') && sql.includes('FROM email_messages')) {
       return [{ ingest_source: 'gateway', organization_id: ORG }];
+    }
+    if (sql.includes('FROM campaign_members')) {
+      // Step ATP-5 C9: values (organization_id, message_id, received_at, started_at).
+      const [org, message, received, started] = values;
+      return this.members
+        .filter(
+          (r) =>
+            r.organization_id === org &&
+            r.message_id === message &&
+            same(r.received_at, received) &&
+            (r.joined_at as Date).getTime() < (started as Date).getTime(),
+        )
+        .map((r) => ({ ...r }));
     }
     if (sql.includes('FROM email_scans')) {
       table = 'email_scans';

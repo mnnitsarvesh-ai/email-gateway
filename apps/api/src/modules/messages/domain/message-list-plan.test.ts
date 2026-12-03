@@ -32,6 +32,7 @@ const ONE_VALUE: Record<string, string> = {
   verdict: 'spam',
   url: 'https://Login.Phish.example/pay?x=1#top',
   urlDomain: 'phish.example',
+  campaign: '01930c2e-7d1a-7000-8000-0000000000c1',
   direction: 'inbound',
   status: 'delivered',
   action: 'deliver',
@@ -133,9 +134,10 @@ describe('GET /messages driver selection (step 7.2 §2 E1)', () => {
   });
 
   it('classifies every driver kind', () => {
-    expect(MESSAGE_LIST_DRIVERS).toHaveLength(15);
+    expect(MESSAGE_LIST_DRIVERS).toHaveLength(16);
     expect(Object.keys(DRIVER_KIND).sort()).toEqual([...MESSAGE_LIST_DRIVERS].sort());
     expect(MESSAGE_LIST_DRIVERS.filter((d) => DRIVER_KIND[d] === 'foreign').sort()).toEqual([
+      'campaign',
       'deliveryStatus',
       'quarantineStatus',
       'recipientDomain',
@@ -198,6 +200,7 @@ describe('identifying filters, filter permissions and the cursor binding', () =>
       subjectPrefix: 'message:reveal',
       deliveryStatus: 'delivery:read',
       quarantineStatus: 'quarantine:read',
+      campaign: 'threat_campaigns:read',
     });
     const filters = MessageListQuerySchema.parse({
       subject: 'Hello',

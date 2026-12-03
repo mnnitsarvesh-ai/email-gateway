@@ -149,6 +149,8 @@ export const EXPLORER_URL_SHAPE = {
   recipientDomain: searchValue('recipientDomain'),
   url: searchValue('url'),
   urlDomain: searchValue('urlDomain'),
+  /** Step ATP-5 C12: the members of one threat campaign (public id, `campaign` of `GET /messages`). */
+  campaign: z.uuid().optional().catch(undefined),
   sort: z.enum(MESSAGE_SORTS).default('-receivedAt').catch('-receivedAt'),
   view: z.uuid().optional().catch(undefined),
 };
@@ -219,6 +221,7 @@ export function explorerFilters(state: ExplorerState): MessageListFilters {
   if (attachments) filters.hasAttachments = attachments;
   if (state.deliveryStatus) filters.deliveryStatus = state.deliveryStatus;
   if (state.quarantineStatus) filters.quarantineStatus = state.quarantineStatus;
+  if (state.campaign) filters.campaign = state.campaign;
   for (const field of SEARCH_FIELD_IDS) {
     const value = state[field];
     if (value) filters[SEARCH_PARAMETER[field]] = value;
@@ -267,6 +270,7 @@ export const CLEARED_EXPLORER_FILTERS: ExplorerPatch = {
   recipientDomain: undefined,
   url: undefined,
   urlDomain: undefined,
+  campaign: undefined,
 };
 
 /**
@@ -282,6 +286,7 @@ export const FILTER_PERMISSIONS: Readonly<
   subjectPrefix: { permission: 'message:reveal', label: 'Subject starts with' },
   deliveryStatus: { permission: 'delivery:read', label: 'Delivery status' },
   quarantineStatus: { permission: 'quarantine:read', label: 'Quarantine status' },
+  campaign: { permission: 'threat_campaigns:read', label: 'Campaign' },
 };
 
 /**

@@ -297,6 +297,28 @@ describe('idempotency and rescans (§2.0 invariant 6)', () => {
       ['sender', 1, 1],
       ['pair', 1, 1],
     ]);
+    // Step ATP-5 C2: the campaign fingerprints were written once (unique per scan), content-free.
+    const fingerprints = await bfx.fingerprints(message);
+    expect(fingerprints.length).toBeGreaterThan(0);
+    expect(fingerprints.length).toBeLessThanOrEqual(8);
+    expect(new Set(fingerprints.map((f) => f.scanId))).toEqual(new Set([state.scans[0]!.id]));
+    expect(new Set(fingerprints.map((f) => `${f.kind}|${f.valueHash}`)).size).toBe(
+      fingerprints.length,
+    );
+    for (const f of fingerprints) {
+      expect(f.valueHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(f.fingerprintVersion).toBe('fp/1');
+      expect(f.organizationId).toBe(org);
+      if (f.kind === 'template') expect(f.displayValue).toBeNull();
+    }
+    const evidence = state.finals.find((f) => f.engine === 'bec')!.evidence as {
+      fingerprints?: { v: number; status: string; kinds: string[] };
+    };
+    expect(evidence.fingerprints).toEqual({
+      v: 1,
+      status: 'computed',
+      kinds: fingerprints.map((f) => f.kind),
+    });
   });
 
   it('a rescan creates a new round with a new bec row; history is not incremented', async () => {
@@ -319,6 +341,12 @@ describe('idempotency and rescans (§2.0 invariant 6)', () => {
     expect(second.state.stageEvents).toHaveLength(2);
     const after = await bfx.historyRows(org);
     expect(after.map((h) => h.messageCount)).toEqual(before.map((h) => h.messageCount));
+    // Step ATP-5 C2: each round writes its own fingerprint rows (same values, new scan id).
+    const fingerprints = await bfx.fingerprints(message);
+    const byScan = (scanId: bigint) =>
+      fingerprints.filter((f) => f.scanId === scanId).map((f) => [f.kind, f.valueHash]);
+    expect(byScan(second.state.scans[1]!.id)).toEqual(byScan(second.state.scans[0]!.id));
+    expect(byScan(second.state.scans[0]!.id).length).toBeGreaterThan(0);
     // The rescan sees the same history: first contact again (first_seen_at = received_at).
     expect(second.codes).toContain('bec.history.first_contact');
     expect(second.state.message).toEqual({ status: 'scanned', lifecycleRound: 1 });
@@ -456,6 +484,8 @@ describe('outbound observations for account takeover (step 8.4 D6)', () => {
       expect(results.get(on)!.codes).toEqual(['bec.not_inbound']);
       expect(results.get(off)!.codes).toEqual(['bec.not_inbound']);
       expect(plain.outboundObservations).toBeNull();
+      // Step ATP-5 C2: no campaign fingerprints for outbound mail.
+      expect(await bfx.prisma.messageFingerprint.count({ where: { organizationId: on } })).toBe(0);
       const obs = observed.outboundObservations as unknown as OutboundObservations;
       expect(obs.version).toBe('bec-outbound-obs/1');
       expect(['complete', 'incomplete']).toContain(obs.status);

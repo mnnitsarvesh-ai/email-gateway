@@ -199,6 +199,13 @@ export interface E2eState {
     alpha: { incidentId: string; messageId: string };
     beta: { incidentId: string };
   };
+  /**
+   * Step ATP-5: one alpha threat campaign over the detail messages (seed/campaigns.ts) with its
+   * `email_threat` incident (subject `campaign`).
+   */
+  campaigns: {
+    alpha: { campaignId: string; incidentId: string; memberIds: string[]; url: string };
+  };
   /** Step AI-1: the assistant tenant delta (seed/assistant.ts). */
   assistant: {
     delta: {

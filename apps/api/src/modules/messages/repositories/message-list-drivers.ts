@@ -40,6 +40,8 @@ export const MESSAGE_INDEXES = {
   // Step ATP-3 SA13 (step 4.3 indexes, no new one).
   urlSha256: 'message_urls_organization_id_url_sha256_idx',
   urlDomain: 'message_urls_organization_id_registrable_domain_idx',
+  // Step ATP-5 C11 (migration 52).
+  campaignMembers: 'campaign_members_organization_id_campaign_id_received_at_mes_idx',
 } as const;
 
 const forceIndex = (name: string) => Prisma.raw(`FORCE INDEX (${name})`);
@@ -83,7 +85,7 @@ export const MESSAGES_DRIVERS: Readonly<
 /** The drivers read from another table's index, grouped by message. */
 export type ForeignDriver = Extract<
   FilterDriver,
-  'recipientDomain' | 'deliveryStatus' | 'quarantineStatus' | 'url' | 'urlDomain'
+  'recipientDomain' | 'deliveryStatus' | 'quarantineStatus' | 'url' | 'urlDomain' | 'campaign'
 >;
 
 /** Table, index, key, time and message columns of each foreign driver (code constants). */
@@ -131,6 +133,16 @@ export const FOREIGN_DRIVERS: Readonly<
     time: 't.received_at',
     message: 't.message_id',
   },
+  // Step ATP-5 C11: the members of one campaign; the index holds `(received_at, message_id)` in
+  // key order after `(organization_id, campaign_id)`. The key is the campaign's row id, resolved
+  // inside the caller's organization (an unknown or foreign public id becomes `0`: no rows).
+  campaign: {
+    table: 'campaign_members',
+    index: MESSAGE_INDEXES.campaignMembers,
+    key: 't.campaign_id',
+    time: 't.received_at',
+    message: 't.message_id',
+  },
 });
 
 /** What every driver statement reads: scope, window, keyset position, order and the nonce. */
@@ -172,6 +184,8 @@ export interface ResolvedResiduals {
   url?: string;
   /** Step ATP-3 SA13: `message_urls.registrable_domain`. */
   urlDomain?: string;
+  /** Step ATP-5 C11: `campaign_members.campaign_id` (decimal row id of the scope's campaign). */
+  campaign?: string;
 }
 
 /** The residual predicates on `email_messages m`; columns from code constants, values bound. */
@@ -244,6 +258,13 @@ export function residualSql(organizationId: bigint, r: ResolvedResiduals): Prism
     parts.push(Prisma.sql`EXISTS (SELECT 1 FROM message_urls u
       WHERE u.organization_id = ${organizationId} AND u.message_id = m.id
         AND u.received_at = m.received_at AND u.registrable_domain = ${r.urlDomain})`);
+  }
+  // Step ATP-5 C11: the message's campaign memberships (unique key (campaign_id, message_id,
+  // received_at)).
+  if (r.campaign !== undefined) {
+    parts.push(Prisma.sql`EXISTS (SELECT 1 FROM campaign_members c
+      WHERE c.organization_id = ${organizationId} AND c.campaign_id = ${r.campaign}
+        AND c.message_id = m.id AND c.received_at = m.received_at)`);
   }
   return parts;
 }

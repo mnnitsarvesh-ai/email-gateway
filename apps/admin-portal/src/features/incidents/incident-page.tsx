@@ -125,7 +125,7 @@ function IncidentView({ incident }: { incident: IncidentDetail }) {
   const ui = categoryUi(incident.category);
   const canReport = useCan('IncidentsController_report_v1');
   const subjectText = incident.subject.display ?? incident.subject.id;
-  const subjectHref = ui?.subjectHref(incident.subject.id) ?? null;
+  const subjectHref = ui?.subjectHref(incident.subject.id, incident.subject.type) ?? null;
   return (
     <div className="grid min-w-0 gap-4">
       <PageHeader
@@ -157,7 +157,10 @@ function IncidentView({ incident }: { incident: IncidentDetail }) {
             items={[
               { label: 'Category', value: categoryLabel(incident.category) },
               {
-                label: ui?.subjectLabel ?? 'Subject',
+                label:
+                  incident.subject.type === 'campaign'
+                    ? 'Campaign'
+                    : (ui?.subjectLabel ?? 'Subject'),
                 value: subjectHref ? (
                   <Link
                     href={subjectHref}

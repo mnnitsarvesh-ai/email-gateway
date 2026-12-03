@@ -21,9 +21,11 @@ export const securityIncidentCategorySchema = z.enum(SECURITY_INCIDENT_CATEGORIE
 
 /**
  * Subject types (`security_incidents.subject_type`): what the incident is about. ATP-4 `message`:
- * one `email_messages` row (`subject_ref_time` = `received_at`).
+ * one `email_messages` row (`subject_ref_time` = `received_at`). ATP-5 `campaign`: one
+ * `threat_campaigns` row (`subject_ref_time` NULL, non-partitioned subject;
+ * docs/plan/steps/45-atp-campaign-correlation.md C7, ADR-0117).
  */
-export const SECURITY_INCIDENT_SUBJECT_TYPES = ['ato_account', 'message'] as const;
+export const SECURITY_INCIDENT_SUBJECT_TYPES = ['ato_account', 'message', 'campaign'] as const;
 export type SecurityIncidentSubjectType = (typeof SECURITY_INCIDENT_SUBJECT_TYPES)[number];
 export const securityIncidentSubjectTypeSchema = z.enum(SECURITY_INCIDENT_SUBJECT_TYPES);
 

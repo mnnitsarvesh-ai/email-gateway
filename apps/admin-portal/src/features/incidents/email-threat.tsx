@@ -10,7 +10,7 @@ import { useApiQuery } from '@/lib/api/hooks';
 import { humanize } from '@/lib/format';
 import { DetailList, EnumBadge, Section } from '@/features/messages/controls';
 import { AtpScore, AtpSeverityBadge, ConfidenceBadge } from '@/features/messages/atp';
-import { detailSectionHref, messageHref } from '@/features/messages/links';
+import { campaignHref, detailSectionHref, messageHref } from '@/features/messages/links';
 import type { IncidentCategoryUi, IncidentDetail, IncidentReport } from './model';
 
 /**
@@ -267,7 +267,63 @@ function RiskPanel({ detail }: { detail: EmailThreatDetail }) {
   );
 }
 
+/** Step ATP-5 C7/C12: the campaign subject of an `email_threat` incident (counts only). */
+function CampaignPanel({ incident }: { incident: IncidentDetail }) {
+  const c = obj((incident.detail as Record<string, unknown>).campaign);
+  const counts = obj(c?.indicatorCounts);
+  return (
+    <Section
+      title="Threat campaign"
+      description="The campaign this incident is about: related messages correlated by template, link or attachment. Its messages are linked to the incident."
+      actions={
+        c?.available ? (
+          <Button asChild variant="outline" size="sm">
+            <Link href={campaignHref(incident.subject.id)}>Open the campaign</Link>
+          </Button>
+        ) : null
+      }
+      headingLevel={2}
+    >
+      {c && c.available ? (
+        <DetailList
+          items={[
+            { label: 'Severity', value: <EnumBadge value={strOrNull(c.severity)} /> },
+            { label: 'Status', value: <EnumBadge value={strOrNull(c.status)} /> },
+            { label: 'Seeded by', value: humanize(strOrNull(c.seedKind) ?? '') || '—' },
+            { label: 'Messages', value: numOrNull(c.memberCount) ?? '—' },
+            { label: 'Threat messages', value: numOrNull(c.threatMemberCount) ?? '—' },
+            { label: 'Recipients', value: numOrNull(c.recipientTotal) ?? '—' },
+            {
+              label: 'First seen',
+              value: strOrNull(c.firstSeenAt) ? <DateTime value={strOrNull(c.firstSeenAt)} /> : '—',
+            },
+            {
+              label: 'Last seen',
+              value: strOrNull(c.lastSeenAt) ? <DateTime value={strOrNull(c.lastSeenAt)} /> : '—',
+            },
+            {
+              label: 'Indicators',
+              value: counts
+                ? Object.entries(counts)
+                    .filter(([, n]) => typeof n === 'number' && n > 0)
+                    .map(([k, n]) => `${humanize(k)} ${String(n)}`)
+                    .join(' · ') || 'None'
+                : '—',
+            },
+          ]}
+        />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          The campaign is no longer available (removed by retention). The incident keeps its codes
+          and timeline.
+        </p>
+      )}
+    </Section>
+  );
+}
+
 function EmailThreatPanels({ incident }: { incident: IncidentDetail }) {
+  if (incident.subject.type === 'campaign') return <CampaignPanel incident={incident} />;
   const detail = emailThreatDetailOf(incident);
   return (
     <>
@@ -363,6 +419,21 @@ function EmailThreatReportSection({ section }: { section: IncidentReport['sectio
       />
     );
   }
+  if (section.id === 'atp.campaign') {
+    return (
+      <DetailList
+        items={[
+          { label: 'Campaign id', value: strOrNull(data?.campaignId) ?? '—' },
+          { label: 'Severity', value: strOrNull(data?.severity) ?? '—' },
+          { label: 'Status', value: strOrNull(data?.status) ?? '—' },
+          { label: 'Messages', value: numOrNull(data?.memberCount) ?? '—' },
+          { label: 'Recipients', value: numOrNull(data?.recipientTotal) ?? '—' },
+          { label: 'First seen', value: strOrNull(data?.firstSeenAt) ?? '—' },
+          { label: 'Last seen', value: strOrNull(data?.lastSeenAt) ?? '—' },
+        ]}
+      />
+    );
+  }
   if (section.id === 'atp.risk') {
     if (!data) return <p className="text-sm">No stored risk score.</p>;
     const atp = obj(data.atp);
@@ -404,7 +475,8 @@ export const EMAIL_THREAT_INCIDENT_CATEGORY: IncidentCategoryUi = {
   managePermission: 'threat_incidents:manage',
   subjectType: 'message',
   subjectLabel: 'Message',
-  subjectHref: (subjectId) => messageHref(subjectId),
+  subjectHref: (subjectId, subjectType) =>
+    subjectType === 'campaign' ? campaignHref(subjectId) : messageHref(subjectId),
   SubjectPicker: MessageSubjectPicker,
   DetailPanels: EmailThreatPanels,
   ReportSection: EmailThreatReportSection,

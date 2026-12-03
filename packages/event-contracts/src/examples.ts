@@ -662,6 +662,37 @@ export const EXAMPLE_EVENT_PAYLOADS: Readonly<Record<RegisteredEventType, unknow
     detectionIds: ['01890a5d-ac96-774b-bcce-b302099a80f0', '01890a5d-ac96-774b-bcce-b302099a80f1'],
     decidedAt: '2026-11-01T10:15:32.000Z',
   },
+  // Step ATP-5 C6 (§46): the campaign public id, enums, counts and times only (no indicator
+  // value, address, subject or URL). A campaign seeded by a shared URL on its third message.
+  'mail.campaign.detected.v1': {
+    campaignId: '01890a5d-ac96-774b-bcce-b302099a8110',
+    severity: 'medium',
+    status: 'active',
+    seedKind: 'url',
+    memberCount: 3,
+    threatMemberCount: 1,
+    recipientTotal: 4,
+    firstSeenAt: '2026-11-01T09:40:00.000Z',
+    lastSeenAt: receivedAt,
+    detectedAt: '2026-11-01T10:15:31.000Z',
+    correlatorVersion: 'campaign-correlator/1',
+  },
+  // The same campaign after a malicious member raised it to high.
+  'mail.campaign.updated.v1': {
+    campaignId: '01890a5d-ac96-774b-bcce-b302099a8110',
+    severity: 'high',
+    status: 'active',
+    seedKind: 'url',
+    memberCount: 10,
+    threatMemberCount: 4,
+    recipientTotal: 12,
+    firstSeenAt: '2026-11-01T09:40:00.000Z',
+    lastSeenAt: '2026-11-01T11:05:00.000Z',
+    detectedAt: '2026-11-01T10:15:31.000Z',
+    correlatorVersion: 'campaign-correlator/1',
+    change: 'severity_raised',
+    previousSeverity: 'medium',
+  },
 };
 
 /**

@@ -122,7 +122,7 @@ describe('synthetic dataset risk-calibration-1 (§9.2)', () => {
       expect(fixtures.filter((f) => f.class === cls)).toHaveLength(DATASET_CLASS_SIZES[cls]);
     }
     expect(new Set(fixtures.map((f) => f.id)).size).toBe(fixtures.length);
-    expect(fixtures).toHaveLength(1130);
+    expect(fixtures).toHaveLength(1170);
   });
 
   it('every fixture is a schema-valid input with a valid band', () => {

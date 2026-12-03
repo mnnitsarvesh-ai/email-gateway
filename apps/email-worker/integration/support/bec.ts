@@ -166,6 +166,14 @@ export class BecFixtures {
     });
   }
 
+  /** Step ATP-5 C2: the message's campaign fingerprint rows (scan, kind order). */
+  fingerprints(message: ScanMessage) {
+    return this.prisma.messageFingerprint.findMany({
+      where: { messageId: message.messageId, receivedAt: message.receivedAt },
+      orderBy: [{ scanId: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   async state(message: ScanMessage): Promise<BecState> {
     const where = { messageId: message.messageId, receivedAt: message.receivedAt };
     const [scans, results, auth, bec, stageEvents, row] = await Promise.all([
@@ -233,6 +241,7 @@ export class BecFixtures {
       if (ids.length > 0) {
         const where = { organizationId: { in: ids } };
         await this.prisma.becScanResult.deleteMany({ where });
+        await this.prisma.messageFingerprint.deleteMany({ where });
         await this.prisma.becContactHistory.deleteMany({ where });
         await this.prisma.becSuppressionRule.deleteMany({ where });
         await this.prisma.becTrustedSender.deleteMany({ where });

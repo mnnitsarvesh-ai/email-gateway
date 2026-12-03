@@ -304,6 +304,14 @@ const INCIDENTS_BY_STATUS = Prisma.raw(
 const INCIDENTS_BY_SEVERITY = Prisma.raw(
   'FORCE INDEX (security_incidents_organization_id_category_severity_detecte_idx)',
 );
+/** Step ATP-5 C11: `threat_campaigns (organization_id, last_seen_at, id)`. */
+const CAMPAIGNS_BY_LAST_SEEN = Prisma.raw(
+  'FORCE INDEX (threat_campaigns_organization_id_last_seen_at_id_idx)',
+);
+/** Step ATP-5 C11: `threat_campaigns (organization_id, status, severity, last_seen_at)`. */
+const CAMPAIGNS_BY_STATUS = Prisma.raw(
+  'FORCE INDEX (threat_campaigns_organization_id_status_severity_last_seen_a_idx)',
+);
 
 /**
  * The report SQL (step 6.1 D12), exported so the integration suite EXPLAINs exactly what runs.
@@ -554,6 +562,30 @@ export const reportSql = {
       WHERE organization_id = ${scope.organizationId}
         AND category = 'email_threat'
         AND severity IN ('low', 'medium', 'high', 'critical')
+        AND detected_at >= ${range.from} AND detected_at < ${range.to}
+      GROUP BY organization_id`;
+  },
+
+  /**
+   * Step ATP-5 C11: active tenant campaigns now by severity; index-only over
+   * `(organization_id, status, severity, last_seen_at)`.
+   */
+  atpActiveCampaigns(scope: TenantScope, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId,
+        severity, COUNT(*) AS n
+      FROM threat_campaigns ${CAMPAIGNS_BY_STATUS}
+      WHERE organization_id = ${scope.organizationId} AND status = 'active'
+      GROUP BY organization_id, severity`;
+  },
+
+  /**
+   * Step ATP-5 C11: campaigns detected in the window (any status), over the organization's
+   * campaigns (`(organization_id, last_seen_at, id)`; a tenant holds at most a few thousand).
+   */
+  atpDetectedCampaigns(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId, COUNT(*) AS n
+      FROM threat_campaigns ${CAMPAIGNS_BY_LAST_SEEN}
+      WHERE organization_id = ${scope.organizationId}
         AND detected_at >= ${range.from} AND detected_at < ${range.to}
       GROUP BY organization_id`;
   },
@@ -910,6 +942,28 @@ export class ReportsRepository {
       'atp_opened_incidents',
       scope,
       reportSql.atpOpenedIncidents(scope, range, this.timeoutMs),
+    );
+  }
+
+  /** Step ATP-5 C11: active campaigns now by severity. */
+  async atpActiveCampaigns(scope: TenantScope): Promise<IncidentSeverityCountRow[]> {
+    const rows = await this.query<RawCount & { severity: unknown }>(
+      'atp_active_campaigns',
+      reportSql.atpActiveCampaigns(scope, this.timeoutMs),
+    );
+    assertEcho('report_atp_active_campaigns', rows, { organizationId: scope.organizationId });
+    return rows.map((row) => ({
+      severity: oneOf('report_atp_active_campaigns', ATP_SEVERITIES, row.severity),
+      count: count(row),
+    }));
+  }
+
+  /** Step ATP-5 C11: campaigns detected in the window. */
+  async atpDetectedCampaigns(scope: TenantScope, range: ReportRange): Promise<number> {
+    return this.single(
+      'atp_detected_campaigns',
+      scope,
+      reportSql.atpDetectedCampaigns(scope, range, this.timeoutMs),
     );
   }
 

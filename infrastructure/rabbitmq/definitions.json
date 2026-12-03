@@ -1,5 +1,5 @@
 {
-  "topology_version": 19,
+  "topology_version": 20,
   "exchanges": [
     {
       "name": "email.ingestion",
@@ -266,6 +266,15 @@
     },
     {
       "name": "email.mailbox",
+      "vhost": "email-gateway",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "email.campaigns",
       "vhost": "email-gateway",
       "durable": true,
       "auto_delete": false,
@@ -552,6 +561,14 @@
     {
       "source": "email.policy",
       "vhost": "email-gateway",
+      "destination": "email.campaigns",
+      "destination_type": "queue",
+      "routing_key": "retry.email.campaigns.#",
+      "arguments": {}
+    },
+    {
+      "source": "email.policy",
+      "vhost": "email-gateway",
       "destination": "email.notifications",
       "destination_type": "queue",
       "routing_key": "org.*.assistant.report.email_requested.v1",
@@ -675,6 +692,14 @@
       "destination": "ato.responses",
       "destination_type": "queue",
       "routing_key": "retry.ato.responses.#",
+      "arguments": {}
+    },
+    {
+      "source": "email.security",
+      "vhost": "email-gateway",
+      "destination": "email.campaigns",
+      "destination_type": "queue",
+      "routing_key": "org.*.mail.message.scanned.v1",
       "arguments": {}
     },
     {
@@ -1295,6 +1320,18 @@
         "dead-letter-strategy": "at-least-once",
         "overflow": "reject-publish",
         "max-length": 1000000
+      }
+    },
+    {
+      "vhost": "email-gateway",
+      "name": "eg.email.campaigns",
+      "pattern": "^email\\.campaigns$",
+      "apply-to": "queues",
+      "priority": 10,
+      "definition": {
+        "delivery-limit": 20,
+        "overflow": "drop-head",
+        "max-length": 500000
       }
     },
     {

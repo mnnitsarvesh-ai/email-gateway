@@ -1,0 +1,137 @@
+# Campaign correlator (step ATP-5, docs/plan/steps/45-atp-campaign-correlation.md C4, C8, C10;
+# ADR-0117): the policy-engine image with POLICY_ENGINE_ROLES=campaigns. It consumes
+# email.campaigns (topology v20, lossy without dead-lettered heads) as the role user
+# eg-policy-engine and correlates scanned inbound mail of one organization into tenant campaigns
+# (per-organization Redis windows and lock, one writer transaction with members, indicators,
+# timeline events, outbox events and the email_threat incident hand-off), and runs the
+# leader-locked campaign lifecycle job (dormant transition, purge after CAMPAIGN_RETENTION_DAYS
+# unless an incident or a legal hold keeps the campaign). A separate Deployment from
+# policy-engine (evaluate) so a correlation backlog never touches the delivery gate. Writer-only
+# MySQL, Redis (windows, campaign map, lock; never the source of truth). Holds no click-token key
+# (no policy copies: POLICY_URL_REWRITE_ENABLED=false) and no secret beyond the shared ones.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: campaign-correlator
+  labels: { app.kubernetes.io/name: campaign-correlator, app.kubernetes.io/part-of: email-gateway }
+spec:
+  # Two replicas: both consume (the per-organization Redis lock serializes one tenant); the
+  # lifecycle job runs on the GET_LOCK leader only.
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app.kubernetes.io/name: campaign-correlator }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        { app.kubernetes.io/name: campaign-correlator, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      serviceAccountName: campaign-correlator
+      automountServiceAccountToken: false
+      # Longer than one correlation transaction budget (CAMPAIGN_DB_TX_TIMEOUT_MS) plus the stop
+      # grace.
+      terminationGracePeriodSeconds: 150
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: campaign-correlator }
+      containers:
+        - name: campaign-correlator
+          image: email-gateway/policy-engine:latest
+          ports:
+            - { name: http, containerPort: 3030 }
+          envFrom:
+            - configMapRef: { name: email-gateway-config }
+          env:
+            - { name: HTTP_PORT, value: '3030' }
+            # Step ATP-5 C4: the campaigns role only (policy-engine.yaml runs evaluate,
+            # quarantine-worker.yaml quarantine).
+            - { name: POLICY_ENGINE_ROLES, value: campaigns }
+            # No policy copies are written by this role: no click-token key is needed.
+            - { name: POLICY_URL_REWRITE_ENABLED, value: 'false' }
+            # Campaign correlation (step ATP-5 §3).
+            - { name: CAMPAIGN_CORRELATION_ENABLED, value: 'true' }
+            - { name: CAMPAIGN_PREFETCH, value: '16' }
+            - { name: CAMPAIGN_DB_TX_TIMEOUT_MS, value: '120000' }
+            - { name: CAMPAIGN_WINDOW_HOURS, value: '72' }
+            - { name: CAMPAIGN_MIN_MESSAGES, value: '3' }
+            - { name: CAMPAIGN_MIN_THREAT_MESSAGES, value: '1' }
+            - { name: CAMPAIGN_MAX_WINDOW_MEMBERS, value: '500' }
+            - { name: CAMPAIGN_BACKFILL_MAX, value: '200' }
+            - { name: CAMPAIGN_MAX_INDICATORS, value: '1000' }
+            - { name: CAMPAIGN_ACTIVE_DAYS, value: '7' }
+            - { name: CAMPAIGN_INCIDENT_MIN_SEVERITY, value: medium }
+            - { name: CAMPAIGN_RETENTION_DAYS, value: '365' }
+            - { name: CAMPAIGN_RETENTION_INTERVAL_MS, value: '3600000' }
+            - { name: CAMPAIGN_LOCK_TTL_MS, value: '15000' }
+            - { name: CAMPAIGN_LOCK_WAIT_MS, value: '30000' }
+            # Secrets are mounted as files by External Secrets and read via the <KEY>_FILE convention.
+            - { name: DATABASE_URL_FILE, value: /var/run/secrets/gateway/database-url }
+            # Role user eg-policy-engine (topology v20): consumes email.campaigns.
+            - {
+                name: RABBITMQ_POLICY_ENGINE_URL_FILE,
+                value: /var/run/secrets/gateway/rabbitmq-policy-engine-url,
+              }
+            - { name: REDIS_URL_FILE, value: /var/run/secrets/gateway/redis-url }
+          volumeMounts:
+            - { name: secrets, mountPath: /var/run/secrets/gateway, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          # Readiness does not require the lifecycle job's leadership.
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 24
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: secrets
+          secret: { secretName: email-gateway-secrets }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: campaign-correlator
+---
+# Metrics (/metrics: campaign_events_total, campaign_correlation_duration_seconds,
+# campaigns_created_total, campaign_members_added_total, campaign_retention_total) and health.
+apiVersion: v1
+kind: Service
+metadata:
+  name: campaign-correlator
+  labels: { app.kubernetes.io/name: campaign-correlator }
+spec:
+  selector: { app.kubernetes.io/name: campaign-correlator }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: campaign-correlator
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: campaign-correlator }

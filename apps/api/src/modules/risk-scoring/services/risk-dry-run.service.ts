@@ -93,7 +93,7 @@ export class RiskDryRunService {
     const scan = await this.rounds.scan(scope, message, scanId);
     if (!scan) throw riskScanNotFound();
     if (OPEN_SCAN_STATUSES.has(scan.status)) throw scanRoundNotComplete(scan.status);
-    const rows = await this.rounds.roundRows(scope, message, scanId);
+    const rows = await this.rounds.roundRows(scope, message, scan);
     if (body.revision === 1 && !hasSandboxRevision(rows)) throw riskRevisionUnavailable();
     const resolved = inline ?? (await this.resolve(scope, scan, body.profile, platformId));
     const { result } = scoreRound(roundRowsOf(message, scan, rows), body.revision, resolved);

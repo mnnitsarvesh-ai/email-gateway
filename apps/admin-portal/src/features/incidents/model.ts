@@ -96,7 +96,8 @@ export interface IncidentCategoryUi {
   readonly subjectType: string;
   readonly subjectLabel: string;
   /** Link to the subject's own page (ATO: the account), or null. */
-  readonly subjectHref: (subjectId: string) => string | null;
+  /** The subject's page; `subjectType` tells subjects of one category apart (ATP-5: campaigns). */
+  readonly subjectHref: (subjectId: string, subjectType?: string) => string | null;
   /** Picker of a manual incident's subject (returns the subject public id and its label). */
   readonly SubjectPicker: (props: {
     value: { id: string; label: string } | null;

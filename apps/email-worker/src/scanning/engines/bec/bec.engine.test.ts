@@ -382,7 +382,28 @@ describe('BecEngine (step 4.4 B4)', () => {
     expect(out.result.engineVersion).toBe(data.engineVersion);
     expect(out.result.requiredScore).toBe(40);
     // The effective thresholds go to scan_engine_results.evidence for the read API (§12 WP4 dev. 2).
-    expect(out.evidence).toEqual({ thresholds: { suspicious: 40, malicious: 80 } });
+    expect(out.evidence).toEqual({
+      thresholds: { suspicious: 40, malicious: 80 },
+      // Step ATP-5 C2: which campaign fingerprints were written.
+      fingerprints: { v: 1, status: 'computed', kinds: expect.any(Array) },
+    });
+    // Step ATP-5 C2: content-free fingerprint rows (no tenant domain, no text).
+    const fingerprints = out.childRows!.bec!.fingerprints!;
+    expect(out.evidence!.fingerprints!.kinds).toEqual(fingerprints.map((f) => f.kind));
+    expect(fingerprints.find((f) => f.kind === 'sender_network')?.displayValue).toBe(
+      '198.51.100.0/24',
+    );
+    expect(fingerprints.find((f) => f.kind === 'sender_domain')?.displayValue).toBe('gmail.com');
+    expect(fingerprints.some((f) => f.kind === 'impersonation_target')).toBe(true);
+    expect(fingerprints.some((f) => f.displayValue === 'acmecorp.test')).toBe(false);
+    expect(fingerprints.length).toBeLessThanOrEqual(8);
+    for (const f of fingerprints) expect(f.valueHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(
+      JSON.stringify(fingerprints, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v)),
+    ).not.toContain('gift');
+    expect(await t.registry.metrics()).toMatch(
+      /scan_bec_fingerprints_total\{status="computed"[^}]*\} 1/,
+    );
     const row = out.childRows!.bec!.result;
     expect(row).toMatchObject({
       lifecycleRound: 0,
@@ -466,6 +487,7 @@ describe('BecEngine (step 4.4 B4)', () => {
     expect(normalizedEngineResultSchema.safeParse(out.result).success).toBe(true);
     expect(out.evidence).toEqual({
       thresholds: { suspicious: 40, malicious: 80 },
+      fingerprints: base.evidence!.fingerprints,
       senderIntel: {
         v: 1,
         status: 'checked',
@@ -686,6 +708,9 @@ describe('BecEngine (step 4.4 B4)', () => {
       score: null,
     });
     expect(t.store.calls).not.toContain('parse');
+    // Step ATP-5 C2: no campaign fingerprints for outbound/internal mail.
+    expect(out.childRows!.bec!.fingerprints).toBeUndefined();
+    expect(out.evidence?.fingerprints).toBeUndefined();
     expect(out.childRows!.bec!.result).toMatchObject({
       verdict: 'skipped',
       deterministicVerdict: 'skipped',

@@ -145,6 +145,7 @@ const PARAMETER_TO_KEY: Readonly<Record<string, keyof ExplorerState>> = {
   recipientDomain: 'recipientDomain',
   url: 'url',
   urlDomain: 'urlDomain',
+  campaign: 'campaign',
 };
 
 const ARRAY_KEYS = new Set<keyof ExplorerState>([

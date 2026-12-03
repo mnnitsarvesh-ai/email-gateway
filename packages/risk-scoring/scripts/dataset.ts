@@ -1,4 +1,4 @@
-import type { EngineOutcome } from '@email-gateway/security-contracts';
+import type { AtpSeverity, EngineOutcome } from '@email-gateway/security-contracts';
 import {
   buildScoringInput,
   canonicalJson,
@@ -35,6 +35,8 @@ export const DATASET_CLASSES = [
   // earlier fixture stay byte-identical.
   'qr',
   'sender_ti',
+  // Step ATP-5 (C9): appended last for the same reason.
+  'campaign',
 ] as const;
 export type DatasetClass = (typeof DATASET_CLASSES)[number];
 
@@ -51,6 +53,7 @@ export const DATASET_CLASS_SIZES: Readonly<Record<DatasetClass, number>> = Objec
   spoof: 50,
   qr: 40,
   sender_ti: 40,
+  campaign: 40,
 });
 
 export interface DatasetFixture {
@@ -81,6 +84,8 @@ interface Draft {
     rules: { code: string; suppressed: 'trust' | null }[];
   } | null;
   dlp: { action: string; verdict: string; coverage: string; severities: string[] } | null;
+  /** Step ATP-5 C9: campaign member snapshots that joined before the round (absent = none). */
+  campaign?: AtpSeverity[];
 }
 
 const PASS_AUTH: NonNullable<RoundRows['auth']> = {
@@ -206,6 +211,7 @@ function toRows(draft: Draft, index: number): RoundRows {
           categories: draft.dlp.severities.map((maxSeverity) => ({ maxSeverity })),
         }
       : null,
+    ...(draft.campaign ? { campaign: { severities: draft.campaign } } : {}),
   };
 }
 
@@ -679,6 +685,31 @@ function senderTi(rng: Prng): Built {
   }
 }
 
+/**
+ * Step ATP-5 (C9): a message that was already a member of a tenant campaign before the round.
+ * `campaign_member` (phishing_content, 300) alone reaches `medium`; a `low` campaign never enters
+ * the input; with other phishing-content evidence the max group counts it once.
+ */
+function campaign(rng: Prng): Built {
+  const draft = baseDraft(rng, 'inbound');
+  const kind = rng.pick(['member', 'member', 'low_only', 'with_phish'] as const);
+  if (kind === 'low_only') {
+    draft.campaign = ['low'];
+    return { draft, band: ['none', 'none'] };
+  }
+  draft.campaign = [
+    rng.pick(['medium', 'high', 'critical'] as const),
+    ...rng.sample(['low', 'medium'] as const, rng.int(0, 1)),
+  ];
+  if (kind === 'with_phish') {
+    draft.engines.rspamd = {
+      outcome: 'suspicious',
+      codes: ['phishing.link_mismatch'],
+    };
+  }
+  return { draft, band: ['medium', 'medium'] };
+}
+
 const GENERATORS: Readonly<Record<DatasetClass, (rng: Prng) => Built>> = {
   clean,
   clean_trusted: cleanTrusted,
@@ -691,6 +722,7 @@ const GENERATORS: Readonly<Record<DatasetClass, (rng: Prng) => Built>> = {
   spoof,
   qr,
   sender_ti: senderTi,
+  campaign,
 };
 
 /** Generates every fixture (class order, then sequence). */

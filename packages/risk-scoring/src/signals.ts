@@ -454,6 +454,19 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   // (url-map/2 engine-level `qr.url_threat`). No existing assertion changes, so risk-signals/1
   // replays identically (the TI8 precedent); the URL's own codes still enter their own groups.
   sig('qr_url_threat', 'phishing_content', ['url:qr.url_threat'], 250, N, IN),
+  // Step ATP-5 C9 (ADR-0117 §5; was reserved by ATP-4 A2.5): the message was already a member
+  // of a tenant campaign of severity ≥ medium before the round started (input `campaign`).
+  // Additive in risk-signals/2: inputs without the field never assert it, so no stored replay
+  // changes. Trust-reducible, inbound only.
+  sig(
+    'campaign_member',
+    'phishing_content',
+    ['campaign:member.medium', 'campaign:member.high', 'campaign:member.critical'],
+    300,
+    T,
+    Object.freeze(['inbound'] as const),
+    'input',
+  ),
   // attachment_malware (max)
   sig(
     'attachment_malware',
@@ -763,10 +776,10 @@ export function riskSignal(id: string): RiskSignalDefinition | undefined {
 
 /**
  * Signal ids reserved for later revisions of the map (step ATP-4 A2.5, ADR-0115), never in
- * `RISK_SIGNALS` (no unreachable signal) and never reused: `campaign_member` (group
- * `phishing_content`, weight set by ATP-5 campaign detection).
+ * `RISK_SIGNALS` (no unreachable signal) and never reused. Empty since step ATP-5 C9 mapped
+ * `campaign_member`.
  */
-export const RISK_RESERVED_SIGNAL_IDS: readonly string[] = Object.freeze(['campaign_member']);
+export const RISK_RESERVED_SIGNAL_IDS: readonly string[] = Object.freeze([]);
 
 /** `engine:code` → signal id (code-asserted and input-derived assertions). */
 const SIGNAL_BY_ASSERTION: ReadonlyMap<string, RiskSignalDefinition> = (() => {

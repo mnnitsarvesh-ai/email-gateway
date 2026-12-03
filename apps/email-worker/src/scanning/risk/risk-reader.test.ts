@@ -56,6 +56,27 @@ describe('RiskRoundReader (step 5.1 R12, §6)', () => {
     });
   });
 
+  it('adds campaign membership only for members that joined before the round started (ATP-5 C9)', async () => {
+    const db = withRows();
+    const reader = new RiskRoundReader();
+    const finals = await reader.lockedFinals(db.tx(), R);
+    const started = db.scan.started_at as Date;
+    const member = (severity: string, offsetMs: number, org: bigint = ORG) => ({
+      message_id: MESSAGE,
+      received_at: RECEIVED,
+      organization_id: org,
+      campaign_severity: severity,
+      joined_at: new Date(started.getTime() + offsetMs),
+    });
+    expect(await reader.read(db.tx(), R, 'completed', finals)).not.toHaveProperty('campaign');
+    db.members.push(member('critical', 0), member('high', 5_000), member('critical', -1, 999n));
+    expect(await reader.read(db.tx(), R, 'completed', finals)).not.toHaveProperty('campaign');
+    db.members.push(member('medium', -1_000));
+    expect((await reader.read(db.tx(), R, 'completed', finals))!.campaign).toEqual({
+      severities: ['medium'],
+    });
+  });
+
   it('reads no child row for an engine without a final', async () => {
     const db = withRows();
     const reader = new RiskRoundReader();

@@ -104,6 +104,13 @@ export const NAV_GATES: ReadonlyArray<NavGate> = [
     href: '/incidents',
     gate: ['IncidentsController_list_v1'],
   },
+  // Step ATP-5 C12: threat campaigns, next to Incidents.
+  {
+    gatewayOnly: true,
+    label: 'Campaigns',
+    href: '/campaigns',
+    gate: ['CampaignsController_list_v1'],
+  },
   {
     gatewayOnly: true,
     label: 'Policy management',

@@ -2715,4 +2715,9 @@ export const EventTypes = {
   // Step API-4 (docs/plan/steps/38-api-mode-parity-onboarding.md A8, §6): an API-mode copy
   // message with a detection (consumer: webhook-worker fanout, queue email.webhooks, v19).
   MessageCopyDetected: 'mail.message.copy_detected.v1',
+  // Step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md C6; contracts §46): a tenant
+  // campaign was detected or changed (producer: policy-engine campaigns role; no work queue,
+  // analytics firehose only; schemas in campaign-events.ts).
+  CampaignDetected: 'mail.campaign.detected.v1',
+  CampaignUpdated: 'mail.campaign.updated.v1',
 } as const;

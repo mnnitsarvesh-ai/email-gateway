@@ -1331,6 +1331,7 @@ enum SecurityIncidentCategory {
 enum SecurityIncidentSubjectType {
   ato_account
   message
+  campaign
 }
 
 /// `security_incidents.origin` (SECURITY_INCIDENT_ORIGINS). ATP-4: `policy` (an `ESCALATE` action).
@@ -1870,6 +1871,7 @@ model Organization {
   apiUserReports           ApiUserReport[]
   apiModeOrgSetting        ApiModeOrgSetting?
   apiModeDomainSettings    ApiModeDomainSetting[]
+  threatCampaigns          ThreatCampaign[]
 
   @@index([status])
   @@index([status, purgeAfter])
@@ -10392,4 +10394,226 @@ model ThreatIntelGeneration {
 
   @@index([organizationId])
   @@map("threat_intel_generations")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step ATP-5: tenant-level cross-email campaign correlation
+// (docs/plan/steps/45-atp-campaign-correlation.md §3, C2–C10; ADR-0117). Migration 52.
+// Everything is per organization; no message content (no subject, body, address local part,
+// attachment name or URL query): hashes, registrable domains, network CIDRs, counts and
+// severities. URL display values only in campaign_indicators.display_value (repeats
+// message_urls.url, which the tenant already stores).
+// ---------------------------------------------------------------------------------------------
+
+/// `message_fingerprints.kind` (FINGERPRINT_KINDS of security-contracts; append-only).
+enum MessageFingerprintKind {
+  template
+  sender_network
+  sender_domain
+  from_domain
+  reply_to_domain
+  dkim_domain
+  impersonation_target
+}
+
+/// `threat_campaigns.seed_kind`: the strong correlation keys (CAMPAIGN_STRONG_KEY_KINDS).
+enum CampaignSeedKind {
+  template_band
+  template
+  url
+  url_domain
+  attachment_sha256
+}
+
+/// `campaign_members.matched_kind`: a strong key, or `seed` for the seed backfill
+/// (CAMPAIGN_MEMBER_MATCH_KINDS).
+enum CampaignMemberMatchKind {
+  template_band
+  template
+  url
+  url_domain
+  attachment_sha256
+  seed
+}
+
+/// `campaign_indicators.kind` (CAMPAIGN_INDICATOR_KINDS: every key kind except `template_band`).
+enum CampaignIndicatorKind {
+  template
+  url
+  url_domain
+  attachment_sha256
+  sender_network
+  sender_domain
+  from_domain
+  reply_to_domain
+  dkim_domain
+  impersonation_target
+}
+
+/// Worst verdict seen for a url / attachment indicator.
+enum CampaignIndicatorVerdict {
+  clean
+  suspicious
+  malicious
+  unknown
+}
+
+/// `threat_campaigns.status` (CAMPAIGN_STATUSES).
+enum ThreatCampaignStatus {
+  active
+  dormant
+}
+
+/// `threat_campaign_events.event_type` (CAMPAIGN_EVENT_TYPES).
+enum ThreatCampaignEventType {
+  detected
+  severity_raised
+  member_milestone
+  reactivated
+  dormant
+  incident_opened
+  incident_linked
+}
+
+/// Content-free correlation fingerprints of one inbound scan round (C2, `fp/1`), written by the
+/// email-worker BEC engine in the finalize transaction of the BEC final row (idempotent on the
+/// unique key per scan). Partitioned monthly by `received_at` (ADR-0014; 6 months, core): no
+/// foreign keys, every unique key includes `received_at`.
+model MessageFingerprint {
+  id                 BigInt                 @default(autoincrement()) @db.UnsignedBigInt
+  receivedAt         DateTime               @map("received_at") @db.DateTime(3)
+  messageId          BigInt                 @map("message_id") @db.UnsignedBigInt
+  organizationId     BigInt                 @map("organization_id") @db.UnsignedBigInt
+  /// email_scans.id of the round.
+  scanId             BigInt                 @map("scan_id") @db.UnsignedBigInt
+  lifecycleRound     Int                    @map("lifecycle_round") @db.UnsignedSmallInt
+  kind               MessageFingerprintKind
+  /// Hex SHA-256 of `fp/1|<kind>|<value>`.
+  valueHash          String                 @map("value_hash") @db.Char(64)
+  /// The 64-bit template SimHash (`template` only) as SIGNED two's complement
+  /// (`BigInt.asIntN(64, x)`; read back with `BigInt.asUintN(64, v)`): Prisma cannot bind
+  /// unsigned 64-bit values above 2^63 - 1.
+  simhash            BigInt?
+  /// The value for every kind except `template` (NULL): a registrable domain, a CIDR or an
+  /// impersonation target reference.
+  displayValue       String?                @map("display_value") @db.VarChar(253)
+  fingerprintVersion String                 @map("fingerprint_version") @db.VarChar(16)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@id([id, receivedAt])
+  @@unique([scanId, kind, valueHash, receivedAt])
+  @@index([messageId, receivedAt])
+  @@map("message_fingerprints")
+}
+
+/// A tenant campaign (C4): messages of one organization sharing a strong key. Identity is unique
+/// per (organization, seed kind, seed hash); severity never decreases (`campaign-severity/1`).
+/// Purged by the policy-engine `campaigns` retention job 365 days after the last member (C10).
+model ThreatCampaign {
+  id                   BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  /// UUIDv7; the only id the API exposes.
+  publicId             String               @unique @default(uuid(7)) @map("public_id") @db.Char(36)
+  organizationId       BigInt               @map("organization_id") @db.UnsignedBigInt
+  status               ThreatCampaignStatus @default(active)
+  severity             AtpSeverity
+  seedKind             CampaignSeedKind     @map("seed_kind")
+  /// Hex SHA-256 identity of the seed key (`cmp/1|<kind>|<value>`).
+  seedHash             String               @map("seed_hash") @db.Char(64)
+  memberCount          Int                  @default(0) @map("member_count") @db.UnsignedInt
+  threatMemberCount    Int                  @default(0) @map("threat_member_count") @db.UnsignedInt
+  maliciousMemberCount Int                  @default(0) @map("malicious_member_count") @db.UnsignedInt
+  recipientTotal       Int                  @default(0) @map("recipient_total") @db.UnsignedInt
+  indicatorCount       Int                  @default(0) @map("indicator_count") @db.UnsignedSmallInt
+  firstSeenAt          DateTime             @map("first_seen_at") @db.DateTime(3)
+  lastSeenAt           DateTime             @map("last_seen_at") @db.DateTime(3)
+  detectedAt           DateTime             @map("detected_at") @db.DateTime(3)
+  severityChangedAt    DateTime             @map("severity_changed_at") @db.DateTime(3)
+  dormantAt            DateTime?            @map("dormant_at") @db.DateTime(3)
+  /// `campaign-correlator/1`.
+  correlatorVersion    String               @map("correlator_version") @db.VarChar(32)
+  rowVersion           Int                  @default(1) @map("row_version") @db.UnsignedInt
+  createdAt            DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt            DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  indicators   CampaignIndicator[]
+  events       ThreatCampaignEvent[]
+
+  @@unique([organizationId, seedKind, seedHash])
+  @@index([organizationId, lastSeenAt, id])
+  @@index([organizationId, status, severity, lastSeenAt])
+  /// Retention: dormant transition and purge by last activity.
+  @@index([status, lastSeenAt])
+  @@map("threat_campaigns")
+}
+
+/// Membership of a message in a campaign: an immutable snapshot at join (C4 step 5).
+/// Partitioned monthly by `received_at` (ADR-0014; 6 months, core): no foreign keys.
+model CampaignMember {
+  id               BigInt                  @default(autoincrement()) @db.UnsignedBigInt
+  receivedAt       DateTime                @map("received_at") @db.DateTime(3)
+  organizationId   BigInt                  @map("organization_id") @db.UnsignedBigInt
+  /// threat_campaigns.id (no FK: partitioned table).
+  campaignId       BigInt                  @map("campaign_id") @db.UnsignedBigInt
+  messageId        BigInt                  @map("message_id") @db.UnsignedBigInt
+  lifecycleRound   Int                     @map("lifecycle_round") @db.UnsignedSmallInt
+  joinedAt         DateTime                @map("joined_at") @db.DateTime(3)
+  matchedKind      CampaignMemberMatchKind @map("matched_kind")
+  isThreat         Boolean                 @map("is_threat")
+  /// ATP severity of the round's revision-0 risk row (NULL without risk).
+  atpSeverity      AtpSeverity?            @map("atp_severity")
+  riskScore        Int?                    @map("risk_score") @db.UnsignedSmallInt
+  /// email_scans.verdict of the round.
+  scanVerdict      String                  @map("scan_verdict") @db.VarChar(16)
+  recipientCount   Int                     @map("recipient_count") @db.UnsignedSmallInt
+  /// Campaign severity right after the join (read by the risk `campaign_member` signal).
+  campaignSeverity AtpSeverity             @map("campaign_severity")
+  createdAt        DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@id([id, receivedAt])
+  @@unique([campaignId, messageId, receivedAt])
+  @@index([organizationId, campaignId, receivedAt, messageId])
+  @@index([messageId, receivedAt])
+  @@map("campaign_members")
+}
+
+/// Indicators of a campaign (strong and weak keys of its members; ≤ CAMPAIGN_MAX_INDICATORS).
+model CampaignIndicator {
+  id             BigInt                    @id @default(autoincrement()) @db.UnsignedBigInt
+  campaignId     BigInt                    @map("campaign_id") @db.UnsignedBigInt
+  organizationId BigInt                    @map("organization_id") @db.UnsignedBigInt
+  kind           CampaignIndicatorKind
+  /// Hex SHA-256 identity (fingerprint kinds: `message_fingerprints.value_hash`; url: url_sha256;
+  /// attachment: the file SHA-256; url_domain: SHA-256 of `cmp/1|url_domain|<domain>`).
+  valueHash      String                    @map("value_hash") @db.Char(64)
+  /// Display value (URL ≤ 512 chars, domain, CIDR, target reference, file SHA-256, template hex).
+  displayValue   String?                   @map("display_value") @db.VarChar(512)
+  verdict        CampaignIndicatorVerdict?
+  messageCount   Int                       @default(0) @map("message_count") @db.UnsignedInt
+  firstSeenAt    DateTime                  @map("first_seen_at") @db.DateTime(3)
+  lastSeenAt     DateTime                  @map("last_seen_at") @db.DateTime(3)
+  createdAt      DateTime                  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime                  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  campaign ThreatCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, kind, valueHash])
+  @@index([organizationId, kind, valueHash])
+  @@map("campaign_indicators")
+}
+
+/// Timeline of a campaign (bounded data: counts, severities, incident public id only).
+model ThreatCampaignEvent {
+  id             BigInt                  @id @default(autoincrement()) @db.UnsignedBigInt
+  campaignId     BigInt                  @map("campaign_id") @db.UnsignedBigInt
+  organizationId BigInt                  @map("organization_id") @db.UnsignedBigInt
+  eventType      ThreatCampaignEventType @map("event_type")
+  occurredAt     DateTime                @map("occurred_at") @db.DateTime(3)
+  data           Json
+  createdAt      DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+
+  campaign ThreatCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, occurredAt, id])
+  @@map("threat_campaign_events")
 }

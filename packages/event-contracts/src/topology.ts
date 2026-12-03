@@ -7,14 +7,14 @@ import {
 } from './registry';
 
 /**
- * RabbitMQ topology v18 as data (step 3.2 §3, ADR-0024; v2: step 3.3 L7, ADR-0025; v3: step 4.1
+ * RabbitMQ topology v20 as data (step 3.2 §3, ADR-0024; v2: step 3.3 L7, ADR-0025; v3: step 4.1
  * S2, ADR-0026; v4: step 4.2 A2, ADR-0028; v5: step 4.3 U2, ADR-0029; v6: step 4.4 B3,
  * ADR-0033; v7: step 4.5 D2, ADR-0036; v8: step 4.6 X11, ADR-0040; v9: step 5.2 P15, ADR-0044;
  * v10: step 5.3 Q27, ADR-0046; v11: step 6.2 §4.3, ADR-0055; v12: step 8.1 A26, ADR-0064; v13:
  * step 8.4 D3, ADR-0070; v14: step 8.2 D12, ADR-0079; v15: step AI-R D8, ADR-0095; v16: step AI-6
  * D5, ADR-0096; v17: step API-1 D7, D8, ADR-0100; v18: step API-3 C2.1, C12, ADR-0103,
- * ADR-0104): exactly six topic exchanges and twenty-six
- * quorum queues in the vhost
+ * ADR-0104; v19: step API-4 A8.3, ADR-0106; v20: step ATP-5 C8, ADR-0117): exactly six topic
+ * exchanges and twenty-seven quorum queues in the vhost
  * `email-gateway`. v2 added the bindings of `mail.message.rescan_requested.v1`
  * (`email.security`) to the five scan queues, and `mail.message.state_changed.v1`
  * (`email.events`) reaches only the `email.analytics` firehose. v3 makes `scan.spam` a work queue
@@ -212,6 +212,21 @@ import {
  * and no permission changes (the relay publishes every `org.` key; `eg-webhook` already reads
  * its queue).
  *
+ * v20 (step ATP-5 C8, §3, ADR-0117) adds the campaign correlator: work queue `email.campaigns`
+ * (home exchange `email.policy`) binds `org.*.mail.message.scanned.v1` on `email.security` and its
+ * plain retry binding `retry.email.campaigns.#` on `email.policy` (no other queue name starts
+ * with `email.campaigns.`); consumer the policy-engine `campaigns` role (ledger
+ * `policy-engine.campaigns`, service `policy-engine`), retry `hold` 5 attempts 2 s–60 s within
+ * 6 h. Lossy **without dead-lettered heads**, like `ato.mail`: `scanned.v1` is a mail-path event,
+ * so a full reject-publish queue would block the relay; policy `work-lossy` with
+ * `lossyMaxLength` CAMPAIGN_QUEUE_MAX_LENGTH (500 000) and `lossyDeadLetterHeads: false`
+ * (correlation is best effort: a long correlator outage drops the oldest heads; catch-up is
+ * ATP-5F). Not reconciled. `mail.campaign.detected.v1` and `mail.campaign.updated.v1` are
+ * registered on `email.security` and bound to no work queue (analytics firehose only). Broker user
+ * `eg-policy-engine` reads `email.campaigns` and publishes its retry and dead-letter hops (as for
+ * `email.quarantine`). v20 = v19 + one queue, two bindings (eighty-three: 78 queue + 5 exchange)
+ * and one policy (twenty-seven).
+ *
  * `infrastructure/rabbitmq/definitions.json` is
  * generated from `TOPOLOGY` (`pnpm --filter @email-gateway/event-contracts topology:export`) and
  * imported by `infrastructure/rabbitmq/init.mjs`; services never declare, they verify passively.
@@ -220,7 +235,7 @@ import {
  * target, overflow, length limits) is a per-queue policy `eg.<queue>` (Q4), so it changes without
  * re-declaring a queue.
  */
-export const TOPOLOGY_VERSION = 19;
+export const TOPOLOGY_VERSION = 20;
 export const DEFAULT_VHOST = 'email-gateway';
 
 /** The six exchanges of the topology (ADR-0024): all topic, durable, not internal. */
@@ -259,6 +274,7 @@ export const QUEUE_NAMES = [
   'ato.responses',
   'assistant.reports',
   'email.mailbox',
+  'email.campaigns',
   'email.analytics',
   'email.dead-letter',
 ] as const;
@@ -370,6 +386,12 @@ export const LOSSY_WORK_QUEUE_MAX_LENGTH = 10_000;
  * messages a day); the catch-up job processes what was dropped.
  */
 export const ATO_MAIL_QUEUE_MAX_LENGTH = 500_000;
+/**
+ * Length bound of `email.campaigns` (v20, step ATP-5 C8): the lossy feed of
+ * `mail.message.scanned.v1` for the policy-engine `campaigns` role (dropped heads are not
+ * dead-lettered; correlation is best effort).
+ */
+export const CAMPAIGN_QUEUE_MAX_LENGTH = 500_000;
 
 /** Options of a `work-lossy` policy (v13); ignored by the other kinds. */
 export interface PolicyOptions {
@@ -1186,6 +1208,42 @@ export const TOPOLOGY: Topology = {
       policy: policyFor('work', 'email.mailbox'),
       description:
         'Detect-mode scanned copies (journal intake and mailbox API) recorded per mailbox by the mailbox-worker copies role (step API-1) and late sandbox / URL verdicts that become clawbacks (step API-3)',
+    },
+    {
+      // v20 (step ATP-5 C4, C8, ADR-0117): the policy-engine `campaigns` role correlates scanned
+      // inbound mail into tenant campaigns. Lossy WITHOUT dead-lettered heads, like ato.mail:
+      // `scanned.v1` is a mail-path event, so a full reject-publish queue would nack its publish
+      // and block the message's aggregate in the relay; drop-head bounds the queue at
+      // CAMPAIGN_QUEUE_MAX_LENGTH and dropped heads are not dead-lettered. Not reconciled
+      // (best-effort correlation; catch-up is ATP-5F).
+      name: 'email.campaigns',
+      role: 'work',
+      homeExchange: 'email.policy',
+      bindings: [
+        eventBinding('email.security', 'mail.message.scanned.v1'),
+        retryBinding('email.policy', 'email.campaigns'),
+      ],
+      consumer: {
+        kind: 'ledger',
+        ledgerName: 'policy-engine.campaigns',
+        service: 'policy-engine',
+      },
+      retry: {
+        strategy: 'hold',
+        maxAttempts: 5,
+        baseDelayMs: 2 * SECOND,
+        maxDelayMs: MINUTE,
+        maxRetryAgeMs: 6 * HOUR,
+      },
+      lossy: true,
+      lossyMaxLength: CAMPAIGN_QUEUE_MAX_LENGTH,
+      lossyDeadLetterHeads: false,
+      policy: policyFor('work-lossy', 'email.campaigns', {
+        lossyMaxLength: CAMPAIGN_QUEUE_MAX_LENGTH,
+        lossyDeadLetterHeads: false,
+      }),
+      description:
+        'Scanned inbound mail correlated into tenant threat campaigns by the policy-engine campaigns role (step ATP-5); lossy by design without dead-lettered heads',
     },
     dormant(
       'email.analytics',

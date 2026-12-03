@@ -1,4 +1,6 @@
 import {
+  ATP_SEVERITIES,
+  type AtpSeverity,
   type AuthOutcome,
   authOutcomeSchema,
   BEC_AI_CODES,
@@ -77,6 +79,10 @@ export const SANDBOX_INPUT_OUTCOMES = [
   'error',
 ] as const;
 
+/** Campaign severities that enter the input (C9: `low` campaigns never do). */
+export const CAMPAIGN_INPUT_SEVERITIES = ['medium', 'high', 'critical'] as const;
+export type CampaignInputSeverity = (typeof CAMPAIGN_INPUT_SEVERITIES)[number];
+
 export const scoringInputSchema = z
   .strictObject({
     version: z.literal(RISK_INPUT_VERSION),
@@ -127,6 +133,13 @@ export const scoringInputSchema = z
         reasonCodes: codeListSchema(MAX_REASON_CODES),
       })
       .nullable(),
+    /**
+     * Step ATP-5 C9 (ADR-0117 §5): the message was already a member of a tenant campaign of
+     * severity ≥ medium before the scored round started (the highest such member snapshot).
+     * OPTIONAL and omitted when not a member, so the canonical JSON and `inputSha256` of every
+     * input without membership (all inputs stored before ATP-5) are unchanged.
+     */
+    campaign: z.strictObject({ severity: z.enum(CAMPAIGN_INPUT_SEVERITIES) }).optional(),
   })
   .superRefine((input, ctx) => {
     const names = input.engines.map((e) => e.engine);
@@ -211,6 +224,51 @@ export interface RoundRows {
   } | null; // the rspamd email_auth_results row
   bec: { deterministicVerdict: string; verdict: string; rules: unknown /* JSON */ } | null;
   dlp: { action: string; verdict: string; coverage: string; categories: unknown /* JSON */ } | null;
+  /**
+   * Step ATP-5 C9: the `campaign_severity` snapshots of the message's `campaign_members` rows
+   * that joined before the scored round started (`campaignMembershipForRound`); absent or empty =
+   * not a member.
+   */
+  campaign?: { severities: readonly AtpSeverity[] } | null;
+}
+
+/** One `campaign_members` row as the risk readers select it (C9). */
+export interface CampaignMemberSnapshot {
+  campaignSeverity: AtpSeverity;
+  joinedAt: Date;
+}
+
+/**
+ * The C9 read rule shared by both risk readers (email-worker writer at completion, api dry-run on
+ * the replica), so their inputs are identical: select the message's `campaign_members` rows
+ * organization-first by `(organization_id, message_id, received_at)` (index `(message_id,
+ * received_at)`), keep those with `joined_at` strictly before the scored round's
+ * `email_scans.started_at` (membership created by this or a later round never counts), and pass
+ * their `campaign_severity` values. Returns `undefined` when none qualifies.
+ */
+export function campaignMembershipForRound(
+  members: readonly CampaignMemberSnapshot[],
+  roundStartedAt: Date,
+): RoundRows['campaign'] {
+  const severities = members
+    .filter((m) => m.joinedAt.getTime() < roundStartedAt.getTime())
+    .map((m) => m.campaignSeverity);
+  return severities.length > 0 ? { severities } : undefined;
+}
+
+/** The highest campaign severity ≥ medium of the rows, else null (C9 assembly). */
+export function campaignInputSeverity(
+  campaign: RoundRows['campaign'],
+): CampaignInputSeverity | null {
+  let best = -1;
+  for (const severity of campaign?.severities ?? []) {
+    const rank = ATP_SEVERITIES.indexOf(severity);
+    if (rank < 0) fail('Malformed campaign severity');
+    if (rank > best) best = rank;
+  }
+  return best >= ATP_SEVERITIES.indexOf('medium')
+    ? (ATP_SEVERITIES[best] as CampaignInputSeverity)
+    : null;
 }
 
 /** Malformed round rows (R12): the caller writes the error row (R13), never a partial input. */
@@ -448,5 +506,9 @@ export function buildScoringInput(rows: RoundRows, revision: 0 | 1): ScoringInpu
     dlp,
     sandbox,
   };
-  return parseOrFail(scoringInputSchema, input, 'scoring input');
+  // Step ATP-5 C9: present only for a prior member of a campaign ≥ medium (else omitted).
+  const campaignSeverity = campaignInputSeverity(rows.campaign);
+  const withCampaign =
+    campaignSeverity !== null ? { ...input, campaign: { severity: campaignSeverity } } : input;
+  return parseOrFail(scoringInputSchema, withCampaign, 'scoring input');
 }

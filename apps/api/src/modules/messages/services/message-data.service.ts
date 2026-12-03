@@ -207,6 +207,8 @@ export interface SearchValues {
   url?: string;
   /** Step ATP-3 SA13: the registrable domain (`message_urls.registrable_domain`). */
   urlDomain?: string;
+  /** Step ATP-5 C11: the campaign's row id (decimal; `0` when unknown in the scope). */
+  campaign?: string;
 }
 
 const one = <T>(filter: { values?: T[] | undefined } | undefined): T | undefined =>
@@ -298,6 +300,7 @@ export function residualsOf(
       case 'quarantineStatus':
       case 'url':
       case 'urlDomain':
+      case 'campaign':
         r[name] = values[name]!;
         break;
     }
@@ -399,6 +402,13 @@ export class MessageDataService {
     };
     this.searchMetrics.plans.inc({ driver: plan.driver, budgeted: String(plan.budgeted) });
     const values = searchValuesOf(query.filters);
+    // Step ATP-5 C11: the campaign is resolved inside the caller's organization; an unknown or
+    // foreign id searches campaign row id 0, which has no members (same plan, empty page).
+    const campaignPublicId = query.filters.campaign?.values?.[0];
+    if (campaignPublicId !== undefined) {
+      const campaignId = await this.repository.campaignIdOf(scope, campaignPublicId.toLowerCase());
+      values.campaign = (campaignId ?? 0n).toString();
+    }
     const residuals = residualsOf(plan.residuals, query.filters, values, domainId);
     const page = await this.runPlan(scope, plan, input, query.limit, values, residuals);
     if (page.budgetExhausted) this.metrics.scanBudgetExhausted.inc({ resource: MESSAGES_RESOURCE });

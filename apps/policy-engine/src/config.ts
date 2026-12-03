@@ -23,8 +23,11 @@ const hex64 = z.string().regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hexadecimal char
 /** Default writer-transaction budget of one evaluation (step 4.2 §6, P13). */
 export const DEFAULT_POLICY_DB_TX_TIMEOUT_MS = 120_000;
 
-/** The roles of one policy-engine process (step 5.3 Q28). */
-export const POLICY_ENGINE_ROLE_VALUES = ['evaluate', 'quarantine'] as const;
+/**
+ * The roles of one policy-engine process (step 5.3 Q28; step ATP-5 C4: `campaigns`, the
+ * cross-email campaign correlator on `email.campaigns` and its retention job).
+ */
+export const POLICY_ENGINE_ROLE_VALUES = ['evaluate', 'quarantine', 'campaigns'] as const;
 export type PolicyEngineRole = (typeof POLICY_ENGINE_ROLE_VALUES)[number];
 
 /**
@@ -69,10 +72,13 @@ export const policyConfigShape = {
  * previous key is not accepted).
  */
 export const quarantineConfigShape = {
-  /** Comma list of `evaluate`, `quarantine` (Q28); Kubernetes runs one role per Deployment. */
+  /**
+   * Comma list of `evaluate`, `quarantine`, `campaigns` (Q28, ATP-5 C4); Kubernetes runs one role
+   * per Deployment.
+   */
   POLICY_ENGINE_ROLES: z
     .string()
-    .default('evaluate,quarantine')
+    .default('evaluate,quarantine,campaigns')
     .transform((value) => [
       ...new Set(
         value
@@ -124,6 +130,52 @@ export const quarantineConfigShape = {
     .default(URL_PLATFORM_DEFAULTS.rewrite.dkimSignedPolicy),
 };
 
+/** `CAMPAIGN_INCIDENT_MIN_SEVERITY` values (`off` disables the incident hand-off). */
+export const CAMPAIGN_INCIDENT_MIN_SEVERITY_VALUES = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'critical',
+] as const;
+
+/**
+ * Step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md §3, C4, C7, C10; `.env.example`
+ * section "Campaign correlation (step ATP-5)"): the `campaigns` role. No secret.
+ */
+export const campaignConfigShape = {
+  /** false = the consumer acknowledges and counts `mail.message.scanned.v1` without work. */
+  CAMPAIGN_CORRELATION_ENABLED: flag.default(true),
+  /** Prefetch of the `email.campaigns` consumer. */
+  CAMPAIGN_PREFETCH: int.min(1).max(64).default(16),
+  /** Budget of one correlation writer transaction (≥ 120 s, step 4.2 §6). */
+  CAMPAIGN_DB_TX_TIMEOUT_MS: int.min(120_000).max(600_000).default(120_000),
+  /** Sliding window of the strong keys (hours). */
+  CAMPAIGN_WINDOW_HOURS: int.min(1).max(336).default(72),
+  /** Messages sharing a strong key before a campaign is seeded. */
+  CAMPAIGN_MIN_MESSAGES: int.min(2).max(100).default(3),
+  /** Threat messages among them before a campaign is seeded. */
+  CAMPAIGN_MIN_THREAT_MESSAGES: int.min(1).max(100).default(1),
+  /** Members kept per window key (oldest dropped). */
+  CAMPAIGN_MAX_WINDOW_MEMBERS: int.min(10).max(10_000).default(500),
+  /** Window members backfilled into a new campaign. */
+  CAMPAIGN_BACKFILL_MAX: int.min(1).max(1_000).default(200),
+  /** Indicators stored per campaign. */
+  CAMPAIGN_MAX_INDICATORS: int.min(10).max(10_000).default(1_000),
+  /** A campaign without a new member for this long becomes dormant; the Redis campaign map TTL. */
+  CAMPAIGN_ACTIVE_DAYS: int.min(1).max(90).default(7),
+  /** Campaign severity from which an `email_threat` incident is opened (`off` disables). */
+  CAMPAIGN_INCIDENT_MIN_SEVERITY: z.enum(CAMPAIGN_INCIDENT_MIN_SEVERITY_VALUES).default('medium'),
+  /** Campaigns are purged this many days after their last member (D5). */
+  CAMPAIGN_RETENTION_DAYS: int.min(30).max(3650).default(365),
+  /** Interval of the leader-locked lifecycle job (dormant transition and purge). */
+  CAMPAIGN_RETENTION_INTERVAL_MS: int.min(60_000).max(86_400_000).default(3_600_000),
+  /** Lease of the organization correlation lock (renewed every third of it while held). */
+  CAMPAIGN_LOCK_TTL_MS: int.min(5_000).max(120_000).default(15_000),
+  /** Longest wait for a busy organization lock before the event is retried. */
+  CAMPAIGN_LOCK_WAIT_MS: int.min(1_000).max(120_000).default(30_000),
+};
+
 /**
  * RabbitMQ (P13, P15): the policy-engine's own least-privilege role user `eg-policy-engine`
  * (read `email.policy.evaluate` and, topology v10, `email.quarantine`; write `email.policy` /
@@ -141,7 +193,8 @@ const objectSchema = baseConfigSchema
   .extend(s3ConfigSchema.shape)
   .extend(amqpConfigShape)
   .extend(policyConfigShape)
-  .extend(quarantineConfigShape);
+  .extend(quarantineConfigShape)
+  .extend(campaignConfigShape);
 
 export const configSchema = objectSchema.superRefine((cfg, ctx) => {
   // Q19: the quarantine sweeper must expire entries before the lifecycle backstop fires.
@@ -159,6 +212,20 @@ export const configSchema = objectSchema.superRefine((cfg, ctx) => {
           : 'QUARANTINE_MAX_REVIEW_DAYS',
       ],
       message,
+    });
+  }
+  if (cfg.CAMPAIGN_RETENTION_DAYS <= cfg.CAMPAIGN_ACTIVE_DAYS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CAMPAIGN_RETENTION_DAYS'],
+      message: 'must exceed CAMPAIGN_ACTIVE_DAYS',
+    });
+  }
+  if (cfg.CAMPAIGN_BACKFILL_MAX > cfg.CAMPAIGN_MAX_WINDOW_MEMBERS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CAMPAIGN_BACKFILL_MAX'],
+      message: 'must not exceed CAMPAIGN_MAX_WINDOW_MEMBERS',
     });
   }
   if (cfg.URL_TOKEN_DEFAULT_EXPIRY_DAYS > cfg.URL_TOKEN_MAX_EXPIRY_DAYS) {

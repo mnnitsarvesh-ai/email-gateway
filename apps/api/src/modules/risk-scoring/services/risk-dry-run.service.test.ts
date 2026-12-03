@@ -52,6 +52,7 @@ const scanRow = (patch: Partial<DryRunScanRow> = {}): DryRunScanRow => ({
   status: 'completed',
   requiredEngines: ['rspamd', 'dlp'],
   riskProfileVersionId: null,
+  startedAt: new Date('2026-11-10T10:00:01.000Z'),
   ...patch,
 });
 
@@ -81,6 +82,7 @@ const roundRows = (withSandbox = false): DryRunRows => ({
     coverage: 'complete',
     categories: [{ category: 'payment_card', count: 1, maxSeverity: 'high', maxConfidence: 0.9 }],
   },
+  campaignMembers: [],
 });
 
 const storedOf = (result: RiskResult, revision: 0 | 1) => ({
@@ -166,6 +168,27 @@ describe('roundRowsOf (R12: the rows exactly as the email-worker passes them)', 
     expect(rows.message).toEqual({ direction: 'inbound', attachmentCount: 0, recipientCount: 2 });
     expect(rows.finals.find((f) => f.engine === 'rspamd')!.score).toBe('7.25');
     expect(rows.dlp!.categories).toEqual(roundRows().dlp!.categories);
+    expect(rows).not.toHaveProperty('campaign');
+  });
+
+  it('adds the campaign memberships that predate the round (ATP-5 C9) like the email-worker', () => {
+    const started = scanRow().startedAt!;
+    const rows = roundRowsOf(message, scanRow(), {
+      ...roundRows(),
+      campaignMembers: [
+        { campaignSeverity: 'high', joinedAt: new Date(started.getTime() - 1000) },
+        // Joined at or after the round started: not part of this round's input.
+        { campaignSeverity: 'critical', joinedAt: started },
+      ],
+    });
+    expect(rows.campaign).toEqual({ severities: ['high'] });
+    expect(buildScoringInput(rows, 0).campaign).toEqual({ severity: 'high' });
+    // Without a start time (never started) there is no membership.
+    const unstarted = roundRowsOf(message, scanRow({ startedAt: null }), {
+      ...roundRows(),
+      campaignMembers: [{ campaignSeverity: 'high', joinedAt: new Date(0) }],
+    });
+    expect(unstarted).not.toHaveProperty('campaign');
   });
 });
 

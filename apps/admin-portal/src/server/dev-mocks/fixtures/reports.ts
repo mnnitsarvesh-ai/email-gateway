@@ -441,7 +441,12 @@ export function atpReport(request: FixtureRequest, organizationId: string): Fixt
       },
       openedInWindow: critical > 0 ? 3 : 0,
     },
-    campaigns: { available: false, availableFrom: 'ATP-5' },
+    campaigns: {
+      available: true,
+      active: 3,
+      bySeverity: { low: 0, medium: 1, high: 1, critical: 1 },
+      detectedInWindow: 2,
+    },
   });
 }
 

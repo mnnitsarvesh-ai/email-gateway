@@ -113,6 +113,7 @@ describe('navigation model (design P11)', () => {
       'quarantine',
       'mail-servers',
       'incidents',
+      'campaigns',
       'policies',
       'policy-builder',
       'threat-intelligence',
@@ -148,6 +149,7 @@ describe('navigation model (design P11)', () => {
       'quarantine',
       'mail-servers',
       'incidents',
+      'campaigns',
       'policies',
       'policy-builder',
       'threat-intelligence',
@@ -179,6 +181,7 @@ describe('navigation model (design P11)', () => {
       'quarantine',
       'mail-servers',
       'incidents',
+      'campaigns',
       'policies',
       'policy-builder',
       'threat-intelligence',
@@ -230,6 +233,7 @@ describe('navigation model (design P11)', () => {
       'quarantine',
       'mail-servers',
       'incidents',
+      'campaigns',
       'policies',
       'policy-builder',
       'threat-intelligence',
@@ -274,6 +278,7 @@ describe('navigation model (design P11)', () => {
       'quarantine',
       'mail-servers',
       'incidents',
+      'campaigns',
       'policies',
       'policy-builder',
       'url-protection',
@@ -365,6 +370,7 @@ describe('navigation model (design P11)', () => {
 
   // Step 8.6 (D13, ADR-0090): archive-only organizations see no gateway pages.
   const ARCHIVE_ONLY_HIDDEN = [
+    'campaigns',
     'dashboard',
     'reports',
     'messages',

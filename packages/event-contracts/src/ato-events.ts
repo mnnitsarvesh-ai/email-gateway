@@ -130,10 +130,14 @@ export const ATO_SCORE_TRIGGER_VALUES = [
 
 /**
  * Mirror `SECURITY_INCIDENT_*` of security-contracts (append-only; step ATP-4 appended category
- * `email_threat`, subject type `message` and origin `policy`).
+ * `email_threat`, subject type `message` and origin `policy`; step ATP-5 subject type `campaign`).
  */
 export const SECURITY_INCIDENT_CATEGORY_VALUES = ['account_takeover', 'email_threat'] as const;
-export const SECURITY_INCIDENT_SUBJECT_TYPE_VALUES = ['ato_account', 'message'] as const;
+export const SECURITY_INCIDENT_SUBJECT_TYPE_VALUES = [
+  'ato_account',
+  'message',
+  'campaign',
+] as const;
 export const SECURITY_INCIDENT_ORIGIN_VALUES = ['detection', 'manual', 'policy'] as const;
 export const SECURITY_INCIDENT_STATUS_VALUES = [
   'open',

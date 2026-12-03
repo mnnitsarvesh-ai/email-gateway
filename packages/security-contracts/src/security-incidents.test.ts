@@ -19,9 +19,9 @@ import {
 } from './index';
 
 describe('security incident vocabulary (step 8.4 D24, §3.1)', () => {
-  it('starts with the ATO values and appends the ATP-4 ones (append-only lists)', () => {
+  it('starts with the ATO values and appends the ATP-4/ATP-5 ones (append-only lists)', () => {
     expect([...SECURITY_INCIDENT_CATEGORIES]).toEqual(['account_takeover', 'email_threat']);
-    expect([...SECURITY_INCIDENT_SUBJECT_TYPES]).toEqual(['ato_account', 'message']);
+    expect([...SECURITY_INCIDENT_SUBJECT_TYPES]).toEqual(['ato_account', 'message', 'campaign']);
     expect([...SECURITY_INCIDENT_LINK_TYPES]).toEqual(['message', 'ato_signal', 'ato_auth_event']);
     expect([...SECURITY_INCIDENT_ORIGINS]).toEqual(['detection', 'manual', 'policy']);
   });

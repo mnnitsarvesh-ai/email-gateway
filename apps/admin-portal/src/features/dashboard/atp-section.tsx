@@ -1,7 +1,6 @@
 'use client';
 
 import { KpiTile } from '@/components/kpi-tile';
-import { UnavailableState } from '@/components/states/unavailable-state';
 import { formatNumber } from '@/lib/format';
 import type { SuccessBody } from '@/lib/api/types';
 import { useReport } from '@/features/reports/report-state';
@@ -10,6 +9,9 @@ export type AtpReport = SuccessBody<'ReportsController_atp_v1'>;
 
 /** Incidents page filtered to the advanced threat protection category (URL state). */
 export const ATP_INCIDENTS_HREF = '/incidents?category=email_threat';
+
+/** Threat campaigns (step ATP-5). */
+export const CAMPAIGNS_HREF = '/campaigns';
 
 /** "Low 12 · Medium 3 · High 1 · Critical 0 · Unscored 4". */
 export function severityBreakdown(severity: AtpReport['severity']): string {
@@ -25,8 +27,8 @@ export function severityBreakdown(severity: AtpReport['severity']): string {
 /**
  * The dashboard's "Advanced threat protection" section (step ATP-4 A11) over `GET /reports/atp`:
  * ATP severity, BEC, malicious URLs, sandbox, QR codes and open `email_threat` incidents, each a
- * tile with its own loading and error state, plus the campaigns tile in the standard unavailable
- * state until campaign correlation (step ATP-5). Counts only.
+ * tile with its own loading and error state, and (step ATP-5 C12) the active threat campaigns
+ * by severity with those detected in the range, linking to `/campaigns`. Counts only.
  */
 export function AtpSection({ from, to }: { from: string; to: string }) {
   const atp = useReport('ReportsController_atp_v1', { from, to });
@@ -58,7 +60,8 @@ export function AtpSection({ from, to }: { from: string; to: string }) {
         </h2>
         <p className="text-sm text-muted-foreground">
           ATP severity under your risk profile bands, business email compromise, malicious links,
-          sandbox and QR-code analysis, and email threat incidents (GET /reports/atp).
+          sandbox and QR-code analysis, email threat incidents and threat campaigns (GET
+          /reports/atp).
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -105,12 +108,15 @@ export function AtpSection({ from, to }: { from: string; to: string }) {
             : undefined,
           ATP_INCIDENTS_HREF,
         )}
-        <UnavailableState
-          step="ATP-5"
-          title="Campaigns"
-          description="Available with campaign correlation (ATP-5)."
-          className="sm:col-span-2"
-        />
+        {tile(
+          'Active campaigns',
+          data?.campaigns.active,
+          'Active threat campaigns of your organization now (related inbound messages sharing an email template, a flagged link or attachment), and those detected in the range (GET /reports/atp, campaigns).',
+          data
+            ? `${formatNumber(data.campaigns.bySeverity.critical)} critical · ${formatNumber(data.campaigns.bySeverity.high)} high · ${formatNumber(data.campaigns.detectedInWindow)} detected in range`
+            : undefined,
+          CAMPAIGNS_HREF,
+        )}
       </div>
     </section>
   );

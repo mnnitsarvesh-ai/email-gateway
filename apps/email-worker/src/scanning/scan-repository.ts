@@ -836,6 +836,34 @@ export class ScanRepository implements ScanStore {
       ],
       skipDuplicates: true,
     });
+    // Step ATP-5 C2: the campaign fingerprints of the round (unique per scan, kind and value;
+    // a rescan writes its own scan's rows). Hashes, SimHash, domains, CIDRs only.
+    const fingerprints = rows.fingerprints ?? [];
+    if (fingerprints.length > 0) {
+      for (const row of fingerprints) {
+        if (!/^[0-9a-f]{64}$/.test(row.valueHash)) {
+          throw new NonRetryableError('bec_fingerprint_hash');
+        }
+      }
+      await tx.messageFingerprint.createMany({
+        data: fingerprints.slice(0, 8).map((row) => ({
+          receivedAt: scan.receivedAt,
+          messageId: scan.messageId,
+          organizationId: scan.organizationId,
+          scanId: scan.scanId,
+          lifecycleRound: scan.round,
+          kind: row.kind,
+          valueHash: row.valueHash,
+          // Signed two's complement (the column is a signed BIGINT: Prisma cannot bind unsigned
+          // 64-bit values above 2^63 - 1); readers use BigInt.asUintN(64, v).
+          simhash:
+            row.kind === 'template' && row.simhash !== null ? BigInt.asIntN(64, row.simhash) : null,
+          displayValue: row.kind === 'template' ? null : (row.displayValue?.slice(0, 253) ?? null),
+          fingerprintVersion: 'fp/1',
+        })),
+        skipDuplicates: true,
+      });
+    }
     if (rows.history.length === 0 || scan.round !== 0 || scan.scanKind !== 'initial') return;
     const updates = [...rows.history]
       .sort((a, b) =>

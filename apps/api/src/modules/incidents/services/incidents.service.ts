@@ -180,16 +180,21 @@ export class IncidentsService {
     rows: IncidentListRow[],
     db?: Db,
   ): Promise<IncidentSummaryView[]> {
+    // Per category and subject type (step ATP-5: `email_threat` subjects are messages or
+    // campaigns, whose row ids are looked up in different tables).
     const displays = new Map<string, Map<bigint, string | null>>();
-    for (const category of new Set(rows.map((r) => r.category))) {
+    const groupOf = (r: IncidentListRow) => `${r.category}|${r.subjectType}`;
+    for (const group of new Set(rows.map(groupOf))) {
+      const [category, subjectType] = group.split('|') as [string, string];
       const def = this.stores.definition(category);
       if (!def) continue;
       displays.set(
-        category,
+        group,
         await def.subjectDisplays(
           db ?? this.reads.replicaClient(),
           scope.organizationId,
-          rows.filter((r) => r.category === category).map((r) => r.subjectRefId),
+          rows.filter((r) => groupOf(r) === group).map((r) => r.subjectRefId),
+          subjectType,
         ),
       );
     }
@@ -199,7 +204,7 @@ export class IncidentsService {
       subject: {
         type: r.subjectType,
         id: r.subjectPublicId,
-        display: displays.get(r.category)?.get(r.subjectRefId) ?? null,
+        display: displays.get(groupOf(r))?.get(r.subjectRefId) ?? null,
       },
       origin: r.origin,
       status: r.status,

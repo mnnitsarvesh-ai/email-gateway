@@ -16,6 +16,7 @@ import {
   smtpAuthRecordedV1,
   smtpSubmissionRecordedV1,
 } from './ato-events';
+import { mailCampaignDetectedV1, mailCampaignUpdatedV1 } from './campaign-events';
 import {
   attachmentSandboxCompletedV1,
   attachmentSandboxRequestedV1,
@@ -83,6 +84,9 @@ import type { ExchangeName } from './topology';
  *
  * `assistant_report_job` (step AI-6 D5, §4.2): an asynchronous assistant report job
  * (`aggregate_id` = the `ai_chat_report_jobs.public_id`).
+ *
+ * `campaign` (step ATP-5 C6): a tenant threat campaign (`aggregate_id` = the decimal
+ * `threat_campaigns.id`).
  */
 export type AggregateType =
   | 'message'
@@ -101,7 +105,8 @@ export type AggregateType =
   | 'ato_notification'
   | 'provider_connection'
   | 'assistant_report_delivery'
-  | 'assistant_report_job';
+  | 'assistant_report_job'
+  | 'campaign';
 
 export interface EventDefinition<S extends z.ZodType = z.ZodType> {
   type: string;
@@ -463,6 +468,20 @@ export const EVENT_REGISTRY = {
     'email.security',
     messageCopyDetectedV1,
     'message',
+  ),
+  // Step ATP-5 C6 (§46, ADR-0117): producer policy-engine (campaigns role, correlation
+  // transaction) through the outbox; no work-queue binding (analytics firehose only, v20).
+  [EventTypes.CampaignDetected]: define(
+    EventTypes.CampaignDetected,
+    'email.security',
+    mailCampaignDetectedV1,
+    'campaign',
+  ),
+  [EventTypes.CampaignUpdated]: define(
+    EventTypes.CampaignUpdated,
+    'email.security',
+    mailCampaignUpdatedV1,
+    'campaign',
   ),
 } as const satisfies Record<string, EventDefinition>;
 

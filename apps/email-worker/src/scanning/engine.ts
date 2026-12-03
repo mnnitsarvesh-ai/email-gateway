@@ -286,11 +286,44 @@ export interface BecHistoryUpdateInput {
   fingerprintHash: string | null;
 }
 
+/**
+ * One `message_fingerprints` row (step ATP-5 C2, `fp/1`): content-free hashes, a SimHash,
+ * registrable domains, CIDRs and profile references only.
+ */
+export interface BecFingerprintInput {
+  kind:
+    | 'template'
+    | 'sender_network'
+    | 'sender_domain'
+    | 'from_domain'
+    | 'reply_to_domain'
+    | 'dkim_domain'
+    | 'impersonation_target';
+  /** Hex SHA-256 (64) of `fp/1|<kind>|<value>`. */
+  valueHash: string;
+  /** The template SimHash (`template` only). */
+  simhash: bigint | null;
+  displayValue: string | null;
+}
+
 /** The bec engine's child rows (B14), written in the final row's transaction. */
 export interface BecChildRows {
   result: BecResultInput;
   /** Round 0 of an initial scan only (B12); empty otherwise. */
   history: BecHistoryUpdateInput[];
+  /**
+   * Step ATP-5 C2: the campaign fingerprints of an inbound, non-skipped round (every round,
+   * rescans included: unique per scan); absent or empty otherwise.
+   */
+  fingerprints?: BecFingerprintInput[];
+}
+
+/** `scan_engine_results.evidence.fingerprints` of the bec final (step ATP-5 C2). */
+export interface BecFingerprintEvidence {
+  v: 1;
+  status: 'computed' | 'unavailable';
+  /** The kinds of the rows written (in emission order). */
+  kinds: string[];
 }
 
 /**
@@ -382,6 +415,8 @@ export interface EngineDefinite {
     html?: HtmlStructureEvidence;
     /** Step ATP-4 A3: the bec engine's sender TI summary (`becSenderIntelEvidenceSchema`). */
     senderIntel?: BecSenderIntelEvidence;
+    /** Step ATP-5 C2: which campaign fingerprints the bec final wrote. */
+    fingerprints?: BecFingerprintEvidence;
   };
   /**
    * Child rows (step 4.2 A12): inserted after the final row in the same transaction, only when

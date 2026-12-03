@@ -617,10 +617,17 @@ export const AtpReportSchema = z.object({
     .describe('Advanced threat protection security incidents (category `email_threat`)'),
   campaigns: z
     .object({
-      available: z.literal(false),
-      availableFrom: z.literal('ATP-5'),
+      available: z.literal(true),
+      active: nonNegative.describe('Active tenant campaigns now'),
+      bySeverity: counts(ATP_REPORT_INCIDENT_SEVERITIES).describe(
+        'Active campaigns by campaign severity',
+      ),
+      detectedInWindow: nonNegative.describe('Campaigns first detected in the window'),
     })
-    .describe('Campaign correlation is not available yet (step ATP-5)'),
+    .describe(
+      'Cross-email campaign correlation of your organization (step ATP-5): related inbound ' +
+        'messages grouped by shared template, flagged URL or attachment',
+    ),
 });
 export type AtpReport = z.output<typeof AtpReportSchema>;
 
@@ -649,5 +656,10 @@ export const ATP_REPORT_EXAMPLE: AtpReport = {
     active: { total: 5, low: 0, medium: 1, high: 3, critical: 1 },
     openedInWindow: 9,
   },
-  campaigns: { available: false, availableFrom: 'ATP-5' },
+  campaigns: {
+    available: true,
+    active: 3,
+    bySeverity: { low: 0, medium: 1, high: 2, critical: 0 },
+    detectedInWindow: 4,
+  },
 };

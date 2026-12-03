@@ -186,6 +186,15 @@ const topic = (exchange, write) => ({ exchange, write, read: '^$' });
  * fanout). No queue, policy or role user is added and no permission changes: the relay already
  * publishes every `org.` event key (EVENT_KEYS), the webhook-worker user already reads its queue,
  * and the import adds the binding (nothing to prune).
+ *
+ * Topology v20 (step ATP-5 C8, ADR-0117) adds email.campaigns, the lossy work queue of the
+ * policy-engine's `campaigns` role (home exchange email.policy; binds mail.message.scanned.v1 on
+ * email.security): policy-engine also reads email.campaigns and publishes its retry (email.policy)
+ * and dead-letter (email.events) hops, exactly like email.quarantine; campaign events go through
+ * the outbox (the relay's `org.` grant covers mail.campaign.detected.v1 / updated.v1). ops may
+ * replay email.campaigns (its email.policy topic grant gains the retry prefix). `email.campaigns`
+ * is no dot-prefix of another queue name and shares no prefix with email.policy.evaluate or
+ * email.quarantine, so the alternation cannot reach another queue's hops. No role user is added.
  */
 const SCANNER_QUEUES =
   '(spam|attachment|url|url\\.results|bec|dlp|sandbox\\.submissions|sandbox\\.results)';
@@ -277,17 +286,21 @@ const ROLE_USERS = [
   },
   {
     // Step 5.2 P13, P15 (v9): the policy-engine, the delivery gate; step 5.3 Q27 (v10): also the
-    // release executor (role `quarantine`) on email.quarantine. Reads its two queues; every event
-    // it produces goes through the outbox (the relay publishes it).
+    // release executor (role `quarantine`) on email.quarantine; step ATP-5 C8 (v20): also the
+    // campaign correlator (role `campaigns`) on email.campaigns. Reads its three queues; every
+    // event it produces goes through the outbox (the relay publishes it).
     role: 'policy-engine',
     userKey: 'RABBITMQ_POLICY_ENGINE_USER',
     passwordKey: 'RABBITMQ_POLICY_ENGINE_PASSWORD',
     configure: '^$',
     write: '^email\\.(policy|events)$',
-    read: '^email\\.(policy\\.evaluate|quarantine)$',
+    read: '^email\\.(policy\\.evaluate|quarantine|campaigns)$',
     topics: [
-      topic('email.policy', '^retry\\.email\\.(policy\\.evaluate|quarantine)\\.'),
-      topic('email.events', '^dead-letter\\.email\\.(policy\\.evaluate|quarantine)(\\.|$)'),
+      topic('email.policy', '^retry\\.email\\.(policy\\.evaluate|quarantine|campaigns)\\.'),
+      topic(
+        'email.events',
+        '^dead-letter\\.email\\.(policy\\.evaluate|quarantine|campaigns)(\\.|$)',
+      ),
     ],
   },
   {
@@ -389,7 +402,7 @@ const ROLE_USERS = [
     // exchange email.archive; retry prefix only), v13 ato.events, ato.mail and ato.responses
     // (home exchange email.security; retry prefixes only), v16 assistant.reports (home exchange
     // email.policy; retry prefix only), v17 email.mailbox (home exchange email.security; retry
-    // prefix only).
+    // prefix only), v20 email.campaigns (home exchange email.policy; retry prefix only).
     write: '^email\\.(ingestion|delivery|security|policy|archive|events)$',
     read: '^email\\.dead-letter$',
     topics: [
@@ -401,7 +414,7 @@ const ROLE_USERS = [
       ),
       topic(
         'email.policy',
-        '^retry\\.(email\\.(policy\\.evaluate|notifications|quarantine)|assistant\\.reports)\\.',
+        '^retry\\.(email\\.(policy\\.evaluate|notifications|quarantine|campaigns)|assistant\\.reports)\\.',
       ),
       topic('email.archive', '^retry\\.email\\.archive\\.'),
       topic('email.events', '^retry\\.email\\.webhooks\\.'),

@@ -507,6 +507,67 @@ describe('risk-signals/2 rows (step ATP-4 A1, A2; ADR-0115)', () => {
   });
 });
 
+describe('campaign_member (step ATP-5 C9; ADR-0117 §5)', () => {
+  type StoredContribution = { signal: string; codes: string[]; confidence?: string };
+
+  it('asserts campaign_member only in rounds that started after the membership (no change to the round that created it)', async () => {
+    const org = await fx.organization('atp5-member');
+    const message = await fx.message(org, { eml: Buffer.from('x'), upload: false });
+    const first = await openRound(message);
+    const started = (await scanRow(first)).startedAt!;
+    // The correlator joins the message while round 0 is in flight (joined after it started).
+    const campaign = await fx.prisma.threatCampaign.create({
+      data: {
+        organizationId: org,
+        severity: 'high',
+        seedKind: 'url',
+        seedHash: sha256Hex(`it-${fx.suffix}-campaign`),
+        memberCount: 3,
+        threatMemberCount: 1,
+        recipientTotal: 3,
+        firstSeenAt: message.receivedAt,
+        lastSeenAt: message.receivedAt,
+        detectedAt: started,
+        severityChangedAt: started,
+        correlatorVersion: 'campaign-correlator/1',
+      },
+    });
+    await fx.prisma.campaignMember.create({
+      data: {
+        receivedAt: message.receivedAt,
+        organizationId: org,
+        campaignId: campaign.id,
+        messageId: message.messageId,
+        lifecycleRound: 0,
+        joinedAt: new Date(started.getTime() + 1),
+        matchedKind: 'seed',
+        isThreat: false,
+        scanVerdict: 'clean',
+        recipientCount: 1,
+        campaignSeverity: 'high',
+      },
+    });
+    await finalize(first, rspamdFinal('clean', ['clean.below_threshold']));
+    const [firstRow] = await rows(first.scanId, first.receivedAt);
+    const signals = (row: MessageRiskScore) =>
+      (row.contributions as StoredContribution[]).map((c) => c.signal);
+    expect(signals(firstRow!)).not.toContain('campaign_member');
+
+    // The next round started after the join: the prior membership is an input fact.
+    const rescan = await fx.rescan(message);
+    const round = (rescan.payload as { lifecycleRound: number }).lifecycleRound;
+    const second = await openRound(message, round);
+    await finalize(second, rspamdFinal('clean', ['clean.below_threshold']));
+    const [secondRow] = await rows(second.scanId, second.receivedAt);
+    const contribution = (secondRow!.contributions as StoredContribution[]).find(
+      (c) => c.signal === 'campaign_member',
+    );
+    expect(contribution).toMatchObject({ codes: ['campaign:member.high'], confidence: 'medium' });
+    expect(secondRow!.score).toBeGreaterThanOrEqual(300);
+    expect(secondRow!.inputSha256).not.toBe(firstRow!.inputSha256);
+  });
+});
+
 describe('risk revision 1 from the sandbox (step 5.1 R13 (a)/(b))', () => {
   it('sandbox final before completion: completion writes revisions 0 and 1, exactly once', async () => {
     const org = await sfx.tenant('sbx-before');

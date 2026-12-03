@@ -134,6 +134,22 @@ describe('explorerQuery (the single URL state → GET /messages mapping, §3.6)'
   });
 });
 
+describe('step ATP-5: the campaign filter', () => {
+  const CAMPAIGN = '0193b0a0-1c2d-7e3f-8a4b-5c6d7e8f9a01';
+  it('maps the campaign key to GET /messages and drops it without threat_campaigns:read', () => {
+    const parsed = parse(`campaign=${CAMPAIGN}`);
+    expect(explorerFilters(parsed)).toEqual({ campaign: CAMPAIGN });
+    expect(hasExplorerFilters(parsed)).toBe(true);
+    expect(parse('campaign=not-a-uuid').campaign).toBeUndefined();
+    expect(permittedState(parsed, () => false)).toEqual({
+      state: { ...parsed, campaign: undefined },
+      ignored: ['Campaign'],
+    });
+    expect(permittedState(parsed, (p) => p === 'threat_campaigns:read').ignored).toEqual([]);
+    expect({ ...parsed, ...CLEARED_EXPLORER_FILTERS }.campaign).toBeUndefined();
+  });
+});
+
 describe('explorer URL state', () => {
   it('keeps the 7.1 deep links working (verdict + attachments, and the hasAttachments alias)', () => {
     expect(explorerQuery(parse('verdict=malware&attachments=true'), NOW)).toMatchObject({

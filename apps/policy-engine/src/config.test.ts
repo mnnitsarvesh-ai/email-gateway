@@ -71,7 +71,7 @@ describe('policy-engine config (step 5.2 §5)', () => {
 describe('policy-engine config: quarantine (step 5.3 §5, Q19, Q22, Q23, Q28)', () => {
   it('applies the §5 defaults', () => {
     expect(loadWorkerConfig(base)).toMatchObject({
-      POLICY_ENGINE_ROLES: ['evaluate', 'quarantine'],
+      POLICY_ENGINE_ROLES: ['evaluate', 'quarantine', 'campaigns'],
       QUARANTINE_MAX_HOLD_DAYS: 60,
       QUARANTINE_MAX_REVIEW_DAYS: 13,
       LIFECYCLE_DEADLINE_QUARANTINED_HOURS: 2160,
@@ -101,6 +101,7 @@ describe('policy-engine config: quarantine (step 5.3 §5, Q19, Q22, Q23, Q28)', 
     ['quarantine', ['quarantine']],
     [' quarantine , evaluate ', ['quarantine', 'evaluate']],
     ['evaluate,evaluate', ['evaluate']],
+    ['campaigns', ['campaigns']],
   ])('POLICY_ENGINE_ROLES=%j → %j', (value, roles) => {
     expect(loadWorkerConfig({ ...base, POLICY_ENGINE_ROLES: value }).POLICY_ENGINE_ROLES).toEqual(
       roles,
@@ -188,5 +189,66 @@ describe('policy-engine config: quarantine (step 5.3 §5, Q19, Q22, Q23, Q28)', 
     expect(issues({ URL_REWRITE_DKIM_SIGNED: 'maybe' }).join()).toContain(
       'URL_REWRITE_DKIM_SIGNED',
     );
+  });
+});
+
+describe('policy-engine config: campaign correlation (step ATP-5 §3)', () => {
+  it('applies the §3 defaults', () => {
+    expect(loadWorkerConfig(base)).toMatchObject({
+      CAMPAIGN_CORRELATION_ENABLED: true,
+      CAMPAIGN_PREFETCH: 16,
+      CAMPAIGN_DB_TX_TIMEOUT_MS: 120_000,
+      CAMPAIGN_WINDOW_HOURS: 72,
+      CAMPAIGN_MIN_MESSAGES: 3,
+      CAMPAIGN_MIN_THREAT_MESSAGES: 1,
+      CAMPAIGN_MAX_WINDOW_MEMBERS: 500,
+      CAMPAIGN_BACKFILL_MAX: 200,
+      CAMPAIGN_MAX_INDICATORS: 1000,
+      CAMPAIGN_ACTIVE_DAYS: 7,
+      CAMPAIGN_INCIDENT_MIN_SEVERITY: 'medium',
+      CAMPAIGN_RETENTION_DAYS: 365,
+      CAMPAIGN_RETENTION_INTERVAL_MS: 3_600_000,
+      CAMPAIGN_LOCK_TTL_MS: 15_000,
+      CAMPAIGN_LOCK_WAIT_MS: 30_000,
+    });
+  });
+
+  it.each([
+    ['CAMPAIGN_PREFETCH', '1', '64', '0', '65'],
+    ['CAMPAIGN_DB_TX_TIMEOUT_MS', '120000', '600000', '119999', '600001'],
+    ['CAMPAIGN_WINDOW_HOURS', '1', '336', '0', '337'],
+    ['CAMPAIGN_MIN_MESSAGES', '2', '100', '1', '101'],
+    ['CAMPAIGN_MIN_THREAT_MESSAGES', '1', '100', '0', '101'],
+    ['CAMPAIGN_MAX_WINDOW_MEMBERS', '200', '10000', '9', '10001'],
+    ['CAMPAIGN_BACKFILL_MAX', '1', '500', '0', '1001'],
+    ['CAMPAIGN_MAX_INDICATORS', '10', '10000', '9', '10001'],
+    ['CAMPAIGN_ACTIVE_DAYS', '1', '29', '0', '91'],
+    ['CAMPAIGN_RETENTION_DAYS', '30', '3650', '29', '3651'],
+    ['CAMPAIGN_RETENTION_INTERVAL_MS', '60000', '86400000', '59999', '86400001'],
+    ['CAMPAIGN_LOCK_TTL_MS', '5000', '120000', '4999', '120001'],
+    ['CAMPAIGN_LOCK_WAIT_MS', '1000', '120000', '999', '120001'],
+  ])('bounds %s to [%s, %s]', (key, min, max, below, above) => {
+    expect(issues({ [key]: min })).toEqual([]);
+    expect(issues({ [key]: max })).toEqual([]);
+    expect(issues({ [key]: below }).join()).toContain(key);
+    expect(issues({ [key]: above }).join()).toContain(key);
+  });
+
+  it('accepts the incident thresholds and off, and checks the cross-field rules', () => {
+    for (const value of ['off', 'low', 'medium', 'high', 'critical']) {
+      expect(loadWorkerConfig({ ...base, CAMPAIGN_INCIDENT_MIN_SEVERITY: value })).toMatchObject({
+        CAMPAIGN_INCIDENT_MIN_SEVERITY: value,
+      });
+    }
+    expect(issues({ CAMPAIGN_INCIDENT_MIN_SEVERITY: 'none' }).join()).toContain(
+      'CAMPAIGN_INCIDENT_MIN_SEVERITY',
+    );
+    expect(issues({ CAMPAIGN_CORRELATION_ENABLED: 'false' })).toEqual([]);
+    expect(issues({ CAMPAIGN_RETENTION_DAYS: '30', CAMPAIGN_ACTIVE_DAYS: '30' }).join()).toContain(
+      'CAMPAIGN_RETENTION_DAYS',
+    );
+    expect(
+      issues({ CAMPAIGN_BACKFILL_MAX: '600', CAMPAIGN_MAX_WINDOW_MEMBERS: '500' }).join(),
+    ).toContain('CAMPAIGN_BACKFILL_MAX');
   });
 });

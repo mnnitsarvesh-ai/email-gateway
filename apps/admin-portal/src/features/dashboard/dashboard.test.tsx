@@ -103,7 +103,7 @@ describe('Dashboard (design §1.4)', () => {
     await expectNoAxeViolations(container);
   });
 
-  it('step ATP-4: the Advanced threat protection section, its incident link and the campaigns placeholder', async () => {
+  it('steps ATP-4/ATP-5: the Advanced threat protection section, its incident and campaign links', async () => {
     const seen = mockReports();
     const { container } = renderWithProviders(<DashboardPage />, { route: '/dashboard' });
     const section = await screen.findByRole('region', { name: 'Advanced threat protection' });
@@ -127,11 +127,16 @@ describe('Dashboard (design §1.4)', () => {
       'href',
       '/incidents?category=email_threat',
     );
-    const campaigns = within(section).getByRole('region', { name: 'Campaigns' });
+    // Step ATP-5 C12: the campaigns tile is live.
+    expect(within(section).queryByText('Arrives in step ATP-5')).not.toBeInTheDocument();
+    expect(within(tile('Active campaigns')).getByText('3')).toBeInTheDocument();
     expect(
-      within(campaigns).getByText('Available with campaign correlation (ATP-5).'),
+      within(tile('Active campaigns')).getByText('1 critical · 1 high · 2 detected in range'),
     ).toBeInTheDocument();
-    expect(within(campaigns).getByText('Arrives in step ATP-5')).toBeInTheDocument();
+    expect(within(tile('Active campaigns')).getByRole('link')).toHaveAttribute(
+      'href',
+      '/campaigns',
+    );
     // The ATP report reads the dashboard range (from/to only).
     expect([...seen.atp!.keys()].sort()).toEqual(['from', 'to']);
     await expectNoAxeViolations(container);
@@ -146,7 +151,7 @@ describe('Dashboard (design §1.4)', () => {
     renderWithProviders(<DashboardPage />, { route: '/dashboard' });
     await waitFor(() => expect(screen.getAllByText('req-atp-1').length).toBeGreaterThan(0));
     await waitFor(() => expect(within(tile('Spam blocked')).getByText('54')).toBeInTheDocument());
-    expect(screen.getByRole('region', { name: 'Campaigns' })).toBeInTheDocument();
+    expect(tile('Active campaigns')).toBeInTheDocument();
   });
 
   it('shows the definition of a widget in a tooltip', async () => {

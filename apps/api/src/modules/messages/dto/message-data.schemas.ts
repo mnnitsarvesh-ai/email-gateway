@@ -104,6 +104,8 @@ export const MessageListQuerySchema = defineListQuery({
     // Step ATP-3 SA13 (B18.14): exact URL and URL registrable domain (`message_urls`).
     url: { type: 'string', maxLength: URL_FILTER_MAX_LENGTH },
     urlDomain: { type: 'string', maxLength: 253 },
+    // Step ATP-5 C11: the member messages of one of your campaigns (`campaign_members`).
+    campaign: { type: 'publicId' },
   },
   sorts: ['-receivedAt', 'receivedAt'],
   defaultSort: '-receivedAt',
@@ -234,6 +236,10 @@ export const MESSAGE_LIST_PARAMETERS: Record<string, string> = {
     'Registrable domain of any URL found in the message (`login.example.co.uk` searches ' +
     '`example.co.uk`; IDNs in U- or A-label form; index driver). An IP address or a public ' +
     'suffix alone is `400`',
+  campaign:
+    'Public id of one of your threat campaigns (step ATP-5): its member messages (index ' +
+    'driver over `campaign_members`). Requires `threat_campaigns:read`. An unknown id, or one ' +
+    'of another organization, matches nothing',
 };
 
 const IsoDate = z.iso.datetime();

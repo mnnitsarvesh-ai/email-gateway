@@ -516,6 +516,59 @@ function threatIncident(overrides: Parameters<typeof incident>[0] = {}) {
   });
 }
 
+describe('step ATP-5: campaign subjects of email_threat incidents', () => {
+  it('shows the campaign panel and links the subject to the campaign page', async () => {
+    const CAMPAIGN = '0193b0a0-1c2d-7e3f-8a4b-5c6d7e8f9a01';
+    mockIncident(
+      {},
+      threatIncident({
+        subject: {
+          type: 'campaign',
+          id: CAMPAIGN,
+          display: 'Campaign detected 2026-12-01T08:30:05.000Z',
+        },
+        titleCode: 'atp.campaign',
+        reasonCodes: ['campaign.seed.template_band'],
+        detail: {
+          campaign: {
+            campaignId: CAMPAIGN,
+            available: true,
+            status: 'active',
+            severity: 'high',
+            seedKind: 'template_band',
+            memberCount: 14,
+            threatMemberCount: 6,
+            maliciousMemberCount: 1,
+            recipientTotal: 41,
+            firstSeenAt: '2026-12-01T08:12:00.000Z',
+            lastSeenAt: '2026-12-02T16:40:00.000Z',
+            detectedAt: '2026-12-01T08:30:05.000Z',
+            indicatorCounts: { template: 1, url: 2 },
+          },
+        },
+      }),
+    );
+    const { container } = renderWithProviders(<IncidentPage incidentId={INCIDENT_ID} />, {
+      me: makeMe({ role: 'security_analyst' }),
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Threat campaign', level: 2 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the campaign' })).toHaveAttribute(
+      'href',
+      `/campaigns/${CAMPAIGN}`,
+    );
+    expect(
+      screen.getByRole('link', { name: 'Campaign detected 2026-12-01T08:30:05.000Z' }),
+    ).toHaveAttribute('href', `/campaigns/${CAMPAIGN}`);
+    expect(screen.getByText('Template 1 · URL 2')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Message and ATP score' }),
+    ).not.toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+});
+
 describe('step ATP-4: email_threat incidents', () => {
   it('shows the message and ATP panels with confidences and the Email Details link; axe', async () => {
     mockIncident({}, threatIncident());

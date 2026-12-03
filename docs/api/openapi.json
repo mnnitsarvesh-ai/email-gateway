@@ -25441,6 +25441,13 @@
             "in": "query",
             "description": "Registrable domain of any URL found in the message (`login.example.co.uk` searches `example.co.uk`; IDNs in U- or A-label form; index driver). An IP address or a public suffix alone is `400`",
             "schema": { "type": "string" }
+          },
+          {
+            "name": "campaign",
+            "required": false,
+            "in": "query",
+            "description": "Public id of one of your threat campaigns (step ATP-5): its member messages (index driver over `campaign_members`). Requires `threat_campaigns:read`. An unknown id, or one of another organization, matches nothing",
+            "schema": { "type": "string" }
           }
         ],
         "responses": {
@@ -32451,6 +32458,7 @@
                                           "phish_link_mismatch",
                                           "phish_brand_display_name",
                                           "qr_url_threat",
+                                          "campaign_member",
                                           "attachment_malware",
                                           "url_download_malware",
                                           "attachment_disguised_exec",
@@ -35352,7 +35360,7 @@
     },
     "/api/v1/platform/dead-letters/replay": {
       "post": {
-        "description": "Fetches up to `limit` dead letters of `sourceQueue` (a work queue: `email.received`, `scan.spam`, `scan.url`, `scan.url.inspect`, `scan.url.results`, `scan.attachment`, `scan.bec`, `scan.dlp`, `scan.sandbox`, `scan.sandbox.submissions`, `scan.sandbox.results`, `email.policy.evaluate`, `email.delivery.pending`, `email.quarantine`, `email.archive`, `email.notifications`, `email.webhooks`, `ato.events`, `ato.mail`, `ato.responses`, `assistant.reports`, `email.mailbox`; other queues are 400 `source_queue_not_replayable`) matching the optional filters, republishes each unchanged envelope to the source queue with fresh retry headers and a replay id, confirmed before the dead letter is removed. Non-matching and invalid messages stay in the queue. A replayed event that was already processed is a ledger duplicate, so replays are safe to repeat. `dryRun` changes nothing. One replay at a time platform-wide (409 `replay_in_progress`); audited as `platform.dead_letters_replayed`. 503 `dead_letter_replay_unavailable` without RABBITMQ_OPS_URL or when the broker fails (the audit row then says `partial`).",
+        "description": "Fetches up to `limit` dead letters of `sourceQueue` (a work queue: `email.received`, `scan.spam`, `scan.url`, `scan.url.inspect`, `scan.url.results`, `scan.attachment`, `scan.bec`, `scan.dlp`, `scan.sandbox`, `scan.sandbox.submissions`, `scan.sandbox.results`, `email.policy.evaluate`, `email.delivery.pending`, `email.quarantine`, `email.archive`, `email.notifications`, `email.webhooks`, `ato.events`, `ato.mail`, `ato.responses`, `assistant.reports`, `email.mailbox`, `email.campaigns`; other queues are 400 `source_queue_not_replayable`) matching the optional filters, republishes each unchanged envelope to the source queue with fresh retry headers and a replay id, confirmed before the dead letter is removed. Non-matching and invalid messages stay in the queue. A replayed event that was already processed is a ledger duplicate, so replays are safe to repeat. `dryRun` changes nothing. One replay at a time platform-wide (409 `replay_in_progress`); audited as `platform.dead_letters_replayed`. 503 `dead_letter_replay_unavailable` without RABBITMQ_OPS_URL or when the broker fails (the audit row then says `partial`).",
         "operationId": "DeadLettersController_replay_v1",
         "parameters": [
           {
@@ -35376,7 +35384,7 @@
                 "type": "object",
                 "properties": {
                   "sourceQueue": {
-                    "description": "The work queue whose dead letters are replayed: email.received, scan.spam, scan.url, scan.url.inspect, scan.url.results, scan.attachment, scan.bec, scan.dlp, scan.sandbox, scan.sandbox.submissions, scan.sandbox.results, email.policy.evaluate, email.delivery.pending, email.quarantine, email.archive, email.notifications, email.webhooks, ato.events, ato.mail, ato.responses, assistant.reports, email.mailbox",
+                    "description": "The work queue whose dead letters are replayed: email.received, scan.spam, scan.url, scan.url.inspect, scan.url.results, scan.attachment, scan.bec, scan.dlp, scan.sandbox, scan.sandbox.submissions, scan.sandbox.results, email.policy.evaluate, email.delivery.pending, email.quarantine, email.archive, email.notifications, email.webhooks, ato.events, ato.mail, ato.responses, assistant.reports, email.mailbox, email.campaigns",
                     "type": "string"
                   },
                   "limit": {
@@ -76022,6 +76030,7 @@
                                   "phish_link_mismatch",
                                   "phish_brand_display_name",
                                   "qr_url_threat",
+                                  "campaign_member",
                                   "attachment_malware",
                                   "url_download_malware",
                                   "attachment_disguised_exec",
@@ -108603,7 +108612,7 @@
     },
     "/api/v1/reports/atp": {
       "get": {
-        "description": "Step ATP-4: messages by ATP severity (recorded at policy evaluation under your risk profile bands; `unscored` = none recorded, e.g. messages before ATP-4), messages with the final verdict `bec`, messages with malicious URL results and the number of those results, sandbox submissions by status and verdict, decoded QR symbols and those whose URL was judged a threat, `email_threat` security incidents (active now by severity, detected in the window) and `campaigns` (not available until step ATP-5). Same window as the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole hours). Counts only: never a subject, address, URL or file name. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.",
+        "description": "Step ATP-4: messages by ATP severity (recorded at policy evaluation under your risk profile bands; `unscored` = none recorded, e.g. messages before ATP-4), messages with the final verdict `bec`, messages with malicious URL results and the number of those results, sandbox submissions by status and verdict, decoded QR symbols and those whose URL was judged a threat, `email_threat` security incidents (active now by severity, detected in the window) and `campaigns` (step ATP-5: active tenant campaigns now by severity and campaigns detected in the window). Same window as the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole hours). Counts only: never a subject, address, URL or file name. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.",
         "operationId": "ReportsController_atp_v1",
         "parameters": [
           {
@@ -108883,12 +108892,47 @@
                     "campaigns": {
                       "type": "object",
                       "properties": {
-                        "available": { "type": "boolean", "enum": [false] },
-                        "availableFrom": { "type": "string", "enum": ["ATP-5"] }
+                        "available": { "type": "boolean", "enum": [true] },
+                        "active": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Active tenant campaigns now"
+                        },
+                        "bySeverity": {
+                          "type": "object",
+                          "properties": {
+                            "low": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                            "medium": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "high": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "critical": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": ["low", "medium", "high", "critical"],
+                          "additionalProperties": false,
+                          "description": "Active campaigns by campaign severity"
+                        },
+                        "detectedInWindow": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Campaigns first detected in the window"
+                        }
                       },
-                      "required": ["available", "availableFrom"],
+                      "required": ["available", "active", "bySeverity", "detectedInWindow"],
                       "additionalProperties": false,
-                      "description": "Campaign correlation is not available yet (step ATP-5)"
+                      "description": "Cross-email campaign correlation of your organization (step ATP-5): related inbound messages grouped by shared template, flagged URL or attachment"
                     }
                   },
                   "required": [
@@ -108943,7 +108987,12 @@
                       "active": { "total": 5, "low": 0, "medium": 1, "high": 3, "critical": 1 },
                       "openedInWindow": 9
                     },
-                    "campaigns": { "available": false, "availableFrom": "ATP-5" }
+                    "campaigns": {
+                      "available": true,
+                      "active": 3,
+                      "bySeverity": { "low": 0, "medium": 1, "high": 2, "critical": 0 },
+                      "detectedInWindow": 4
+                    }
                   }
                 },
                 "example": {
@@ -108985,7 +109034,12 @@
                     "active": { "total": 5, "low": 0, "medium": 1, "high": 3, "critical": 1 },
                     "openedInWindow": 9
                   },
-                  "campaigns": { "available": false, "availableFrom": "ATP-5" }
+                  "campaigns": {
+                    "available": true,
+                    "active": 3,
+                    "bySeverity": { "low": 0, "medium": 1, "high": 2, "critical": 0 },
+                    "detectedInWindow": 4
+                  }
                 }
               }
             },
@@ -179461,6 +179515,2004 @@
         "x-eg-rate-class": "sensitive"
       }
     },
+    "/api/v1/campaigns": {
+      "get": {
+        "description": "Campaigns of related inbound messages (shared email template, flagged URL, URL domain or attachment) correlated by the gateway, newest activity first: status, severity (`campaign-severity/1`, never decreasing), the key kind that seeded it, member, threat, malicious and recipient counts, first/last seen and the linked `email_threat` incident (holders of `threat_incidents:read`). Filters `status`, `severity`, `lastSeenAt` ranges and `messageId` (the campaigns of one message). Your organization’s campaigns only: correlation never crosses organizations (ADR-0117). A campaign id of another organization answers `404 campaign_not_found`, exactly like an unknown one. Requires `threat_campaigns:read`. Not audited (metadata only).",
+        "operationId": "CampaignsController_list_v1",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Page size, 1-100 (default 25)",
+            "schema": { "type": "string", "pattern": "^\\d{1,3}$" }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "`nextCursor` of the previous page",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "description": "`-lastSeenAt` (newest activity first)",
+            "schema": { "type": "string", "enum": ["-lastSeenAt"] }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "`active`, `dormant`; comma list",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "severity",
+            "required": false,
+            "in": "query",
+            "description": "`low`, `medium`, `high`, `critical`; comma list",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "lastSeenAt.gte",
+            "required": false,
+            "in": "query",
+            "description": "Last member received at or after (ISO 8601)",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "lastSeenAt.lte",
+            "required": false,
+            "in": "query",
+            "description": "Last member received at or before (ISO 8601)",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "lastSeenAt.gt",
+            "required": false,
+            "in": "query",
+            "description": "Last member received after (ISO 8601)",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "lastSeenAt.lt",
+            "required": false,
+            "in": "query",
+            "description": "Last member received before (ISO 8601)",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "messageId",
+            "required": false,
+            "in": "query",
+            "description": "Public id of one of your messages: only the campaigns it is a member of (Email Details campaign chips); an unknown id matches nothing",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of campaigns",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "Campaign public id"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["active", "dormant"],
+                            "description": "`active`, or `dormant` after CAMPAIGN_ACTIVE_DAYS without a new member"
+                          },
+                          "severity": {
+                            "type": "string",
+                            "enum": ["low", "medium", "high", "critical"],
+                            "description": "`campaign-severity/1`; never decreases"
+                          },
+                          "seedKind": {
+                            "type": "string",
+                            "enum": [
+                              "template_band",
+                              "template",
+                              "url",
+                              "url_domain",
+                              "attachment_sha256"
+                            ],
+                            "description": "The correlation key that seeded the campaign"
+                          },
+                          "memberCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "threatMemberCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "maliciousMemberCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "recipientTotal": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "indicatorCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "firstSeenAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "Receive time of the oldest member"
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "Receive time of the newest member"
+                          },
+                          "detectedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "incident": {
+                            "nullable": true,
+                            "description": "The campaign’s `email_threat` incident (the active one, else the latest); null without one or without `threat_incidents:read`",
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "investigating",
+                                  "confirmed",
+                                  "false_positive",
+                                  "mitigated",
+                                  "resolved"
+                                ]
+                              }
+                            },
+                            "required": ["id", "status"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "severity",
+                          "seedKind",
+                          "memberCount",
+                          "threatMemberCount",
+                          "maliciousMemberCount",
+                          "recipientTotal",
+                          "indicatorCount",
+                          "firstSeenAt",
+                          "lastSeenAt",
+                          "detectedAt",
+                          "incident"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": { "nullable": true, "type": "string" }
+                  },
+                  "required": ["data", "nextCursor"],
+                  "additionalProperties": false,
+                  "example": {
+                    "data": [
+                      {
+                        "id": "0193b0a0-1c2d-7e3f-8a4b-5c6d7e8f9a01",
+                        "status": "active",
+                        "severity": "high",
+                        "seedKind": "template_band",
+                        "memberCount": 14,
+                        "threatMemberCount": 6,
+                        "maliciousMemberCount": 1,
+                        "recipientTotal": 41,
+                        "indicatorCount": 9,
+                        "firstSeenAt": "2026-12-01T08:12:00.000Z",
+                        "lastSeenAt": "2026-12-02T16:40:00.000Z",
+                        "detectedAt": "2026-12-01T08:30:05.000Z",
+                        "incident": {
+                          "id": "0193b0a0-2222-7e3f-8a4b-5c6d7e8f9a02",
+                          "status": "investigating"
+                        }
+                      }
+                    ],
+                    "nextCursor": null
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `\"<path>: <issue>\"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed", "cursor_invalid"] },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "List threat campaigns",
+        "tags": ["campaigns"],
+        "x-eg-cursor": "v1",
+        "x-eg-permissions": { "mode": "all", "permissions": ["threat_campaigns:read"] }
+      }
+    },
+    "/api/v1/campaigns/{campaignId}": {
+      "get": {
+        "description": "The campaign with its indicator counts per kind, the top flagged URL domains and sender domains (display values) and the inputs of the severity rule. Your organization’s campaigns only: correlation never crosses organizations (ADR-0117). A campaign id of another organization answers `404 campaign_not_found`, exactly like an unknown one. Requires `threat_campaigns:read`. Not audited (metadata only).",
+        "operationId": "CampaignsController_get_v1",
+        "parameters": [
+          {
+            "name": "campaignId",
+            "required": true,
+            "in": "path",
+            "description": "Campaign public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                      "description": "Campaign public id"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": ["active", "dormant"],
+                      "description": "`active`, or `dormant` after CAMPAIGN_ACTIVE_DAYS without a new member"
+                    },
+                    "severity": {
+                      "type": "string",
+                      "enum": ["low", "medium", "high", "critical"],
+                      "description": "`campaign-severity/1`; never decreases"
+                    },
+                    "seedKind": {
+                      "type": "string",
+                      "enum": [
+                        "template_band",
+                        "template",
+                        "url",
+                        "url_domain",
+                        "attachment_sha256"
+                      ],
+                      "description": "The correlation key that seeded the campaign"
+                    },
+                    "memberCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                    "threatMemberCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "maliciousMemberCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "recipientTotal": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "indicatorCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "firstSeenAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "Receive time of the oldest member"
+                    },
+                    "lastSeenAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "Receive time of the newest member"
+                    },
+                    "detectedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "incident": {
+                      "nullable": true,
+                      "description": "The campaign’s `email_threat` incident (the active one, else the latest); null without one or without `threat_incidents:read`",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "investigating",
+                            "confirmed",
+                            "false_positive",
+                            "mitigated",
+                            "resolved"
+                          ]
+                        }
+                      },
+                      "required": ["id", "status"],
+                      "additionalProperties": false
+                    },
+                    "indicatorCounts": {
+                      "type": "object",
+                      "properties": {
+                        "template": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "url": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "url_domain": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "attachment_sha256": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sender_network": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "sender_domain": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "from_domain": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reply_to_domain": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "dkim_domain": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "impersonation_target": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "template",
+                        "url",
+                        "url_domain",
+                        "attachment_sha256",
+                        "sender_network",
+                        "sender_domain",
+                        "from_domain",
+                        "reply_to_domain",
+                        "dkim_domain",
+                        "impersonation_target"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Stored indicators per kind"
+                    },
+                    "topDomains": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "url_domain",
+                              "sender_domain",
+                              "from_domain",
+                              "reply_to_domain"
+                            ]
+                          },
+                          "value": { "type": "string" },
+                          "messageCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["kind", "value", "messageCount"],
+                        "additionalProperties": false
+                      },
+                      "description": "Up to 5 flagged URL domains and 5 sender domains, most messages first"
+                    },
+                    "severityRule": {
+                      "type": "object",
+                      "properties": {
+                        "version": { "type": "string", "enum": ["campaign-severity/1"] },
+                        "threatMembersBySeverity": {
+                          "type": "object",
+                          "properties": {
+                            "low": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                            "medium": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "high": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "critical": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": ["low", "medium", "high", "critical"],
+                          "additionalProperties": false
+                        },
+                        "maliciousMembers": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "memberCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "recipientTotal": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "threatMembersBySeverity",
+                        "maliciousMembers",
+                        "memberCount",
+                        "recipientTotal"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The inputs of `campaign-severity/1`: base = the highest threat member severity; a malicious member makes it at least high; 25 members or 100 recipients raise it one level, 100 members one more"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status",
+                    "severity",
+                    "seedKind",
+                    "memberCount",
+                    "threatMemberCount",
+                    "maliciousMemberCount",
+                    "recipientTotal",
+                    "indicatorCount",
+                    "firstSeenAt",
+                    "lastSeenAt",
+                    "detectedAt",
+                    "incident",
+                    "indicatorCounts",
+                    "topDomains",
+                    "severityRule"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "id": "0193b0a0-1c2d-7e3f-8a4b-5c6d7e8f9a01",
+                    "status": "active",
+                    "severity": "high",
+                    "seedKind": "template_band",
+                    "memberCount": 14,
+                    "threatMemberCount": 6,
+                    "maliciousMemberCount": 1,
+                    "recipientTotal": 41,
+                    "indicatorCount": 9,
+                    "firstSeenAt": "2026-12-01T08:12:00.000Z",
+                    "lastSeenAt": "2026-12-02T16:40:00.000Z",
+                    "detectedAt": "2026-12-01T08:30:05.000Z",
+                    "incident": {
+                      "id": "0193b0a0-2222-7e3f-8a4b-5c6d7e8f9a02",
+                      "status": "investigating"
+                    },
+                    "indicatorCounts": {
+                      "template": 1,
+                      "url": 3,
+                      "url_domain": 1,
+                      "attachment_sha256": 0,
+                      "sender_network": 2,
+                      "sender_domain": 1,
+                      "from_domain": 0,
+                      "reply_to_domain": 1,
+                      "dkim_domain": 0,
+                      "impersonation_target": 0
+                    },
+                    "topDomains": [
+                      {
+                        "kind": "url_domain",
+                        "value": "login-portal.example.net",
+                        "messageCount": 12
+                      },
+                      {
+                        "kind": "sender_domain",
+                        "value": "invoices.example.org",
+                        "messageCount": 14
+                      }
+                    ],
+                    "severityRule": {
+                      "version": "campaign-severity/1",
+                      "threatMembersBySeverity": {
+                        "low": 0,
+                        "medium": 4,
+                        "high": 2,
+                        "critical": 0
+                      },
+                      "maliciousMembers": 1,
+                      "memberCount": 14,
+                      "recipientTotal": 41
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID, or a query parameter is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed", "cursor_invalid"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown campaign or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["campaign_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "Get a threat campaign",
+        "tags": ["campaigns"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["threat_campaigns:read"] }
+      }
+    },
+    "/api/v1/campaigns/{campaignId}/members": {
+      "get": {
+        "description": "The related emails, newest first, in the Email Explorer summary shape and masking (subject withheld, recipients not listed) plus the member facts at join (threat, ATP severity, risk score, matched key kind, join time, campaign severity at join). Also requires `message:read`. Purged messages are left out. Your organization’s campaigns only: correlation never crosses organizations (ADR-0117). A campaign id of another organization answers `404 campaign_not_found`, exactly like an unknown one. Requires `threat_campaigns:read`. Not audited (metadata only).",
+        "operationId": "CampaignsController_members_v1",
+        "parameters": [
+          {
+            "name": "campaignId",
+            "required": true,
+            "in": "path",
+            "description": "Campaign public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Page size, 1-100 (default 25)",
+            "schema": { "type": "string", "pattern": "^\\d{1,3}$" }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "`nextCursor` of the previous page",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["-receivedAt"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of member messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "Message public id"
+                          },
+                          "receivedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "direction": {
+                            "type": "string",
+                            "enum": ["inbound", "outbound", "internal"]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "received",
+                              "persisted",
+                              "scanning",
+                              "scanned",
+                              "scan_failed",
+                              "policy_evaluated",
+                              "approved",
+                              "quarantined",
+                              "held_for_review",
+                              "rejected",
+                              "delivery_pending",
+                              "delivery_retry",
+                              "delivered",
+                              "archived",
+                              "expired",
+                              "journaled"
+                            ]
+                          },
+                          "statusChangedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "subject": {
+                            "nullable": true,
+                            "description": "Always `null` since step 7.2: the subject is withheld on every read (field kept for compatibility). `subjectMasked` says whether one exists; holders of `message:reveal` read it through the audited `POST /messages/reveal` or `POST /messages/{messageId}/reveal`",
+                            "type": "string"
+                          },
+                          "subjectMasked": {
+                            "type": "boolean",
+                            "description": "Step 7.2: true when the message has a subject (withheld in `subject`)"
+                          },
+                          "envelopeFrom": { "type": "string" },
+                          "headerFrom": { "nullable": true, "type": "string" },
+                          "recipientCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "attachmentCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "sizeBytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "finalVerdict": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "clean",
+                              "spam",
+                              "bulk",
+                              "phishing",
+                              "malware",
+                              "bec",
+                              "dlp_violation",
+                              "suspicious",
+                              "unknown"
+                            ]
+                          },
+                          "finalAction": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "deliver",
+                              "tag",
+                              "quarantine",
+                              "discard",
+                              "reject",
+                              "require_approval",
+                              "partial"
+                            ]
+                          },
+                          "riskScore": {
+                            "nullable": true,
+                            "description": "0-1000",
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                          },
+                          "atp": {
+                            "nullable": true,
+                            "description": "Step ATP-4: the ATP view of the risk score; null without a risk score",
+                            "type": "object",
+                            "properties": {
+                              "score": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 100,
+                                "description": "`floor(riskScore / 10)`, 0-100"
+                              },
+                              "severity": {
+                                "nullable": true,
+                                "description": "Severity under your risk profile bands; null for messages before step ATP-4",
+                                "type": "string",
+                                "enum": ["low", "medium", "high", "critical"]
+                              }
+                            },
+                            "required": ["score", "severity"],
+                            "additionalProperties": false
+                          },
+                          "domainId": {
+                            "nullable": true,
+                            "description": "Public id of the domain, or null",
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "member": {
+                            "type": "object",
+                            "properties": {
+                              "isThreat": { "type": "boolean" },
+                              "atpSeverity": {
+                                "nullable": true,
+                                "type": "string",
+                                "enum": ["low", "medium", "high", "critical"]
+                              },
+                              "riskScore": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "matchedKind": {
+                                "type": "string",
+                                "enum": [
+                                  "template_band",
+                                  "template",
+                                  "url",
+                                  "url_domain",
+                                  "attachment_sha256",
+                                  "seed"
+                                ],
+                                "description": "`seed` for the members that seeded the campaign"
+                              },
+                              "joinedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
+                              "campaignSeverity": {
+                                "type": "string",
+                                "enum": ["low", "medium", "high", "critical"],
+                                "description": "The campaign severity when the message joined"
+                              }
+                            },
+                            "required": [
+                              "isThreat",
+                              "atpSeverity",
+                              "riskScore",
+                              "matchedKind",
+                              "joinedAt",
+                              "campaignSeverity"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "receivedAt",
+                          "direction",
+                          "status",
+                          "statusChangedAt",
+                          "subject",
+                          "subjectMasked",
+                          "envelopeFrom",
+                          "headerFrom",
+                          "recipientCount",
+                          "attachmentCount",
+                          "sizeBytes",
+                          "finalVerdict",
+                          "finalAction",
+                          "riskScore",
+                          "atp",
+                          "domainId",
+                          "member"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": { "nullable": true, "type": "string" }
+                  },
+                  "required": ["data", "nextCursor"],
+                  "additionalProperties": false,
+                  "example": {
+                    "data": [
+                      {
+                        "id": "0193b0a0-3333-7e3f-8a4b-5c6d7e8f9a03",
+                        "receivedAt": "2026-12-02T16:40:00.000Z",
+                        "direction": "inbound",
+                        "status": "quarantined",
+                        "statusChangedAt": "2026-12-02T16:40:03.000Z",
+                        "subject": null,
+                        "subjectMasked": true,
+                        "envelopeFrom": "billing@invoices.example.org",
+                        "headerFrom": "billing@invoices.example.org",
+                        "recipientCount": 3,
+                        "attachmentCount": 0,
+                        "sizeBytes": 18204,
+                        "finalVerdict": "phishing",
+                        "finalAction": "quarantine",
+                        "riskScore": 640,
+                        "atp": { "score": 64, "severity": "high" },
+                        "domainId": null,
+                        "member": {
+                          "isThreat": true,
+                          "atpSeverity": "high",
+                          "riskScore": 640,
+                          "matchedKind": "template_band",
+                          "joinedAt": "2026-12-02T16:40:04.000Z",
+                          "campaignSeverity": "high"
+                        }
+                      }
+                    ],
+                    "nextCursor": null
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `\"<path>: <issue>\"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed", "cursor_invalid"] },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown campaign or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["campaign_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "List the member messages of a threat campaign",
+        "tags": ["campaigns"],
+        "x-eg-cursor": "v1",
+        "x-eg-permissions": {
+          "mode": "all",
+          "permissions": ["threat_campaigns:read", "message:read"]
+        }
+      }
+    },
+    "/api/v1/campaigns/{campaignId}/indicators": {
+      "get": {
+        "description": "Indicators (most messages first): template fingerprint, URLs (display value at most 512 characters, never fetched; show it defanged), flagged URL domains, attachment SHA-256, sender networks and domains, From / Reply-To / DKIM domains and impersonation targets, with message counts, first/last seen and (URL, attachment) the worst verdict seen. Filter `kind`. Your organization’s campaigns only: correlation never crosses organizations (ADR-0117). A campaign id of another organization answers `404 campaign_not_found`, exactly like an unknown one. Requires `threat_campaigns:read`. Not audited (metadata only).",
+        "operationId": "CampaignsController_indicators_v1",
+        "parameters": [
+          {
+            "name": "campaignId",
+            "required": true,
+            "in": "path",
+            "description": "Campaign public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Page size, 1-100 (default 25)",
+            "schema": { "type": "string", "pattern": "^\\d{1,3}$" }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "`nextCursor` of the previous page",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "description": "`-messageCount` (most messages first)",
+            "schema": { "type": "string", "enum": ["-messageCount"] }
+          },
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "description": "Indicator kinds (comma list): `template`, `url`, `url_domain`, `attachment_sha256`, `sender_network`, `sender_domain`, `from_domain`, `reply_to_domain`, `dkim_domain`, `impersonation_target`",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of indicators",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "template",
+                              "url",
+                              "url_domain",
+                              "attachment_sha256",
+                              "sender_network",
+                              "sender_domain",
+                              "from_domain",
+                              "reply_to_domain",
+                              "dkim_domain",
+                              "impersonation_target"
+                            ]
+                          },
+                          "displayValue": {
+                            "nullable": true,
+                            "description": "Domain, network (CIDR), URL (at most 512 characters, never fetched; show it defanged), SHA-256, template fingerprint (16 hex) or impersonation target reference",
+                            "type": "string"
+                          },
+                          "messageCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "firstSeenAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "verdict": {
+                            "nullable": true,
+                            "description": "URL and attachment kinds: the worst verdict seen",
+                            "type": "string",
+                            "enum": ["clean", "suspicious", "malicious", "unknown"]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "displayValue",
+                          "messageCount",
+                          "firstSeenAt",
+                          "lastSeenAt",
+                          "verdict"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": { "nullable": true, "type": "string" }
+                  },
+                  "required": ["data", "nextCursor"],
+                  "additionalProperties": false,
+                  "example": {
+                    "data": [
+                      {
+                        "kind": "url",
+                        "displayValue": "https://login-portal.example.net/verify",
+                        "messageCount": 12,
+                        "firstSeenAt": "2026-12-01T08:12:00.000Z",
+                        "lastSeenAt": "2026-12-02T16:40:00.000Z",
+                        "verdict": "malicious"
+                      }
+                    ],
+                    "nextCursor": null
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `\"<path>: <issue>\"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed", "cursor_invalid"] },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown campaign or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["campaign_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "List the indicators of a threat campaign",
+        "tags": ["campaigns"],
+        "x-eg-cursor": "v1",
+        "x-eg-permissions": { "mode": "all", "permissions": ["threat_campaigns:read"] }
+      }
+    },
+    "/api/v1/campaigns/{campaignId}/timeline": {
+      "get": {
+        "description": "Member counts per hour (campaigns spanning at most 14 days) or per day (at most 400 buckets, by receive time) and the newest 200 campaign events (detected, severity raised, member milestones, reactivated, dormant, incident opened / linked) with their counts. Your organization’s campaigns only: correlation never crosses organizations (ADR-0117). A campaign id of another organization answers `404 campaign_not_found`, exactly like an unknown one. Requires `threat_campaigns:read`. Not audited (metadata only).",
+        "operationId": "CampaignsController_timeline_v1",
+        "parameters": [
+          {
+            "name": "campaignId",
+            "required": true,
+            "in": "path",
+            "description": "Campaign public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The timeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bucket": {
+                      "type": "string",
+                      "enum": ["hour", "day"],
+                      "description": "Hourly when the campaign spans at most 14 days"
+                    },
+                    "buckets": {
+                      "maxItems": 400,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "members": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["at", "members"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "detected",
+                              "severity_raised",
+                              "member_milestone",
+                              "reactivated",
+                              "dormant",
+                              "incident_opened",
+                              "incident_linked"
+                            ]
+                          },
+                          "occurredAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "data": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "anyOf": [
+                                { "type": "string" },
+                                { "type": "number" },
+                                { "type": "string", "nullable": true, "enum": [null] }
+                              ]
+                            }
+                          }
+                        },
+                        "required": ["type", "occurredAt", "data"],
+                        "additionalProperties": false
+                      },
+                      "description": "Newest first, at most 200"
+                    }
+                  },
+                  "required": ["bucket", "buckets", "events"],
+                  "additionalProperties": false,
+                  "example": {
+                    "bucket": "hour",
+                    "buckets": [
+                      { "at": "2026-12-01T08:00:00.000Z", "members": 3 },
+                      { "at": "2026-12-02T16:00:00.000Z", "members": 1 }
+                    ],
+                    "events": [
+                      {
+                        "type": "incident_opened",
+                        "occurredAt": "2026-12-01T08:30:05.000Z",
+                        "data": { "incidentId": "0193b0a0-2222-7e3f-8a4b-5c6d7e8f9a02", "added": 3 }
+                      },
+                      {
+                        "type": "detected",
+                        "occurredAt": "2026-12-01T08:30:05.000Z",
+                        "data": { "memberCount": 3 }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID, or a query parameter is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed", "cursor_invalid"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown campaign or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["campaign_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "Get the timeline of a threat campaign",
+        "tags": ["campaigns"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["threat_campaigns:read"] }
+      }
+    },
     "/api/v1/provider-integrations/catalog": {
       "get": {
         "description": "The providers, their read-only permission profiles (key, version, permissions, the authentication methods and which of them this deployment offers: platform methods need the operator’s app or service account), the attestation codes of each provider’s guide, the probe domain, the gateway values used by the setup guides and the active provider egress range set per provider. Never a secret.",
@@ -228510,6 +230562,10 @@
       "description": "Step 8.4: security incidents shared by account takeover and (later) advanced threat protection: list, manual creation, detail with the category detail, status transitions (open, investigating, confirmed, false positive, mitigated, resolved), assignment, notes, timeline, linked messages and the audited report. Access is per category: a category’s incidents need its read/manage permission (account takeover: `ato:read`/`ato:manage`); others answer 404. Receivers of the `security.incident.*` webhooks ignore unknown categories."
     },
     {
+      "name": "campaigns",
+      "description": "Step ATP-5: threat campaigns of your organization — related inbound messages (shared email template, flagged URL, URL domain or attachment) that the gateway correlates per organization (never across organizations): list, detail with indicator counts and the severity rule inputs, member messages (Email Explorer summary, also `message:read`), indicators and the timeline. `threat_campaigns:read`. The Email Explorer filter `campaign` lists the members too; a campaign of severity medium or above opens an `email_threat` incident (subject type `campaign`)."
+    },
+    {
       "name": "provider-connections",
       "description": "Step 8.2: Microsoft 365 and Google Workspace connections. The catalogue of read-only permission profiles, connections with grants (Microsoft admin consent with a single-use state, Google domain-wide delegation, or encrypted customer credentials that are never returned), linked TXT-verified domains, the server-computed setup wizard, preview → impact token → apply for every gateway-side mail-flow change (inbound destinations, the provider relay connector, outbound activation, proof policy, suspension, disconnection), attestations of customer-side steps, validation runs with single-use probe addresses, health, and customer-specific setup guides (JSON or Markdown). The gateway never writes to a customer tenant and the api never calls Microsoft or Google (provider traffic runs in the integration-worker). Not offered: automatic configuration of Exchange Online or Gmail, customer certificate credentials, automatic outbound suspension on health."
     },
@@ -228668,6 +230724,7 @@
         "saved-views",
         "ato",
         "incidents",
+        "campaigns",
         "provider-connections",
         "assistant",
         "platform"

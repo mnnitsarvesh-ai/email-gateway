@@ -35,6 +35,7 @@ import { DomainsModule } from './modules/domains/domains.module';
 import { EdiscoveryModule } from './modules/ediscovery/ediscovery.module';
 import { JournalingModule } from './modules/journaling/journaling.module';
 import { IncidentsModule } from './modules/incidents/incidents.module';
+import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { LoginAuditModule } from './modules/login-audit/login-audit.module';
 import { MessagesModule } from './modules/messages/messages.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
@@ -146,6 +147,8 @@ export class AppModule {
         // responses, restrictions, settings, rules).
         IncidentsModule,
         AtoModule,
+        // Step ATP-5: tenant threat campaigns (cross-email correlation reads).
+        CampaignsModule,
         // Step 8.2: Microsoft 365 and Google Workspace connections (wizard, grants, mail flow,
         // validation, health, setup guides; the api never calls a provider).
         ProviderConnectionsModule,

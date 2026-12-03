@@ -60,6 +60,9 @@ const PARTITION_COLUMN: Record<string, string> = {
   webhook_deliveries: 'event_occurred_at',
   webhook_delivery_attempts: 'attempted_at',
   webhook_events: 'occurred_at',
+  // Step ATP-5: campaign members and message fingerprints.
+  campaign_members: 'received_at',
+  message_fingerprints: 'received_at',
   // Step 8.4: account takeover tables (seed/ato.ts).
   ...ATO_PARTITION_COLUMNS,
 };
@@ -87,6 +90,13 @@ const ORDER = [
   'ai_chat_settings',
   // Step 8.4: account takeover and security incident rows (seed/ato.ts ATO_TABLES order).
   ...ATO_TABLES,
+  // Step ATP-5: tenant campaigns (seed/campaigns.ts); indicators and events before their
+  // campaign (FK), members and fingerprints are partitioned rows without foreign keys.
+  'campaign_indicators',
+  'threat_campaign_events',
+  'threat_campaigns',
+  'campaign_members',
+  'message_fingerprints',
   // Step API-1: the API-mode tables (copies and dedupe keys before mailboxes, counters and
   // mailboxes before the API-mode connections, those before the provider connections). Step
   // API-2: remediation actions (RESTRICT on mailboxes and connections) and policies (RESTRICT on

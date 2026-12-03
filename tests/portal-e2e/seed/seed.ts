@@ -69,6 +69,7 @@ import {
   ZETA_MAILBOXES,
   seedApiMode,
 } from './api-mode';
+import { seedCampaign } from './campaigns';
 import { cleanup } from './cleanup';
 import { mailBucket, reader, writer } from './db';
 import { historyOf, requiredEnginesOf, scanVerdictOf, writeMessageDetails } from './details';
@@ -1086,6 +1087,23 @@ export async function seed(): Promise<SeedSummary> {
       },
     };
 
+    // Step ATP-5: one alpha threat campaign over the detail messages (seed/campaigns.ts), its
+    // incident opened through the library's campaign hand-off. The incident is dated at the
+    // first member so it sorts after the ATP-4 message incident in the incident list.
+    const campaignSeed = await seedCampaign(
+      p,
+      alpha.id,
+      ['alpha-detail-phish', 'alpha-detail-approval', 'alpha-detail-rescan'].map((key) => {
+        const m = byKey(key);
+        return {
+          id: m.id,
+          receivedAt: m.plan.receivedAt,
+          publicId: m.publicId,
+          threat: key === 'alpha-detail-phish',
+        };
+      }),
+    );
+
     // Objects: the EML of the special messages and the decoded HTML part of the preview message
     // (the preview sanitizer drops the script and defangs the link, step 5.3 Q11).
     const preview = alphaMessages.find((m) => m.plan.role === 'preview')!;
@@ -1557,6 +1575,7 @@ export async function seed(): Promise<SeedSummary> {
         expected: expectAtoDashboard(ALPHA_ATO_PLAN),
       },
       atp: atpSeed,
+      campaigns: { alpha: campaignSeed },
     };
     writeState(state);
     return {

@@ -354,6 +354,10 @@ export class ScanFixtures {
         await this.prisma.messageOutbox.deleteMany({ where });
         // Step 5.1: every completed round has risk rows; profiles before the organization (FK).
         await this.prisma.messageRiskScore.deleteMany({ where });
+        // Step ATP-5: campaign fingerprints of the BEC engine and campaign members (risk suite).
+        await this.prisma.messageFingerprint.deleteMany({ where });
+        await this.prisma.campaignMember.deleteMany({ where });
+        await this.prisma.threatCampaign.deleteMany({ where });
         await this.prisma.riskScoringProfileVersion.deleteMany({ where });
         await this.prisma.riskScoringProfile.deleteMany({ where });
         await this.prisma.emailAuthResult.deleteMany({ where });

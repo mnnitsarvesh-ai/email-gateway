@@ -27,6 +27,7 @@ import {
   type BecHeaders,
   type HistoryUpdate,
   BEC_RULES_VERSION,
+  campaignFingerprints,
 } from '@email-gateway/bec';
 import type { Logger } from '@email-gateway/logger';
 import {
@@ -37,6 +38,8 @@ import {
 import type { LookalikeParams } from '@email-gateway/url-security';
 import { errorFields } from '../../../mime-ingestion/error-fields';
 import {
+  type BecFingerprintEvidence,
+  type BecFingerprintInput,
   type BecResultInput,
   type EngineFailure,
   type EngineHealthCheck,
@@ -514,7 +517,8 @@ export class BecEngine implements ScanEngineAdapter {
       ? await this.loadHistory(ctx, headers, tenant.tenantDomains, fingerprint)
       : 'disabled';
 
-    // 5. Deterministic rules (B6) within the text budget.
+    // 5. Deterministic rules (B6) within the text budget (shared with the fingerprints).
+    const textDeadline = Deadline.after(options.limits.textTimeoutMs);
     const rules = evaluateBecRules(
       {
         headers,
@@ -535,8 +539,22 @@ export class BecEngine implements ScanEngineAdapter {
       },
       ruleSettings,
       data,
-      { now, deadline: Deadline.after(options.limits.textTimeoutMs) },
+      { now, deadline: textDeadline },
     );
+
+    // 5b. Step ATP-5 C2: campaign fingerprints (never an attempt failure).
+    const fingerprints = this.fingerprints(ctx, {
+      rules,
+      headers,
+      subject,
+      textBody,
+      htmlBody,
+      fromDomain: fromMailbox?.domain ?? null,
+      dkimAlignedDomain: authRow ? alignment.dkimAlignedDomain : null,
+      tenantDomains: tenant.tenantDomains,
+      deadline: textDeadline,
+      ids,
+    });
 
     // 6. AI layer (B9/B10): never an attempt failure. Step ATP-4 A3: the sender TI batch runs
     // alongside it (engine-level codes only; never an attempt failure either).
@@ -568,7 +586,89 @@ export class BecEngine implements ScanEngineAdapter {
       fingerprint,
       inboundEligible,
     );
-    return this.result(ctx, rules, ai, updates, elapsed, ids, null, senderIntel);
+    return this.result(ctx, rules, ai, updates, elapsed, ids, null, senderIntel, fingerprints);
+  }
+
+  /**
+   * Step ATP-5 C2: the `fp/1` rows of an inbound round from the text the rules read (the
+   * analysed sources, within the same text deadline), the trusted envelope, the auth alignment and
+   * the fired rules' evidence. A deadline or any other failure is `unavailable` (no rows), never an
+   * attempt failure; the verdict, codes and signals never depend on it.
+   */
+  private fingerprints(
+    ctx: EngineScanContext,
+    input: {
+      rules: BecRulesResult;
+      headers: BecHeaders;
+      subject: string | null;
+      textBody: TextBodyInput | null;
+      htmlBody: TextBodyInput | null;
+      fromDomain: string | null;
+      dkimAlignedDomain: string | null;
+      tenantDomains: readonly string[];
+      deadline: Deadline;
+      ids: Record<string, string | number>;
+    },
+  ): { rows: BecFingerprintInput[]; evidence: BecFingerprintEvidence } {
+    const header = (name: string): string | null =>
+      Object.entries(input.headers).find(([n]) => n.toLowerCase() === name)?.[1][0] ?? null;
+    try {
+      const sources = input.rules.text?.sources;
+      const recipients = [
+        ...ctx.envelope.recipients.map((address) => ({ address })),
+        ...parseMailboxList(header('to')).mailboxes,
+        ...parseMailboxList(header('cc')).mailboxes,
+      ].map((m) => ({
+        address: m.address ?? null,
+        displayName: 'displayName' in m ? m.displayName : null,
+      }));
+      const rows = campaignFingerprints(
+        {
+          template: sources
+            ? {
+                subject: sources.subject,
+                textBody: sources.text,
+                htmlText: sources.html_text,
+                recipients,
+              }
+            : {
+                subject: input.subject,
+                textBody: input.textBody?.content ?? null,
+                htmlBody: input.htmlBody?.content ?? null,
+                recipients,
+              },
+          clientIp: ctx.envelope.clientIp,
+          envelopeFromDomain: parseEnvelopeAddress(ctx.envelope.envelopeFrom)?.domain ?? null,
+          fromDomain: input.fromDomain,
+          replyToDomains: parseMailboxList(header('reply-to'))
+            .mailboxes.map((m) => m.domain)
+            .filter((d): d is string => d !== null),
+          dkimAlignedDomain: input.dkimAlignedDomain,
+          tenantDomains: input.tenantDomains,
+          firedRules: input.rules.firedRules,
+        },
+        { deadline: input.deadline, maxChars: this.options.limits.textMaxChars },
+      );
+      this.options.metrics.fingerprints('computed');
+      return {
+        rows: rows.map((r) => ({
+          kind: r.kind,
+          valueHash: r.valueHash,
+          simhash: r.simhash,
+          displayValue: r.displayValue,
+        })),
+        evidence: { v: 1, status: 'computed', kinds: rows.map((r) => r.kind) },
+      };
+    } catch (error) {
+      this.options.metrics.fingerprints('unavailable');
+      if (!(error instanceof BecTextTimeoutError)) {
+        this.logger.warn(
+          { ...input.ids, ...errorFields(error) },
+          'bec engine: campaign fingerprints failed; recorded as unavailable',
+        );
+      }
+      return { rows: [], evidence: { v: 1, status: 'unavailable', kinds: [] } };
+    }
   }
 
   /**
@@ -632,6 +732,7 @@ export class BecEngine implements ScanEngineAdapter {
     ids: Record<string, string | number>,
     observations: OutboundObservations | null = null,
     senderIntel: SenderIntelOutcome | null = null,
+    fingerprints: { rows: BecFingerprintInput[]; evidence: BecFingerprintEvidence } | null = null,
   ): EngineScanOutcome {
     const { metrics, data } = this.options;
     const settings = ctx.settings as BecEffectiveSettings;
@@ -706,6 +807,10 @@ export class BecEngine implements ScanEngineAdapter {
           receivedAt: h.receivedAt,
           fingerprintHash: h.fingerprintHash,
         })),
+        // Step ATP-5 C2: inbound, non-skipped rounds only.
+        ...(fingerprints !== null && verdict !== 'skipped' && fingerprints.rows.length > 0
+          ? { fingerprints: fingerprints.rows }
+          : {}),
       },
     };
     metrics.result(verdict, rules.verdict, reasonCodes);
@@ -735,6 +840,7 @@ export class BecEngine implements ScanEngineAdapter {
     const evidence = {
       thresholds: { suspicious: settings.suspiciousScore, malicious: settings.maliciousScore },
       ...(senderIntel !== null ? { senderIntel: senderIntel.evidence } : {}),
+      ...(fingerprints !== null ? { fingerprints: fingerprints.evidence } : {}),
     };
     const parsed = normalizedEngineResultSchema.safeParse({ ...base, outcome: verdict });
     if (!parsed.success) {

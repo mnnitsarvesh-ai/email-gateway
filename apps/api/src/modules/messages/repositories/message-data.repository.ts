@@ -350,7 +350,8 @@ export class MessageDataRepository {
     this.assertNonce(read, raw, nonce);
     const rows = raw.map((r) => ({
       organizationId: BigInt(r.organization_id),
-      driverKey: r.driver_key,
+      // A campaign id comes back as a BIGINT: compared as its decimal text.
+      driverKey: String(r.driver_key),
       receivedAt: r.received_at,
       id: BigInt(r.id),
     }));
@@ -490,6 +491,20 @@ export class MessageDataRepository {
           organizationId: detail.organizationId,
         }
       : null;
+  }
+
+  /**
+   * Step ATP-5 C11: the row id of the scope's campaign with this public id (the explorer's
+   * `campaign` filter), or null when it is unknown or another organization's.
+   */
+  async campaignIdOf(scope: TenantScope, publicId: string): Promise<bigint | null> {
+    const row = await this.db.threatCampaign.findFirst({
+      where: tenantWhere(scope, { publicId }),
+      select: { id: true, organizationId: true },
+    });
+    if (!row) return null;
+    assertEcho('messages.campaign', [row], { organizationId: scope.organizationId });
+    return row.id;
   }
 
   async findDetail(scope: TenantScope, publicId: string): Promise<MessageDetailRow | null> {

@@ -253,16 +253,17 @@ const EXPECTED_TOPICS: Record<Role, TopicPermission[]> = {
   ],
   // Step 5.2 P15 (v9): the policy-engine and the notification-worker publish only the retry
   // (email.policy) and dead-letter (email.events) hops of their own queue; step 5.3 Q27 (v10):
-  // the policy-engine owns two queues (email.policy.evaluate and email.quarantine).
+  // the policy-engine owns two queues (email.policy.evaluate and email.quarantine); step ATP-5 C8
+  // (v20): three (and email.campaigns).
   policyEngine: [
     {
       exchange: 'email.policy',
-      write: '^retry\\.email\\.(policy\\.evaluate|quarantine)\\.',
+      write: '^retry\\.email\\.(policy\\.evaluate|quarantine|campaigns)\\.',
       read: '^$',
     },
     {
       exchange: 'email.events',
-      write: '^dead-letter\\.email\\.(policy\\.evaluate|quarantine)(\\.|$)',
+      write: '^dead-letter\\.email\\.(policy\\.evaluate|quarantine|campaigns)(\\.|$)',
       read: '^$',
     },
   ],
@@ -321,11 +322,12 @@ const EXPECTED_TOPICS: Record<Role, TopicPermission[]> = {
       read: '^$',
     },
     // Step 5.2 P15 (v9): replay of email.policy.evaluate and email.notifications; step 5.3 Q27
-    // (v10): and of email.quarantine; step AI-6 (v16): and of assistant.reports.
+    // (v10): and of email.quarantine; step AI-6 (v16): and of assistant.reports; step ATP-5
+    // (v20): and of email.campaigns.
     {
       exchange: 'email.policy',
       write:
-        '^retry\\.(email\\.(policy\\.evaluate|notifications|quarantine)|assistant\\.reports)\\.',
+        '^retry\\.(email\\.(policy\\.evaluate|notifications|quarantine|campaigns)|assistant\\.reports)\\.',
       read: '^$',
     },
     // Step 6.2 (v11): replay of email.webhooks (home exchange email.events), retry hops only.
@@ -505,6 +507,9 @@ describe('RabbitMQ role permissions on the real vhost', () => {
       policyWrite.test('retry.email.quarantine.org.1.mail.quarantine.release_requested.v1'),
     ).toBe(true);
     expect(policyWrite.test('retry.email.quarantines.org.1.x.v1')).toBe(false);
+    // v20 (step ATP-5 C8): email.campaigns is a replayable work queue.
+    expect(policyWrite.test('retry.email.campaigns.org.1.mail.message.scanned.v1')).toBe(true);
+    expect(policyWrite.test('retry.email.campaignsx.org.1.x.v1')).toBe(false);
     // v16 (step AI-6): assistant.reports is a replayable work queue; never its event key.
     expect(
       policyWrite.test('retry.assistant.reports.org.1.assistant.report.generate_requested.v1'),
@@ -832,7 +837,7 @@ describe('RabbitMQ role permissions on the real vhost', () => {
   });
 
   it.each([
-    ['policyEngine', ['email.policy.evaluate', 'email.quarantine']],
+    ['policyEngine', ['email.policy.evaluate', 'email.quarantine', 'email.campaigns']],
     ['notification', ['email.notifications']],
     ['webhook', ['email.webhooks']],
     ['archive', ['email.archive']],
@@ -905,7 +910,7 @@ describe('RabbitMQ role permissions on the real vhost', () => {
     expect(permission).toMatchObject({
       configure: '^$',
       write: '^email\\.(policy|events)$',
-      read: '^email\\.(policy\\.evaluate|quarantine)$',
+      read: '^email\\.(policy\\.evaluate|quarantine|campaigns)$',
     });
     // The allowed side (checked against the broker's topic permissions, never published).
     const actual = await api.get<TopicPermission[]>(
@@ -937,6 +942,16 @@ describe('RabbitMQ role permissions on the real vhost', () => {
     expect(write('email.policy').test('retry.email.quarantines.org.1.x.v1')).toBe(false);
     expect(write('email.events').test('dead-letter.email.quarantinex')).toBe(false);
     expect(write('email.events').test('dead-letter.email.notifications')).toBe(false);
+    // v20 (step ATP-5 C8): the campaign correlator's hops on email.campaigns, nothing wider.
+    expect(write('email.policy').test('retry.email.campaigns.org.1.mail.message.scanned.v1')).toBe(
+      true,
+    );
+    expect(
+      write('email.events').test('dead-letter.email.campaigns.org.1.mail.message.scanned.v1'),
+    ).toBe(true);
+    expect(write('email.policy').test('retry.email.campaignsx.org.1.x.v1')).toBe(false);
+    // Never a campaign event key directly (outbox and relay).
+    expect(write('email.policy').test('org.1.mail.campaign.detected.v1')).toBe(false);
   });
 
   it('notification-worker publishes only its own hops: no event key, queue or exchange', async () => {

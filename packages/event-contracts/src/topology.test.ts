@@ -13,6 +13,7 @@ import {
   eventTypesBoundTo,
   HOLD_MAX_DELAY_MS,
   ATO_MAIL_QUEUE_MAX_LENGTH,
+  CAMPAIGN_QUEUE_MAX_LENGTH,
   LOSSY_WORK_QUEUE_MAX_LENGTH,
   parseRoutingKey,
   policyFor,
@@ -44,13 +45,13 @@ const mutableQueue = (topology: { queues: QueueDefinition[] }, name: QueueName) 
   return queue;
 };
 
-describe('TOPOLOGY v19', () => {
+describe('TOPOLOGY v20', () => {
   it('satisfies every invariant of design §3', () => {
     expect(validateTopology(TOPOLOGY)).toEqual([]);
   });
 
-  it('declares exactly the six exchanges and twenty-six queues (v19)', () => {
-    expect(TOPOLOGY_VERSION).toBe(19);
+  it('declares exactly the six exchanges and twenty-seven queues (v20)', () => {
+    expect(TOPOLOGY_VERSION).toBe(20);
     expect(DEFAULT_VHOST).toBe('email-gateway');
     expect([...TOPOLOGY.exchanges]).toEqual([
       'email.ingestion',
@@ -61,9 +62,9 @@ describe('TOPOLOGY v19', () => {
       'email.events',
     ]);
     expect(EXCHANGE_NAMES).toHaveLength(6);
-    expect(QUEUE_NAMES).toHaveLength(26);
+    expect(QUEUE_NAMES).toHaveLength(27);
     expect(TOPOLOGY.queues.map((q) => q.name)).toEqual([...QUEUE_NAMES]);
-    expect(new Set(QUEUE_NAMES).size).toBe(26);
+    expect(new Set(QUEUE_NAMES).size).toBe(27);
     expect(QUEUE_NAMES).toEqual(
       expect.arrayContaining([
         'scan.url.inspect',
@@ -83,15 +84,18 @@ describe('TOPOLOGY v19', () => {
         'assistant.reports',
         // v17 (step API-1 D7).
         'email.mailbox',
+        // v20 (step ATP-5 C8).
+        'email.campaigns',
       ]),
     );
-    // v13, v16, v17: no new queue name is a dot-prefix of another (plain retry bindings).
+    // v13, v16, v17, v20: no new queue name is a dot-prefix of another (plain retry bindings).
     for (const name of [
       'ato.events',
       'ato.mail',
       'ato.responses',
       'assistant.reports',
       'email.mailbox',
+      'email.campaigns',
     ]) {
       expect(
         QUEUE_NAMES.filter((other) => other.startsWith(`${name}.`)),
@@ -101,7 +105,7 @@ describe('TOPOLOGY v19', () => {
     }
   });
 
-  it('assigns roles: twenty-two work queues, one delay, one dead-letter, two dormant (v19)', () => {
+  it('assigns roles: twenty-three work queues, one delay, one dead-letter, two dormant (v20)', () => {
     const byRole = (role: string) =>
       TOPOLOGY.queues.filter((q) => q.role === role).map((q) => q.name);
     expect(byRole('work')).toEqual([
@@ -133,6 +137,8 @@ describe('TOPOLOGY v19', () => {
       'assistant.reports',
       // v17 (step API-1 D7): the mailbox-worker copies role.
       'email.mailbox',
+      // v20 (step ATP-5 C8): the policy-engine campaigns role.
+      'email.campaigns',
     ]);
     expect(byRole('delay')).toEqual(['email.delivery.retry']);
     expect(byRole('dead-letter')).toEqual(['email.dead-letter']);
@@ -165,6 +171,21 @@ describe('TOPOLOGY v19', () => {
       lossyMaxLength: ATO_MAIL_QUEUE_MAX_LENGTH,
       lossyDeadLetterHeads: false,
     });
+    // v20 (step ATP-5 C8): the campaign feed is lossy without dead-lettered heads, like ato.mail.
+    expect(queueDefinition('email.campaigns')).toMatchObject({
+      lossy: true,
+      lossyMaxLength: CAMPAIGN_QUEUE_MAX_LENGTH,
+      lossyDeadLetterHeads: false,
+      consumer: { kind: 'ledger', ledgerName: 'policy-engine.campaigns', service: 'policy-engine' },
+      retry: {
+        strategy: 'hold',
+        maxAttempts: 5,
+        baseDelayMs: 2000,
+        maxDelayMs: 60_000,
+        maxRetryAgeMs: 6 * 3_600_000,
+      },
+    });
+    expect(CAMPAIGN_QUEUE_MAX_LENGTH).toBe(500_000);
   });
 
   it('has the bindings and home exchanges of design §3', () => {
@@ -339,6 +360,12 @@ describe('TOPOLOGY v19', () => {
         // v18 (step API-3 C2.1): late sandbox / URL verdicts.
         'email.security org.*.mail.threat.late_signal.v1',
         'email.security retry.email.mailbox.#',
+      ],
+      // v20 (step ATP-5 C8): the campaign correlator (home exchange email.policy).
+      'email.campaigns': [
+        'email.policy',
+        'email.security org.*.mail.message.scanned.v1',
+        'email.policy retry.email.campaigns.#',
       ],
       'email.analytics': [
         'email.events',
@@ -633,7 +660,15 @@ describe('policies (Q4)', () => {
       'email.archive',
       // v13 (step 8.4 D3).
       'ato.mail',
+      // v20 (step ATP-5 C8).
+      'email.campaigns',
     ]);
+    // v20: the same policy shape as ato.mail (drop-head at 500 000, no dead-letter keys).
+    expect(queueDefinition('email.campaigns').policy).toEqual({
+      'delivery-limit': 20,
+      overflow: 'drop-head',
+      'max-length': 500_000,
+    });
     // v12: drop-head at 10 000, heads dead-lettered at most once (policy eg.email.archive
     // replaced; dormant had no dead-letter target and no delivery limit).
     expect(queueDefinition('email.archive').policy).toEqual({
@@ -1077,6 +1112,8 @@ describe('routing (topic semantics)', () => {
     expect(route('mail.message.scanned.v1')).toEqual([
       'ato.mail',
       'email.analytics',
+      // v20 (step ATP-5 C8): the campaign correlator.
+      'email.campaigns',
       'email.policy.evaluate',
       'email.webhooks',
     ]);
@@ -1220,6 +1257,24 @@ describe('routing (topic semantics)', () => {
       routeMessage(
         'email.events',
         deadLetterRoutingKey('email.mailbox', '42', 'mail.message.copy_scanned.v1'),
+      ),
+    ).toEqual(['email.dead-letter']);
+    // Topology v20 (step ATP-5 C6, C8): campaign events reach only the firehose; the
+    // correlator's retry hop (home exchange email.policy) only its own queue.
+    for (const type of ['mail.campaign.detected.v1', 'mail.campaign.updated.v1'] as const) {
+      expect(EVENT_REGISTRY[type].exchange, type).toBe('email.security');
+      expect(route(type), type).toEqual(['email.analytics']);
+    }
+    expect(
+      routeMessage(
+        'email.policy',
+        retryRoutingKey('email.campaigns', '42', 'mail.message.scanned.v1'),
+      ),
+    ).toEqual(['email.campaigns']);
+    expect(
+      routeMessage(
+        'email.events',
+        deadLetterRoutingKey('email.campaigns', '42', 'mail.message.scanned.v1'),
       ),
     ).toEqual(['email.dead-letter']);
   });
@@ -1376,6 +1431,8 @@ describe('routing (topic semantics)', () => {
       'mail.report.feedback_requested.v1',
       'notification.alert_requested.v1',
     ]);
+    // v20 (step ATP-5 C8): the campaign correlator consumes scanned mail only.
+    expect(eventTypesBoundTo('email.campaigns')).toEqual(['mail.message.scanned.v1']);
     // v18 (step API-3 C2.1): the copies role also consumes late signals.
     expect(eventTypesBoundTo('email.mailbox')).toEqual([
       'mail.message.copy_scanned.v1',
@@ -1644,7 +1701,7 @@ describe('toRabbitDefinitions (Q5)', () => {
   const definitions = toRabbitDefinitions(TOPOLOGY, { vhost: DEFAULT_VHOST });
 
   it('declares topic exchanges and quorum queues with no other argument', () => {
-    expect(definitions.topology_version).toBe(19);
+    expect(definitions.topology_version).toBe(20);
     expect(definitions.exchanges).toHaveLength(6);
     for (const exchange of definitions.exchanges) {
       expect(exchange).toEqual({
@@ -1657,7 +1714,7 @@ describe('toRabbitDefinitions (Q5)', () => {
         arguments: {},
       });
     }
-    expect(definitions.queues).toHaveLength(26);
+    expect(definitions.queues).toHaveLength(27);
     for (const queue of definitions.queues) {
       expect(queue).toEqual({
         name: queue.name,
@@ -1696,8 +1753,9 @@ describe('toRabbitDefinitions (Q5)', () => {
     // (copy_scanned.v1 + retry): 73 queue + 5 exchange = 78. v18 (step API-3 C2.1, C12):
     // email.mailbox adds late_signal.v1 and email.notifications report.feedback_requested.v1:
     // 75 queue + 5 exchange = 80. v19 (step API-4 A8.3): email.webhooks adds
-    // copy_detected.v1: 76 queue + 5 exchange = 81.
-    expect(definitions.bindings).toHaveLength(81);
+    // copy_detected.v1: 76 queue + 5 exchange = 81. v20 (step ATP-5 C8): email.campaigns adds
+    // two (scanned.v1 + retry): 78 queue + 5 exchange = 83.
+    expect(definitions.bindings).toHaveLength(83);
     const keys = definitions.bindings.map(
       (b) => `${b.source}|${b.destination_type}|${b.destination}|${b.routing_key}`,
     );
@@ -1725,7 +1783,7 @@ describe('toRabbitDefinitions (Q5)', () => {
   });
 
   it('generates one anchored policy per queue', () => {
-    expect(definitions.policies).toHaveLength(26);
+    expect(definitions.policies).toHaveLength(27);
     for (const policy of definitions.policies) {
       const queue = policy.name.slice('eg.'.length);
       expect(policy).toEqual({

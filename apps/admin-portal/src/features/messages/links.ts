@@ -20,3 +20,14 @@ export function detailSectionHref(messageId: string, section: string, round?: nu
 export function attachmentSearchHref(sha256: string): string {
   return `/attachments?sha256=${encodeURIComponent(sha256)}`;
 }
+
+/** Step ATP-5 C12: a threat campaign's page (`/campaigns/<id>`, optional tab). */
+export function campaignHref(campaignId: string, tab?: string): string {
+  const base = `/campaigns/${encodeURIComponent(campaignId)}`;
+  return tab && tab !== 'overview' ? `${base}?tab=${encodeURIComponent(tab)}` : base;
+}
+
+/** Step ATP-5 C12: the Email Explorer filtered to a campaign’s member messages (30 days). */
+export function campaignMessagesHref(campaignId: string): string {
+  return `/messages?campaign=${encodeURIComponent(campaignId)}&range=30d`;
+}

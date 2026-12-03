@@ -542,6 +542,17 @@ export const OPENAPI_TAGS: ReadonlyArray<{ name: string; description: string }> 
       'categories.',
   },
   {
+    name: 'campaigns',
+    description:
+      'Step ATP-5: threat campaigns of your organization — related inbound messages (shared ' +
+      'email template, flagged URL, URL domain or attachment) that the gateway correlates per ' +
+      'organization (never across organizations): list, detail with indicator counts and the ' +
+      'severity rule inputs, member messages (Email Explorer summary, also `message:read`), ' +
+      'indicators and the timeline. `threat_campaigns:read`. The Email Explorer filter ' +
+      '`campaign` lists the members too; a campaign of severity medium or above opens an ' +
+      '`email_threat` incident (subject type `campaign`).',
+  },
+  {
     name: 'provider-connections',
     description:
       'Step 8.2: Microsoft 365 and Google Workspace connections. The catalogue of read-only ' +
