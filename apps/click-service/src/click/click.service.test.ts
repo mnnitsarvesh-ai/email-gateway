@@ -572,6 +572,36 @@ describe('ClickService recheck', () => {
     expect(stack.repository.events[0]?.recheck).toMatchObject({ dynamic: 'used' });
   });
 
+  it('step ATP-3: a scan-time executable download is carried to click time (never clean)', async () => {
+    const stack = buildClickStack();
+    const row = urlRow('https://clean-site.test/download');
+    stack.repository.addUrl(row);
+    stack.repository.addScan(row, {
+      verdict: 'suspicious',
+      reasonCodes: ['url.download_executable'],
+    });
+    const response = await stack.service.handle({ token: tokenFor(stack.config), clientIp: ip });
+    expect(stack.repository.events[0]?.reasonCodes).toContain('url.download_executable');
+    expect(stack.repository.events[0]?.verdict).toBe('suspicious');
+    expect(response.decision).toBe('warned');
+  });
+
+  it('step ATP-3: a scan-time malicious download blocks the click; other stored codes are not re-applied', async () => {
+    const stack = buildClickStack();
+    const row = urlRow('https://clean-site.test/download');
+    stack.repository.addUrl(row);
+    stack.repository.addScan(row, {
+      verdict: 'malicious',
+      // `url.feed_malicious` is a reputation answer: re-asked at click time, never re-applied.
+      reasonCodes: ['url.download_malicious', 'url.feed_malicious'],
+    });
+    const response = await stack.service.handle({ token: tokenFor(stack.config), clientIp: ip });
+    const codes = stack.repository.events[0]?.reasonCodes ?? [];
+    expect(codes).toContain('url.download_malicious');
+    expect(codes).not.toContain('url.feed_malicious');
+    expect(response.decision).toBe('blocked');
+  });
+
   it('no stored scan result → lookalike recomputed with the tenant domains', async () => {
     const stack = buildClickStack();
     const row = urlRow('https://examp1ebank.test/login');

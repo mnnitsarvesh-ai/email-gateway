@@ -1,4 +1,4 @@
-import { type Analysis, entropy, latin1 } from './analysis';
+import { type Analysis, entropy } from './analysis';
 
 /**
  * Generic static checks for every sample (step 4.6 X4 `generic`): the EICAR anti-virus test
@@ -97,11 +97,11 @@ export interface GenericOptions {
 
 export function analyzeGeneric(bytes: Buffer, analysis: Analysis, options: GenericOptions): void {
   if (bytes.includes(Buffer.from(eicarTestString(), 'latin1'))) analysis.add('static.eicar_test');
-  const text = latin1(bytes);
+  const text = analysis.text(bytes);
   extractUrlHosts(text, analysis);
   if (options.text) extractBareIpv4(text, analysis);
-  else if (bytes.length <= 16 * 1024 * 1024)
-    extractUrlHosts(utf16View(bytes, 16 * 1024 * 1024), analysis);
+  else if (bytes.length <= analysis.bounds.textBytes)
+    extractUrlHosts(utf16View(bytes, analysis.bounds.textBytes), analysis);
   if (analysis.hostTotal > 0) analysis.add('static.embedded_urls', analysis.hostTotal);
   if (analysis.ipTotal > 0) analysis.add('static.embedded_ips', analysis.ipTotal);
   const h = entropy(bytes);

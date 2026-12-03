@@ -16,6 +16,8 @@ import { describe, expect, it } from 'vitest';
 const ENTRY = resolve(__dirname, 'child.ts');
 const ALLOWED_PACKAGES = new Set([
   '@email-gateway/security-contracts',
+  // Step ATP-3 SA1/SA2: the pure static analyzers (node built-ins only, pinned by its own test).
+  '@email-gateway/static-analysis',
   '@litko/yara-x',
   'tar-stream',
   'yauzl',

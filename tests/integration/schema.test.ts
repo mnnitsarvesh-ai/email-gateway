@@ -2389,6 +2389,22 @@ describe('URL protection schema (step 4.3, docs/plan/steps/11-url-protection.md 
     );
   });
 
+  it('has the step ATP-3 JSON columns (migration 50, SA11): static_analysis and download, nullable', async () => {
+    const cols = await columns(['attachment_scan_results', 'url_scan_results']);
+    expect(cols.get('attachment_scan_results.static_analysis')).toMatchObject({
+      columnType: 'json',
+      nullable: 'YES',
+      columnDefault: null,
+    });
+    expect(cols.get('url_scan_results.download')).toMatchObject({
+      columnType: 'json',
+      nullable: 'YES',
+      columnDefault: null,
+    });
+    // No new index on either partitioned table.
+    expect(await indexSets('url_scan_results')).not.toContain('download');
+  });
+
   it('has qr_code_findings (step ATP-2 §3.1, QR10): metadata only, idempotent per (scan, image, symbol)', async () => {
     const table = 'qr_code_findings';
     const cols = await columns([table]);

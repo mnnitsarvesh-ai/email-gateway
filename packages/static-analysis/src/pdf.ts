@@ -1,5 +1,5 @@
 import { inflateSync } from 'node:zlib';
-import { ANALYSIS_BOUNDS, type Analysis, latin1 } from './analysis';
+import type { Analysis } from './analysis';
 import { hostOfAuthority } from './generic';
 
 /**
@@ -77,7 +77,7 @@ function uriHosts(text: string, analysis: Analysis): void {
 
 /** Object streams (`/Type /ObjStm`) with only `/FlateDecode`, decompressed within the budget. */
 function objectStreams(bytes: Buffer, analysis: Analysis): string[] {
-  const text = latin1(bytes);
+  const text = analysis.text(bytes);
   const out: string[] = [];
   let streams = 0;
   let undecodable = 0;
@@ -106,13 +106,13 @@ function objectStreams(bytes: Buffer, analysis: Analysis): string[] {
     if (end < 0) break;
     pos = end + 9;
     streams += 1;
-    if (!analysis.reserveInflate(Math.min(ANALYSIS_BOUNDS.inflateEntryBytes, (end - start) * 20))) {
+    if (!analysis.reserveInflate(Math.min(analysis.bounds.inflateEntryBytes, (end - start) * 20))) {
       analysis.fact('pdf.inflateBudgetExhausted', true);
       break;
     }
     try {
       const data = inflateSync(bytes.subarray(start, end), {
-        maxOutputLength: ANALYSIS_BOUNDS.inflateEntryBytes,
+        maxOutputLength: analysis.bounds.inflateEntryBytes,
         finishFlush: 2, // Z_SYNC_FLUSH: tolerate a missing end marker
       });
       out.push(data.toString('latin1'));
@@ -137,7 +137,7 @@ export function analyzePdf(bytes: Buffer, analysis: Analysis): void {
     counts: Object.fromEntries(KEYWORDS.map((k) => [k, 0])) as Record<Keyword, number>,
     obfuscated: 0,
   };
-  const texts = [latin1(bytes), ...objectStreams(bytes, analysis)];
+  const texts = [analysis.text(bytes), ...objectStreams(bytes, analysis)];
   for (const text of texts) {
     countNames(text, names);
     uriHosts(text, analysis);

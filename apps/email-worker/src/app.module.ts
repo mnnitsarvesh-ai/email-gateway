@@ -33,6 +33,8 @@ import {
   SandboxBucketHealth,
   ScannerBrokerHealth,
   ScanningModule,
+  UrlDocumentExtractorHealth,
+  UrlDownloadInspectorHealth,
   UrlEngineHealth,
 } from './scanning/scanning.module';
 
@@ -78,6 +80,9 @@ export class AppModule {
       indicators.push(UrlEngineHealth);
       // Step ATP-2 QR3: the QR decoder pool when QR decoding is switched on.
       if (config.QR_DECODE_ENABLED) indicators.push(QrDecoderHealth);
+      // Step ATP-3 SA6, SA10: the document extractor and download inspector pools when on.
+      if (config.URL_DOCUMENT_URLS_ENABLED) indicators.push(UrlDocumentExtractorHealth);
+      if (config.URL_DOWNLOAD_SCAN_ENABLED) indicators.push(UrlDownloadInspectorHealth);
     }
     // Step 4.4 B16: the packaged model and lexicons on replicas running the bec engine.
     if (scanning && runsBecConsumer(config)) indicators.push(BecEngineHealth);

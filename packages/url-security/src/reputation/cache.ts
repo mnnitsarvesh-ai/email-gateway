@@ -1,5 +1,18 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { TI_GATES, TI_SCOPES, TI_TRUST_TIERS } from '@email-gateway/security-contracts';
+import {
+  ATTACHMENT_STATIC_CODES,
+  ATTACHMENT_VERDICTS,
+  CLAMAV_SIGNATURE_PATTERN,
+  fileTypeFamilySchema,
+  fileTypeIdSchema,
+  TI_GATES,
+  TI_SCOPES,
+  TI_TRUST_TIERS,
+  URL_DOWNLOAD_CONTENT_TYPE_PATTERN,
+  URL_DOWNLOAD_MAX_STATIC_CODES,
+  URL_DOWNLOAD_MAX_YARA_RULES,
+  YARA_RULE_PATTERN,
+} from '@email-gateway/security-contracts';
 import { z } from 'zod';
 import { sha256Hex } from '../normalize/url';
 import { FETCH_ERRORS, type FetchResult } from '../net/fetcher';
@@ -19,7 +32,9 @@ import {
  *   eg:<namespace>:rep:v1:…                                            answers of another
  *                                                                       namespace (step 8.4 D7:
  *                                                                       `ato`, MAC under ATO_HMAC_KEY)
- *   eg:url:chain:v1:<fetcherVersion>:<sha256(identity url)>             redirect chains
+ *   eg:url:chain:v1:<fetcherVersion>:<sha256(identity url)>             redirect chains (since
+ *                                                                       url-fetch/2 with the
+ *                                                                       download scan summary)
  *   eg:url:dyn:v1:<url sha256>                                          dynamic inspection results
  * Value `<mac>.<json>`, mac = hex HMAC-SHA256 under URL_CACHE_HMAC_KEY over `key \n json`,
  * verified in constant time, then strictly schema-checked; a wrong MAC or shape is `rejected`
@@ -125,6 +140,30 @@ export const landingSchema = z.strictObject({
   titleBrandMatches: z.array(z.string().max(253)).max(5),
 });
 
+/**
+ * The scan of a downloaded final response (step ATP-3 SA10) as the chain cache value carries it:
+ * the tenant-independent content result only (hash, size, type, ClamAV/YARA names, static codes,
+ * the content verdict of the attachment mapper's neutral settings). The known-hash lookup is
+ * per round (tenant indicators), so it is never cached; bytes never are.
+ */
+export const downloadScanSchema = z.strictObject({
+  v: z.literal(1),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable(),
+  sizeBytes: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+  contentType: z.string().max(64).regex(URL_DOWNLOAD_CONTENT_TYPE_PATTERN).nullable(),
+  detectedType: fileTypeIdSchema,
+  typeFamily: fileTypeFamilySchema,
+  clamavSignature: z.string().regex(CLAMAV_SIGNATURE_PATTERN).nullable(),
+  yaraRules: z.array(z.string().regex(YARA_RULE_PATTERN)).max(URL_DOWNLOAD_MAX_YARA_RULES),
+  staticCodes: z.array(z.enum(ATTACHMENT_STATIC_CODES)).max(URL_DOWNLOAD_MAX_STATIC_CODES),
+  contentVerdict: z.enum(ATTACHMENT_VERDICTS),
+});
+export type DownloadScan = z.infer<typeof downloadScanSchema>;
+
 export const fetchResultSchema = z.strictObject({
   status: z.enum(['completed', 'error', 'blocked']),
   error: nullableEnum(FETCH_ERRORS),
@@ -144,6 +183,14 @@ export const fetchResultSchema = z.strictObject({
   finalStatus: z.number().int().min(100).max(999).nullable(),
   landing: landingSchema.nullable(),
   durationMs: z.number().int().min(0),
+  // url-fetch/2 (ATP-3 SA10), optional: written by both the email-worker and the click-service.
+  finalContentType: z
+    .string()
+    .max(64)
+    .regex(URL_DOWNLOAD_CONTENT_TYPE_PATTERN)
+    .nullable()
+    .optional(),
+  downloadScan: downloadScanSchema.optional(),
 });
 
 export const DYNAMIC_VERDICTS = ['clean', 'unknown', 'suspicious', 'malicious'] as const;
@@ -360,10 +407,12 @@ export class UrlCache {
 
   setChain(fetcherVersion: string, identityUrl: string, result: FetchResult): Promise<boolean> {
     this.requireUrlNamespace('redirect chains');
+    // Downloaded bytes (ATP-3 SA10) never enter the cache: only the scan summary does.
+    const { download: _bytes, ...value } = result;
     return this.write(
       'chain',
       chainCacheKey(fetcherVersion, identityUrl),
-      result,
+      value,
       chainTtl(result, this.ttls),
     );
   }

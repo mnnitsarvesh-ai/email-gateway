@@ -29,7 +29,18 @@ import type { WorkerConfig } from '../../../config';
 import { createIntelLookup, type IntelLookup } from '../../intel/intel-lookup';
 import { S3PartReader } from '../../parts/part-reader';
 import type { EngineDeps, EngineSettingsResolution, ScanEngineRegistration } from '../../registry';
-import type { ChildPoolOptions } from '../attachment/inspector/pool';
+import { InspectorPool, type ChildPoolOptions } from '../attachment/inspector/pool';
+import { bundleIdOf } from '../attachment/inspector/bundle';
+import { createClamdClient, inspectLimitsFromConfig, rulesDirOf } from '../attachment/registration';
+import { DlpExtractorPool } from '../dlp/extractor/pool';
+import { dlpLimitsFromConfig } from '../dlp/registration';
+import { UrlDepthMetrics } from './depth/depth-metrics';
+import { type DocumentExtractor, DocumentUrlScanner } from './depth/document-scanner';
+import {
+  type DownloadClamd,
+  type DownloadInspector,
+  DownloadScanner,
+} from './depth/download-scanner';
 import type { PartSource } from '../../parts/part-reader';
 import { type QrDecoder, QrDecoderPool } from './qr/decoder/pool';
 import { QrMetrics } from './qr/qr-metrics';
@@ -159,6 +170,126 @@ export function createQrScanner(
   });
 }
 
+/** Overrides of a depth pool (tests: tmpdir, selftest, sampler, spawn). */
+export type DepthPoolOverrides = Partial<Omit<ChildPoolOptions, 'logger'>>;
+
+/**
+ * The url engine's document scanner (step ATP-3 SA6), or null when URL_DOCUMENT_URLS_ENABLED=false:
+ * a url-owned instance of the DLP extractor pool (`url-document-extractor`) with the DLP
+ * extractor's CPU, RSS, heap and timeout keys and the DLP walk/extract job limits.
+ */
+export function createDocumentScanner(
+  deps: Pick<EngineDeps, 'config' | 'logger' | 'registry'>,
+  parts: PartSource,
+  overrides: { extractor?: DocumentExtractor; poolOptions?: DepthPoolOverrides } = {},
+): DocumentUrlScanner | null {
+  const { config, logger } = deps;
+  if (!config.URL_DOCUMENT_URLS_ENABLED) return null;
+  const metrics = UrlDepthMetrics.for(deps.registry);
+  const { walk, extract } = dlpLimitsFromConfig(config);
+  const extractor =
+    overrides.extractor ??
+    new DlpExtractorPool({
+      size: config.URL_DOCUMENT_EXTRACTOR_POOL_SIZE,
+      maxJobs: config.DLP_EXTRACTOR_MAX_JOBS,
+      heapMb: config.DLP_EXTRACTOR_HEAP_MB,
+      rlimits: config.URL_DOCUMENT_EXTRACTOR_RLIMITS,
+      tmpDir: config.ATTACHMENT_INSPECTOR_TMPDIR,
+      wallTimeoutMs: config.DLP_EXTRACT_TIMEOUT_MS,
+      cpuSeconds: config.DLP_EXTRACT_CPU_SECONDS,
+      maxRssMb: config.DLP_EXTRACT_MAX_RSS_MB,
+      selftest: config.EG_INSPECTOR_SELFTEST,
+      nodeEnv: config.NODE_ENV,
+      // One document at a time per in-flight message.
+      maxWaiting: Math.max(1, config.SCAN_URL_CONCURRENCY),
+      maxTextChars: config.DLP_TEXT_MAX_CHARS_PER_PART,
+      owner: { component: 'url-document-extractor', rlimitsKey: 'URL_DOCUMENT_EXTRACTOR_RLIMITS' },
+      logger,
+      onKill: (reason) => metrics.kill('document_extractor', reason),
+      onState: (state) => metrics.poolState('document_extractor', state),
+      ...overrides.poolOptions,
+    });
+  return new DocumentUrlScanner({
+    extractor,
+    parts,
+    limits: {
+      maxAttachments: config.URL_DOCUMENT_MAX_ATTACHMENTS,
+      maxBytes: config.URL_DOCUMENT_MAX_BYTES,
+      budgetMs: config.URL_DOCUMENT_MESSAGE_BUDGET_MS,
+      // The extractor walks only (no static analysis: that is the inspector's).
+      job: { walk: { ...walk, static: null }, extract },
+    },
+    metrics,
+    logger,
+  });
+}
+
+/**
+ * The url engine's download scanner (step ATP-3 SA10), or null when URL_DOWNLOAD_SCAN_ENABLED=false:
+ * ClamAV with the CLAMAV_* keys, the url intel lookup's hash rows and a url-owned inspector pool
+ * (`url-download-inspector`) with the attachment inspector's keys, rules directory and bundle.
+ */
+export function createDownloadScanner(
+  deps: Pick<EngineDeps, 'config' | 'logger' | 'registry'>,
+  intel: IntelLookup,
+  overrides: {
+    inspector?: DownloadInspector;
+    poolOptions?: DepthPoolOverrides;
+    clamd?: DownloadClamd;
+  } = {},
+): DownloadScanner | null {
+  const { config, logger } = deps;
+  if (!config.URL_DOWNLOAD_SCAN_ENABLED) return null;
+  const metrics = UrlDepthMetrics.for(deps.registry);
+  const inspector =
+    overrides.inspector ??
+    (() => {
+      const rulesDir = rulesDirOf(config);
+      const bundle = bundleIdOf(rulesDir);
+      return new InspectorPool({
+        size: config.URL_DOWNLOAD_INSPECTOR_POOL_SIZE,
+        maxJobs: config.ATTACHMENT_INSPECTOR_MAX_JOBS,
+        heapMb: config.ATTACHMENT_INSPECTOR_HEAP_MB,
+        rlimits: config.URL_DOWNLOAD_INSPECTOR_RLIMITS,
+        tmpDir: config.ATTACHMENT_INSPECTOR_TMPDIR,
+        wallTimeoutMs: config.ATTACHMENT_INSPECT_TIMEOUT_MS,
+        cpuSeconds: config.ATTACHMENT_INSPECT_CPU_SECONDS,
+        maxRssMb: config.ATTACHMENT_INSPECT_MAX_RSS_MB,
+        rulesDir,
+        yaraTimeoutMs: config.ATTACHMENT_YARA_TIMEOUT_MS,
+        expectedBundleId: bundle.bundleId,
+        selftest: config.EG_INSPECTOR_SELFTEST,
+        nodeEnv: config.NODE_ENV,
+        maxWaiting: Math.max(1, config.SCAN_URL_CONCURRENCY * config.URL_DOWNLOAD_MAX_PER_MESSAGE),
+        owner: {
+          component: 'url-download-inspector',
+          rlimitsKey: 'URL_DOWNLOAD_INSPECTOR_RLIMITS',
+        },
+        logger,
+        onKill: (reason) => metrics.kill('download_inspector', reason),
+        onState: (state) => metrics.poolState('download_inspector', state),
+        ...overrides.poolOptions,
+      });
+    })();
+  return new DownloadScanner({
+    inspector,
+    clamd: overrides.clamd ?? createClamdClient(config),
+    intel: {
+      hashRows: (sha256s, signal) => intel.hashRows(sha256s, signal),
+      thresholds: intel.thresholds,
+      metrics: intel.metrics,
+    },
+    limits: {
+      maxPerMessage: config.URL_DOWNLOAD_MAX_PER_MESSAGE,
+      maxBytes: config.URL_DOWNLOAD_MAX_BYTES,
+      budgetMs: config.URL_DOWNLOAD_MESSAGE_BUDGET_MS,
+      inspect: inspectLimitsFromConfig(config),
+    },
+    metrics,
+    logger,
+  });
+}
+
 /** The SSRF guard of every fetcher of this worker (U8). */
 export function createGuard(config: Readonly<WorkerConfig>): SsrfGuard {
   return new SsrfGuard({
@@ -215,6 +346,12 @@ export interface UrlEngineOverrides {
   /** Replaces the QR decoder (tests) or its pool options (integration tests). */
   qrDecoder?: QrDecoder;
   qrDecoderOptions?: QrDecoderOverrides;
+  /** Step ATP-3: replaces the document extractor / download inspector / clamd, or pool options. */
+  documentExtractor?: DocumentExtractor;
+  documentExtractorOptions?: DepthPoolOverrides;
+  downloadInspector?: DownloadInspector;
+  downloadInspectorOptions?: DepthPoolOverrides;
+  downloadClamd?: DownloadClamd;
   now?: () => Date;
 }
 
@@ -340,6 +477,19 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
     ...(overrides.qrDecoder ? { decoder: overrides.qrDecoder } : {}),
     ...(overrides.qrDecoderOptions ? { decoderOptions: overrides.qrDecoderOptions } : {}),
   });
+  const documents = createDocumentScanner(deps, parts, {
+    ...(overrides.documentExtractor ? { extractor: overrides.documentExtractor } : {}),
+    ...(overrides.documentExtractorOptions
+      ? { poolOptions: overrides.documentExtractorOptions }
+      : {}),
+  });
+  const downloads = createDownloadScanner(deps, intel, {
+    ...(overrides.downloadInspector ? { inspector: overrides.downloadInspector } : {}),
+    ...(overrides.downloadInspectorOptions
+      ? { poolOptions: overrides.downloadInspectorOptions }
+      : {}),
+    ...(overrides.downloadClamd ? { clamd: overrides.downloadClamd } : {}),
+  });
   return new UrlEngine({
     store,
     parts,
@@ -390,6 +540,9 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
     metrics,
     intelMetrics: intel.metrics,
     qr,
+    heuristics: config.URL_HEURISTICS_ENABLED,
+    documents,
+    downloads,
     logger,
     ...(overrides.now ? { now: overrides.now } : {}),
   });

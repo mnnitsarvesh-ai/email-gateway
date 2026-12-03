@@ -39,11 +39,17 @@ export interface DlpExtractor {
 export function extractorDescriptor(options: {
   logger: Logger;
   maxTextChars: number;
+  /**
+   * Another owner of the same child (step ATP-3 SA6: the url engine's `url-document-extractor`,
+   * `URL_DOCUMENT_EXTRACTOR_RLIMITS`); default the DLP engine's.
+   */
+  owner?: { component: string; rlimitsKey: string };
 }): ChildDescriptor<DlpExtraction> {
-  const logger = options.logger.child({ component: 'dlp-extractor' });
+  const component = options.owner?.component ?? 'dlp-extractor';
+  const logger = options.logger.child({ component });
   return {
-    component: 'dlp-extractor',
-    rlimitsKey: 'DLP_EXTRACTOR_RLIMITS',
+    component,
+    rlimitsKey: options.owner?.rlimitsKey ?? 'DLP_EXTRACTOR_RLIMITS',
     entry: childEntryNextTo(__dirname, __filename),
     args: [],
     readRoots: [],
@@ -64,10 +70,19 @@ export function extractorDescriptor(options: {
 
 /** The DLP extractor pool: a second instance of the generalized 4.2 child pool. */
 export class DlpExtractorPool extends ChildPool<DlpExtraction> implements DlpExtractor {
-  constructor(options: ChildPoolOptions & { maxTextChars: number }) {
+  constructor(
+    options: ChildPoolOptions & {
+      maxTextChars: number;
+      owner?: { component: string; rlimitsKey: string };
+    },
+  ) {
     super(
       options,
-      extractorDescriptor({ logger: options.logger, maxTextChars: options.maxTextChars }),
+      extractorDescriptor({
+        logger: options.logger,
+        maxTextChars: options.maxTextChars,
+        ...(options.owner ? { owner: options.owner } : {}),
+      }),
     );
   }
 

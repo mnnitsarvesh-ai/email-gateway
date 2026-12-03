@@ -10,8 +10,14 @@ import {
   sheetTable,
   wordPartText,
 } from './office';
-import { extractPdfText, loadPdfjs } from './pdf';
-import { ExtractionSession, extractAttachment, formatOf, textFormat } from './session';
+import { extractPdfText, LinkCollector, loadPdfjs } from './pdf';
+import {
+  ExtractionSession,
+  extractAttachment,
+  externalHyperlinks,
+  formatOf,
+  textFormat,
+} from './session';
 import { capText, csvDelimiter, decodeText, delimitedToTable } from './text';
 import { XmlParseError, decodeEntities, tokenizeXml, type XmlHandler } from './xml';
 
@@ -385,5 +391,61 @@ describe('extraction session', () => {
       format: 'pdf',
       segments: [{ text: 'A synthetic PDF attachment' }],
     });
+  });
+});
+
+describe('link collection (step ATP-3 SA6)', () => {
+  const links = [
+    'https://pdf-link.example.test/pay?invoice=1',
+    'http://second.example.test/',
+    `https://long.example.test/${'a'.repeat(2100)}`,
+  ];
+
+  it('reads PDF /URI link annotations only with the hint, also without a text layer', async () => {
+    const pdf = buildPdf([['A synthetic PDF with a link annotation']], { links });
+    const hint = { declaredContentType: 'application/pdf', filenameExt: 'pdf' };
+    const plain = await extractAttachment(pdf, 'pdf', hint);
+    expect(plain.links).toBeUndefined();
+    const withLinks = await extractAttachment(pdf, 'pdf', { ...hint, links: true });
+    expect(withLinks).toMatchObject({ extractorVersion: 'dlp-extract/1', status: 'extracted' });
+    // The 2 100-character link is dropped (never cut).
+    expect(withLinks.links).toEqual(links.slice(0, 2));
+    // Segments are unchanged by the hint.
+    expect(withLinks.segments).toEqual(plain.segments);
+    const imageOnly = await extractAttachment(
+      buildPdf([[]], { imageOnly: true, links: ['https://scan.example.test/x'] }),
+      'pdf',
+      { ...hint, links: true },
+    );
+    expect(imageOnly).toMatchObject({ status: 'not_extracted', reasons: ['no_text_layer'] });
+    expect(imageOnly.links).toEqual(['https://scan.example.test/x']);
+  });
+
+  it('reads external OOXML hyperlink relationships, not internal ones', async () => {
+    const docx = await buildDocx({
+      body: ['Body text with a link'],
+      hyperlinks: ['https://docx-link.example.test/a?b=1&c=2', 'mailto:x@example.test'],
+    });
+    const fixture = { bytes: docx, filenameExt: 'docx', declaredContentType: null };
+    expect((await extractFixture(fixture)).links).toBeUndefined();
+    const result = await extractFixture(fixture, undefined, { links: true });
+    expect(result.links).toEqual([
+      'https://docx-link.example.test/a?b=1&c=2',
+      'mailto:x@example.test',
+    ]);
+    expect(result.segments).toMatchObject([{ path: 'attachment', text: 'Body text with a link' }]);
+  });
+
+  it('bounds the links (200, unique) and parses relationship attributes', () => {
+    expect(
+      externalHyperlinks(
+        `<Relationships><Relationship Target='https://a.test/&amp;x' TargetMode='External' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Id='r'/><Relationship Type="x/image" Target="https://img.test/" TargetMode="External"/><Relationship Type="http://x/hyperlink" Target="https://b.test/"/></Relationships>`,
+      ),
+    ).toEqual(['https://a.test/&x']);
+    const collector = new LinkCollector(200, 2048);
+    for (let i = 0; i < 250; i += 1) collector.add(`https://h${String(i % 220)}.test/`);
+    collector.add(42);
+    expect(collector.links).toHaveLength(200);
+    expect(collector.truncated).toBe(true);
   });
 });

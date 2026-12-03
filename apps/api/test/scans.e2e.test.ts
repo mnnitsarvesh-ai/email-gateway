@@ -203,6 +203,13 @@ const attachmentResultRow = {
   yaraBundleId: 'yara-1-462fab6e5cc4',
   yaraMatches: [],
   archive: null,
+  // Step ATP-3 SA13: the stored static findings are shown as stored.
+  staticAnalysis: {
+    v: 1,
+    analyzerVersion: 'sandbox-static/1',
+    partial: false,
+    findings: [{ code: 'static.pe_packed', confidence: 'medium', count: 1, scope: 'attachment' }],
+  },
   knownHashSeverity: null,
   cacheResult: 'miss' as const,
   durationMs: 15,
@@ -261,6 +268,7 @@ const urlResultRow = {
   finalUrl: null,
   finalStatus: null,
   landing: null,
+  download: null,
   rewritten: true,
   fetchCache: 'miss' as const,
   durationMs: 33,
@@ -730,6 +738,19 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
                     reasonCodes: ['type.executable_disguised', 'type.denied'],
                     clamav: { signature: null, engineVersion: '1.4.6', dbVersion: 28173 },
                     yara: { bundleId: 'yara-1-462fab6e5cc4', matches: [] },
+                    staticAnalysis: {
+                      v: 1,
+                      analyzerVersion: 'sandbox-static/1',
+                      partial: false,
+                      findings: [
+                        {
+                          code: 'static.pe_packed',
+                          confidence: 'medium',
+                          count: 1,
+                          scope: 'attachment',
+                        },
+                      ],
+                    },
                     archive: null,
                     knownHash: null,
                     sandbox: {
@@ -796,6 +817,7 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
                       finalStatus: null,
                     },
                     landing: null,
+                    download: null,
                     dynamic: null,
                     rewritten: true,
                     clicks: {
@@ -814,6 +836,9 @@ describe('step 4.1 scan routes (e2e, dependencies stubbed)', () => {
                   expiresAt: '2026-12-05T08:00:04.000Z',
                 },
                 qr: null,
+                documents: null,
+                downloads: null,
+                html: null,
               },
             ],
             risk: [],

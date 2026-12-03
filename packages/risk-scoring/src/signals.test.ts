@@ -323,3 +323,95 @@ describe('step ATP-2 additive placements (QR9)', () => {
     expect(result.contributions.map((c) => c.signal)).not.toContain('qr_url_threat');
   });
 });
+
+describe('step ATP-3 additive placements (SA12)', () => {
+  it('places every new code exactly as the SA12 table', () => {
+    const expected: Array<[string, string, number, boolean, string[]]> = [
+      [
+        'attachment_static_high',
+        'attachment_risky',
+        450,
+        false,
+        ['inbound', 'internal', 'outbound'],
+      ],
+      [
+        'attachment_static_medium',
+        'attachment_risky',
+        200,
+        false,
+        ['inbound', 'internal', 'outbound'],
+      ],
+      ['url_suspicious_tld', 'url_structure', 100, true, ['inbound', 'internal', 'outbound']],
+      ['url_heuristics_combined', 'url_structure', 120, true, ['inbound', 'internal', 'outbound']],
+      ['url_executable_path', 'url_structure', 150, false, ['inbound', 'internal', 'outbound']],
+      ['html_body_password_form', 'credential', 300, false, ['inbound', 'internal']],
+      [
+        'url_download_malware',
+        'attachment_malware',
+        1000,
+        false,
+        ['inbound', 'internal', 'outbound'],
+      ],
+      [
+        'url_download_suspicious',
+        'attachment_risky',
+        350,
+        false,
+        ['inbound', 'internal', 'outbound'],
+      ],
+    ];
+    for (const [id, group, weight, trust, directions] of expected) {
+      const signal = RISK_SIGNALS.find((s) => s.id === id)!;
+      expect(signal, id).toMatchObject({ group, weight, trustReducible: trust });
+      expect([...signal.directions].sort(), id).toEqual(directions);
+    }
+    expect(signalForAssertion('attachment:static.office_dde')?.id).toBe('attachment_static_high');
+    expect(signalForAssertion('attachment:static.pdf_javascript')?.id).toBe(
+      'attachment_static_medium',
+    );
+    expect(signalForAssertion('url:url.download_executable')?.id).toBe('url_download_suspicious');
+    expect(signalForAssertion('attachment:static.analysis_partial')?.id).toBe('coverage_limits');
+    expect(signalForAssertion('url:url.document_incomplete')?.id).toBe('coverage_limits');
+    expect(signalForAssertion('url:url.download_not_scanned')?.id).toBe(
+      'coverage_reputation_unavailable',
+    );
+    for (const [engine, code] of [
+      ['attachment', 'static.embedded_urls'],
+      ['attachment', 'static.eicar_test'],
+      ['attachment', 'hash.first_seen'],
+      ['url', 'url.tld_elevated_risk'],
+      ['url', 'url.query_recipient_address'],
+      ['url', 'url.from_document'],
+      ['url', 'url.download_incomplete'],
+      ['url', 'html.script'],
+    ] as const) {
+      expect(isInformationalAssertion(engine, code), code).toBe(true);
+      expect(signalForAssertion(`${engine}:${code}`), code).toBeUndefined();
+    }
+  });
+
+  it('scores a high static finding, a malicious download and a body password form', () => {
+    const office = scoreRisk(
+      build(
+        withCodes(cleanRows(), 'attachment', 'suspicious', [
+          'static.office_dde',
+          'hash.first_seen',
+        ]),
+      ),
+      PROFILE,
+    );
+    expect(office.evidence.unmappedCodes).toEqual([]);
+    expect(office.contributions.map((c) => c.signal)).toEqual(['attachment_static_high']);
+    const download = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'malicious', ['url.download_malicious'])),
+      PROFILE,
+    );
+    expect(download.contributions.map((c) => c.signal)).toContain('url_download_malware');
+    const form = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'suspicious', ['html.password_form', 'html.script'])),
+      PROFILE,
+    );
+    expect(form.evidence.unmappedCodes).toEqual([]);
+    expect(form.contributions.map((c) => c.signal)).toEqual(['html_body_password_form']);
+  });
+});

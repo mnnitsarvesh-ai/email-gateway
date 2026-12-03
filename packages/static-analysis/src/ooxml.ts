@@ -1,4 +1,4 @@
-import { ANALYSIS_BOUNDS, type Analysis } from './analysis';
+import type { Analysis } from './analysis';
 import { hostOfAuthority } from './generic';
 import { analyzeOle } from './ole';
 import { isZip, readCentralDirectory, readEntry, ZipError, type ZipEntry } from './zip';
@@ -24,7 +24,7 @@ function attributes(tag: string): Record<string, string> {
 }
 
 function entryText(bytes: Buffer, entry: ZipEntry, analysis: Analysis): string | null {
-  const max = Math.min(MAX_XML_BYTES, ANALYSIS_BOUNDS.inflateEntryBytes);
+  const max = Math.min(MAX_XML_BYTES, analysis.bounds.inflateEntryBytes);
   if (!analysis.reserveInflate(Math.min(entry.uncompressedSize, max))) return null;
   try {
     const data = readEntry(bytes, entry, max);
@@ -70,14 +70,14 @@ export function analyzeOoxml(bytes: Buffer, analysis: Analysis): void {
     if (lower.endsWith('vbaproject.bin')) {
       if (
         !analysis.reserveInflate(
-          Math.min(entry.uncompressedSize, ANALYSIS_BOUNDS.inflateEntryBytes),
+          Math.min(entry.uncompressedSize, analysis.bounds.inflateEntryBytes),
         )
       ) {
         skipped += 1;
         continue;
       }
       try {
-        const data = readEntry(bytes, entry, ANALYSIS_BOUNDS.inflateEntryBytes);
+        const data = readEntry(bytes, entry, analysis.bounds.inflateEntryBytes);
         if (data) analyzeOle(data, analysis, true);
         else skipped += 1;
       } catch {

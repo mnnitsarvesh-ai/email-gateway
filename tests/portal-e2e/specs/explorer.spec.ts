@@ -148,6 +148,50 @@ test('search by every field; sort; Message-ID with brackets; beta twin never lis
   ).toHaveAttribute('aria-sort', 'ascending');
 });
 
+test('step ATP-3: URL and URL domain search find the message holding the link (own tenant only)', async ({
+  page,
+}) => {
+  const s = readState();
+  await signIn(page, 'alphaAnalyst', { next: '/messages' });
+  await expect(page.getByRole('heading', { level: 1, name: 'Email explorer' })).toBeVisible();
+  await expectSettled(page, '/messages');
+  // seed/details.ts: only the phish message stores URLs (message_urls); the exact URL is
+  // normalized like the URL engine (host case, default port, fragment ignored).
+  await expectListAfter(
+    page,
+    () => search(page, 'URL', 'https://LOGIN.lookalike-alpha.e2e-portal.test:443/reset?u=7#top'),
+    1,
+    'url=https://LOGIN.lookalike-alpha',
+  );
+  await expect(page).toHaveURL(/[?&]url=/);
+  await expect(page.locator('main table tbody tr').first()).toContainText(
+    'it-support@lookalike-alpha.e2e-portal.test',
+  );
+  await expect(page.locator('main')).not.toContainText(s.beta.domainName);
+  await removeChip(page, 'URL');
+  await expectRows(page, 50);
+  // A host searches its registrable domain: every seeded alpha URL is under e2e-portal.test
+  // (the phish message and the six click messages of seed/seed.ts).
+  await expectListAfter(
+    page,
+    () => search(page, 'URL domain', 'login.lookalike-alpha.e2e-portal.test'),
+    7,
+    'urlDomain=login.lookalike-alpha',
+  );
+  await expect(page.locator('main')).not.toContainText(s.beta.domainName);
+  await expect(page).toHaveURL(/[?&]urlDomain=/);
+  await removeChip(page, 'URL domain');
+  // Not a link: refused in the field, no request.
+  await chooseField(page, 'URL');
+  const input = page.getByRole('searchbox', { name: 'Search by URL' });
+  await input.fill('lookalike-alpha.e2e-portal.test/reset');
+  await input.press('Enter');
+  await expect(
+    page.getByText('Enter a complete link starting with http:// or https://.'),
+  ).toBeVisible();
+  await expectNoSeriousA11yViolations(page, '/messages (URL search)');
+});
+
 test('every filter returns exactly the seeded rows of a custom time window', async ({ page }) => {
   const w = windowOf();
   await signIn(page, 'alphaAnalyst', { next: '/messages' });

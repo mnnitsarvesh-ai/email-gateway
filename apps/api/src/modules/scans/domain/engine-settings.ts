@@ -282,6 +282,11 @@ function urlDefinition(
           scanTimeFetch: platform.scanTimeFetch,
           rewrite: { ...platform.rewrite, directions: [...platform.rewrite.directions] },
           dynamicInspection: platform.dynamicInspection,
+          tldList: {
+            version: platform.tldList?.version ?? 'none',
+            high: [...(platform.tldList?.high ?? [])],
+            elevated: [...(platform.tldList?.elevated ?? [])],
+          },
         },
         bounds: {
           allowedDomains: { ...bounds.allowedDomains },
@@ -300,6 +305,10 @@ function urlDefinition(
             unknown: [...bounds.click.unknown],
           },
           dynamicInspection: [...bounds.dynamicInspection],
+          suspiciousTlds: {
+            add: { ...bounds.suspiciousTlds.add },
+            remove: { ...bounds.suspiciousTlds.remove },
+          },
         },
         override: override as Extract<EngineSettingsView, { engine: 'url' }>['override'],
         effective: {
@@ -314,6 +323,10 @@ function urlDefinition(
           },
           click: { ...effective.click },
           dynamicInspection: effective.dynamicInspection,
+          suspiciousTlds: {
+            high: [...effective.suspiciousTlds.high],
+            elevated: [...effective.suspiciousTlds.elevated],
+          },
         },
         overrideApplied: override !== null && resolution.ok,
         violations: resolution.ok ? [] : resolution.violations,

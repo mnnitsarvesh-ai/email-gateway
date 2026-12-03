@@ -1,5 +1,6 @@
 import { parse, type DefaultTreeAdapterTypes } from 'parse5';
 import { hasInnerControlChars, trimC0Space } from '../normalize/text';
+import { htmlStructureOf } from './html-structure';
 import {
   DEFAULT_EXTRACTION_LIMITS,
   type ExtractionFlag,
@@ -207,6 +208,7 @@ function resolve(value: string, base: string | null): string | null {
 export function extractFromHtml(
   html: string,
   limits: ExtractionLimits = DEFAULT_EXTRACTION_LIMITS,
+  options: { structure?: boolean } = {},
 ): PartExtraction {
   const document = parse(html, { sourceCodeLocationInfo: true });
   const occurrences: UrlOccurrence[] = [];
@@ -306,7 +308,10 @@ export function extractFromHtml(
     }
   }
   if (limitHit) count('limit.url_count');
-  return { occurrences, messageCodes, limitHit };
+  // Step ATP-3 SA9: the structure counts of a body part, over the same parsed tree.
+  return options.structure
+    ? { occurrences, messageCodes, limitHit, htmlStructure: htmlStructureOf(document) }
+    : { occurrences, messageCodes, limitHit };
 }
 
 /** The first `<meta http-equiv=refresh>` URL of a document (redirect hops, U8), or null. */

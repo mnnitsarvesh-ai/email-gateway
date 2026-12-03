@@ -1,5 +1,13 @@
 import { z } from 'zod';
 import type { SettingsViolation } from './settings';
+import {
+  ATTACHMENT_STATIC_CODES,
+  ATTACHMENT_VERDICTS,
+  CLAMAV_SIGNATURE_PATTERN,
+  KNOWN_HASH_SEVERITIES,
+  YARA_RULE_PATTERN,
+} from './attachment';
+import { fileType, fileTypeFamilySchema, fileTypeIdSchema } from './file-types';
 import { TI_GATES, TI_SCOPES, TI_TRUST_TIERS } from './threat-intel';
 
 /**
@@ -17,9 +25,12 @@ import { TI_GATES, TI_SCOPES, TI_TRUST_TIERS } from './threat-intel';
  * Mapping version of the URL verdict map (U10; step ATP-1 TI6, ADR-0109: `url-map/2` gates
  * local-feed answers by source trust and confidence and adds the tenant-indicator codes). Step
  * ATP-2 (QR8, ADR-0113) adds `url.from_qr`, `qr.decode_incomplete` and `qr.url_threat`
- * additively without a version bump: no existing input maps differently.
+ * additively without a version bump: no existing input maps differently. Step ATP-3 (SA12,
+ * ADR-0114) moves to `url-map/3`: the suspicious-TLD and path/query heuristics (SA7, SA8), the
+ * HTML-body structure codes (SA9) and the download codes (SA10) change the verdict of inputs that
+ * existed before (e.g. a `.zip` host or a `…/setup.exe` link).
  */
-export const URL_MAPPING_VERSION = 'url-map/2';
+export const URL_MAPPING_VERSION = 'url-map/3';
 
 /** Verdict of one URL (U10): `malicious > suspicious > unknown > clean` (Prisma `UrlVerdict`). */
 export const URL_VERDICTS = ['clean', 'suspicious', 'malicious', 'unknown'] as const;
@@ -59,6 +70,8 @@ export const URL_REASON_CODES = [
   'url.dynamic_phishing',
   // M6 (url-map/2, TI6): tenant indicator of severity high/critical.
   'url.tenant_indicator_malicious',
+  // M7 (url-map/3, ATP-3 SA10): the downloaded file is malicious (content or known hash).
+  'url.download_malicious',
   // S1: lookalikes (U7 L1, L2, L3, L4, tenant L5).
   'url.lookalike_homoglyph',
   'url.lookalike_edit_distance',
@@ -94,6 +107,13 @@ export const URL_REASON_CODES = [
   'url.dynamic_cross_origin_form',
   // S10 (url-map/2, TI6): tenant indicator of severity low/medium.
   'url.tenant_indicator_suspicious',
+  // S11 (url-map/3, ATP-3 SA7/SA8): high-risk TLD, link to an executable, combined heuristics.
+  'url.tld_high_risk',
+  'url.path_executable_file',
+  'url.heuristics_combined',
+  // S12 (url-map/3, ATP-3 SA10): the downloaded file is suspicious or executable.
+  'url.download_suspicious',
+  'url.download_executable',
   // U1: fetch attempted and not completed; required fetch not performed.
   'url.fetch_timeout',
   'url.fetch_dns_error',
@@ -107,6 +127,8 @@ export const URL_REASON_CODES = [
   'url.reputation_unavailable',
   // U3 (click time): dynamic inspection failed.
   'url.dynamic_failed',
+  // U4 (url-map/3, ATP-3 SA10): a fetched download could not be scanned (never clean by error).
+  'url.download_not_scanned',
   // R: informational.
   'url.shortened',
   'url.redirected',
@@ -123,6 +145,15 @@ export const URL_REASON_CODES = [
   'url.intel_low_confidence',
   // R-QR (ATP-2 QR8, additive): the URL was decoded from a QR code in an image.
   'url.from_qr',
+  // R (url-map/3, ATP-3 SA6–SA10): heuristics below the combination, document source, truncated
+  // download.
+  'url.tld_elevated_risk',
+  'url.path_credential_keywords',
+  'url.query_redirect_param',
+  'url.query_recipient_address',
+  'url.encoded_payload',
+  'url.from_document',
+  'url.download_incomplete',
   // C1: clean.
   'clean.no_findings',
   // Engine level: U0 (no URLs), E1 (incomplete content), message codes (U4), invalid IDN (U5).
@@ -136,6 +167,14 @@ export const URL_REASON_CODES = [
   // ATP-2 QR8 (additive): an image was not fully decoded; a QR-sourced URL is suspicious/malicious.
   'qr.decode_incomplete',
   'qr.url_threat',
+  // ATP-3 SA9 (url-map/3): HTML-body structure; `html.password_form` raises suspicious.
+  'html.password_form',
+  'html.external_form',
+  'html.hidden_text',
+  'html.image_only',
+  'html.script',
+  // ATP-3 SA6: a PDF/Office attachment's URL extraction was not complete (coverage).
+  'url.document_incomplete',
 ] as const;
 export type UrlReasonCode = (typeof URL_REASON_CODES)[number];
 export const urlReasonCodeSchema = z.enum(URL_REASON_CODES);
@@ -145,7 +184,8 @@ export const isUrlReasonCode = (value: string): value is UrlReasonCode =>
 
 /**
  * Codes that describe the engine's result as a whole, never one URL (U0, E1, U4 message codes,
- * U5 `url.invalid`, ATP-2 QR8 `qr.decode_incomplete` / `qr.url_threat`).
+ * U5 `url.invalid`, ATP-2 QR8 `qr.decode_incomplete` / `qr.url_threat`, ATP-3 SA9 `html.*`
+ * and SA6 `url.document_incomplete`).
  */
 export const URL_ENGINE_LEVEL_CODES = Object.freeze([
   'url.none',
@@ -157,9 +197,19 @@ export const URL_ENGINE_LEVEL_CODES = Object.freeze([
   'url.invalid',
   'qr.decode_incomplete',
   'qr.url_threat',
+  'html.password_form',
+  'html.external_form',
+  'html.hidden_text',
+  'html.image_only',
+  'html.script',
+  'url.document_incomplete',
 ] as const satisfies readonly UrlReasonCode[]);
 
-/** Informational codes (rule R): they never change a verdict. */
+/**
+ * Informational codes (rule R): they never change a verdict. Since ATP-3 also the informational
+ * engine-level HTML-structure codes (SA9; `html.password_form` raises, `url.document_incomplete`
+ * is coverage).
+ */
 export const URL_INFORMATIONAL_CODES = Object.freeze([
   'url.shortened',
   'url.redirected',
@@ -174,6 +224,17 @@ export const URL_INFORMATIONAL_CODES = Object.freeze([
   'url.fetch_skipped_limit',
   'url.intel_low_confidence',
   'url.from_qr',
+  'url.tld_elevated_risk',
+  'url.path_credential_keywords',
+  'url.query_redirect_param',
+  'url.query_recipient_address',
+  'url.encoded_payload',
+  'url.from_document',
+  'url.download_incomplete',
+  'html.external_form',
+  'html.hidden_text',
+  'html.image_only',
+  'html.script',
 ] as const satisfies readonly UrlReasonCode[]);
 
 /** Decisions of the click-service (U14; Prisma `UrlClickDecision`). */
@@ -236,6 +297,18 @@ export const URL_MAX_LISTED_DOMAINS = 500;
 export const URL_MAX_EXCLUDED_DOMAINS = 200;
 /** At most this many domains in `lookalike.extraProtectedDomains` (U13). */
 export const URL_MAX_EXTRA_PROTECTED_DOMAINS = 50;
+/** At most this many public suffixes in `suspiciousTlds.add` / `.remove` (ATP-3 SA7). */
+export const URL_MAX_SUSPICIOUS_TLDS = 50;
+/**
+ * A public suffix of a tenant TLD override (SA7): lower-case A-labels, one to three labels of
+ * 2–63 characters of `[a-z0-9-]` (`xn--` allowed), no dot at either end.
+ */
+export const URL_SUSPICIOUS_TLD_PATTERN = /^[a-z0-9-]{2,63}(\.[a-z0-9-]{2,63}){0,2}$/;
+/** Tiers of the suspicious-TLD list (SA7): `high` → suspicious, `elevated` → informational. */
+export const URL_TLD_TIERS = ['high', 'elevated'] as const;
+export type UrlTldTier = (typeof URL_TLD_TIERS)[number];
+/** A versioned TLD list id (`url-tld/<n>`). */
+export const URL_TLD_LIST_VERSION_PATTERN = /^url-tld\/[1-9][0-9]{0,3}$/;
 /**
  * Upper bound of `URL_TOKEN_MAX_EXPIRY_DAYS`: a click token must expire before its
  * `message_urls` row is dropped (6 monthly partitions are kept, i.e. at least 181 days, U12).
@@ -258,6 +331,39 @@ const unique = (values: readonly unknown[]) => new Set(values).size === values.l
 
 const domainList = (max: number) =>
   z.array(urlDomainSchema).max(max).refine(unique, { message: 'Duplicate domain' });
+
+const tldList = (max: number) =>
+  z
+    .array(
+      z
+        .string()
+        .regex(
+          URL_SUSPICIOUS_TLD_PATTERN,
+          'Expected a lower-case A-label public suffix (e.g. zip)',
+        ),
+    )
+    .max(max)
+    .refine(unique, { message: 'Duplicate suffix' });
+
+/** The platform suspicious-TLD list (SA7; `url-tld/1` lives in `@email-gateway/url-security`). */
+export const urlTldListSchema = z
+  .strictObject({
+    version: z.string().regex(URL_TLD_LIST_VERSION_PATTERN),
+    high: tldList(500).readonly(),
+    elevated: tldList(500).readonly(),
+  })
+  .superRefine((list, ctx) => {
+    const high = new Set(list.high);
+    const both = list.elevated.filter((tld) => high.has(tld));
+    if (both.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['elevated'],
+        message: `A suffix cannot be in both tiers: ${both.join(', ')}`,
+      });
+    }
+  });
+export type UrlTldList = z.infer<typeof urlTldListSchema>;
 
 const directionList = z
   .array(z.enum(MESSAGE_DIRECTIONS))
@@ -285,6 +391,12 @@ export const urlPlatformSettingsSchema = z
     }),
     /** Platform switch: false = no dynamic inspection for any tenant (U15). */
     dynamicInspection: z.boolean(),
+    /**
+     * The platform suspicious-TLD list (ATP-3 SA7), passed by the services that resolve TLD
+     * settings (the email-worker from `@email-gateway/url-security`). Absent: no platform tiers
+     * (tenant `add` entries still apply).
+     */
+    tldList: urlTldListSchema.optional(),
   })
   .superRefine((s, ctx) => {
     if (s.rewrite.defaultExpiryDays > s.rewrite.maxExpiryDays) {
@@ -402,8 +514,26 @@ export const urlTenantSettingsSchema = z
       })
       .optional(),
     dynamicInspection: z.boolean().optional(),
+    /** ATP-3 SA7: suffixes added to the `high` tier and suffixes removed from both tiers. */
+    suspiciousTlds: z
+      .strictObject({
+        add: tldList(URL_MAX_SUSPICIOUS_TLDS).optional(),
+        remove: tldList(URL_MAX_SUSPICIOUS_TLDS).optional(),
+      })
+      .optional(),
   })
   .superRefine((s, ctx) => {
+    if (s.suspiciousTlds?.add && s.suspiciousTlds.remove) {
+      const added = new Set(s.suspiciousTlds.add);
+      const both = s.suspiciousTlds.remove.filter((tld) => added.has(tld));
+      if (both.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['suspiciousTlds', 'remove'],
+          message: `A suffix cannot be both added and removed: ${both.join(', ')}`,
+        });
+      }
+    }
     if (s.allowedDomains && s.blockedDomains) {
       const allowed = new Set(s.allowedDomains);
       const both = s.blockedDomains.filter((domain) => allowed.has(domain));
@@ -442,6 +572,11 @@ export interface UrlEffectiveSettings {
     allowContinue: boolean;
   };
   dynamicInspection: boolean;
+  /**
+   * Effective suspicious TLDs (ATP-3 SA7), sorted: `high = (platform.high ∪ add) − remove`,
+   * `elevated = platform.elevated − add − remove`.
+   */
+  suspiciousTlds: { high: string[]; elevated: string[] };
 }
 
 /** Defaults of the tenant-only settings (no platform key, U13). */
@@ -478,6 +613,8 @@ export interface UrlSettingsBounds {
   };
   /** `[false]` when the platform disabled dynamic inspection, else `[false, true]`. */
   dynamicInspection: readonly boolean[];
+  /** ATP-3 SA7: tenant TLD overrides (lower-case A-label public suffixes). */
+  suspiciousTlds: { add: { maxItems: number }; remove: { maxItems: number } };
 }
 
 /** The values a tenant may choose given the platform settings. */
@@ -498,7 +635,24 @@ export function urlSettingsBounds(platform: UrlPlatformSettings): UrlSettingsBou
     },
     click: { suspicious: CLICK_SUSPICIOUS_ACTIONS, unknown: CLICK_UNKNOWN_ACTIONS },
     dynamicInspection: platform.dynamicInspection ? [false, true] : [false],
+    suspiciousTlds: {
+      add: { maxItems: URL_MAX_SUSPICIOUS_TLDS },
+      remove: { maxItems: URL_MAX_SUSPICIOUS_TLDS },
+    },
   };
+}
+
+/** Effective TLD tiers (SA7): sorted, deterministic (the settings version hashes them). */
+export function effectiveSuspiciousTlds(
+  list: UrlTldList | undefined,
+  override?: { add?: readonly string[]; remove?: readonly string[] },
+): { high: string[]; elevated: string[] } {
+  const add = new Set(override?.add ?? []);
+  const remove = new Set(override?.remove ?? []);
+  const high = new Set([...(list?.high ?? []), ...add]);
+  for (const tld of remove) high.delete(tld);
+  const elevated = (list?.elevated ?? []).filter((tld) => !add.has(tld) && !remove.has(tld));
+  return { high: [...high].sort(), elevated: [...new Set(elevated)].sort() };
 }
 
 const inDirectionOrder = (values: Iterable<MessageDirection>): MessageDirection[] => {
@@ -521,6 +675,7 @@ const platformEffective = (platform: UrlPlatformSettings): UrlEffectiveSettings 
   },
   click: { ...URL_TENANT_DEFAULTS.click },
   dynamicInspection: platform.dynamicInspection,
+  suspiciousTlds: effectiveSuspiciousTlds(platform.tldList),
 });
 
 const hasDefinedValue = (value: unknown): boolean => {
@@ -639,6 +794,7 @@ export function resolveUrlSettings(
         allowContinue: tenant.click?.allowContinue ?? base.click.allowContinue,
       },
       dynamicInspection: tenant.dynamicInspection ?? base.dynamicInspection,
+      suspiciousTlds: effectiveSuspiciousTlds(platform.tldList, tenant.suspiciousTlds),
     },
   };
 }
@@ -669,6 +825,8 @@ export const URL_SOURCES = [
   'attachment',
   // ATP-2 QR7: decoded from a QR code in an image part or an HTML `data:` image.
   'qr',
+  // ATP-3 SA6: text or links of a PDF/Office attachment (never rewritten).
+  'document',
 ] as const;
 export type UrlSource = (typeof URL_SOURCES)[number];
 
@@ -842,6 +1000,69 @@ export const urlDynamicResultSchema = z.strictObject({
   signals: urlDynamicSignalsSchema.nullable(),
 });
 
+/** At most this many YARA rule names per download (SA10). */
+export const URL_DOWNLOAD_MAX_YARA_RULES = 8;
+/** At most this many static codes per download (SA10). */
+export const URL_DOWNLOAD_MAX_STATIC_CODES = 16;
+/** A media-type token of a download (`type/subtype`, no parameters), ≤ 64 characters. */
+export const URL_DOWNLOAD_CONTENT_TYPE_PATTERN =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,30}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,31}$/;
+
+/**
+ * The scan of a file served by a scanned link (ATP-3 SA10), stored in
+ * `url_scan_results.download` (migration 50). Hash, size, type, signature/rule names, the
+ * known-hash gate and static codes only: the bytes are never stored, cached, logged or executed.
+ * `sha256` is null for a truncated download (only the prefix was scanned; no hash lookup).
+ */
+export const urlDownloadResultSchema = z
+  .strictObject({
+    v: z.literal(1),
+    sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
+    sizeBytes: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    contentType: z.string().max(64).regex(URL_DOWNLOAD_CONTENT_TYPE_PATTERN).nullable(),
+    detectedType: fileTypeIdSchema.nullable(),
+    typeFamily: fileTypeFamilySchema.nullable(),
+    clamavSignature: z.string().regex(CLAMAV_SIGNATURE_PATTERN).nullable(),
+    yaraRules: z
+      .array(z.string().regex(YARA_RULE_PATTERN))
+      .max(URL_DOWNLOAD_MAX_YARA_RULES)
+      .refine(unique, { message: 'Duplicate rule' }),
+    knownHash: z
+      .strictObject({ gate: z.enum(TI_GATES), severity: z.enum(KNOWN_HASH_SEVERITIES) })
+      .nullable(),
+    staticCodes: z
+      .array(z.enum(ATTACHMENT_STATIC_CODES))
+      .max(URL_DOWNLOAD_MAX_STATIC_CODES)
+      .refine(unique, { message: 'Duplicate code' }),
+    /** The content verdict of the file (attachment verdict scale); `unknown` when not scanned. */
+    verdict: z.enum(ATTACHMENT_VERDICTS),
+  })
+  .superRefine((download, ctx) => {
+    if (download.truncated && download.sha256 !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sha256'],
+        message: 'A truncated download has no hash',
+      });
+    }
+    if (
+      (download.detectedType === null) !== (download.typeFamily === null) ||
+      (download.detectedType !== null &&
+        fileType(download.detectedType).family !== download.typeFamily)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['typeFamily'],
+        message: 'typeFamily must be the family of detectedType',
+      });
+    }
+  });
+export type UrlDownloadResult = z.infer<typeof urlDownloadResultSchema>;
+
 /**
  * One URL's normalized result (U16 without `clicks`): the shape of a `message_urls` row joined
  * with its `url_scan_results` row of the round (and the latest dynamic inspection). Strict, so no
@@ -866,6 +1087,11 @@ export const urlResultSchema = z
     fetch: urlFetchResultSchema.nullable(),
     landing: urlLandingSchema.nullable(),
     dynamic: urlDynamicResultSchema.nullable(),
+    /**
+     * The scanned download of the final response (ATP-3 SA10): null when nothing was downloaded,
+     * absent on results stored before ATP-3.
+     */
+    download: urlDownloadResultSchema.nullable().optional(),
     rewritten: z.boolean(),
   })
   .superRefine((result, ctx) => {
@@ -925,3 +1151,54 @@ export const urlResultSchema = z
     }
   });
 export type UrlResult = z.infer<typeof urlResultSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Engine evidence summaries (step ATP-3 SA6, SA9, SA10; `scan_engine_results.evidence`)
+// ---------------------------------------------------------------------------------------------
+
+/** Counts of the ATP-3 evidence summaries are capped at this value. */
+export const URL_EVIDENCE_MAX_COUNT = 1_000_000;
+const evidenceCount = z.number().int().min(0).max(URL_EVIDENCE_MAX_COUNT);
+
+/**
+ * URLs from PDF/Office attachments (SA6), `evidence.documents`: attachments considered, extracted
+ * completely, incomplete (limit, encrypted, crash, unavailable pool), URLs taken and links read
+ * (PDF link annotations, OOXML external hyperlinks). Counts only.
+ */
+export const urlDocumentsEvidenceSchema = z.strictObject({
+  v: z.literal(1),
+  enabled: z.boolean(),
+  attachments: evidenceCount,
+  extracted: evidenceCount,
+  incomplete: evidenceCount,
+  urls: evidenceCount,
+  links: evidenceCount,
+});
+export type UrlDocumentsEvidence = z.infer<typeof urlDocumentsEvidenceSchema>;
+
+/** Download scanning (SA10), `evidence.downloads`. Counts only. */
+export const urlDownloadsEvidenceSchema = z.strictObject({
+  v: z.literal(1),
+  enabled: z.boolean(),
+  scanned: evidenceCount,
+  malicious: evidenceCount,
+  suspicious: evidenceCount,
+  incomplete: evidenceCount,
+  notScanned: evidenceCount,
+  /** Non-HTML final responses beyond `URL_DOWNLOAD_MAX_PER_MESSAGE`. */
+  skipped: evidenceCount,
+});
+export type UrlDownloadsEvidence = z.infer<typeof urlDownloadsEvidenceSchema>;
+
+/** HTML-body structure (SA9), `evidence.html`: counts of the body HTML parts, capped. */
+export const htmlStructureEvidenceSchema = z.strictObject({
+  v: z.literal(1),
+  forms: evidenceCount,
+  passwordInputs: evidenceCount,
+  externalForms: evidenceCount,
+  hiddenTextBlocks: evidenceCount,
+  scripts: evidenceCount,
+  remoteImages: evidenceCount,
+  textChars: evidenceCount,
+});
+export type HtmlStructureEvidence = z.infer<typeof htmlStructureEvidenceSchema>;

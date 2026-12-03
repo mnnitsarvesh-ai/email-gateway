@@ -37,6 +37,9 @@ export const MESSAGE_INDEXES = {
   recipientDomain: 'email_recipients_org_address_domain_received_idx',
   deliveryStatus: 'email_deliveries_org_status_received_message_idx',
   quarantineStatus: 'quarantine_messages_org_status_received_message_idx',
+  // Step ATP-3 SA13 (step 4.3 indexes, no new one).
+  urlSha256: 'message_urls_organization_id_url_sha256_idx',
+  urlDomain: 'message_urls_organization_id_registrable_domain_idx',
 } as const;
 
 const forceIndex = (name: string) => Prisma.raw(`FORCE INDEX (${name})`);
@@ -80,7 +83,7 @@ export const MESSAGES_DRIVERS: Readonly<
 /** The drivers read from another table's index, grouped by message. */
 export type ForeignDriver = Extract<
   FilterDriver,
-  'recipientDomain' | 'deliveryStatus' | 'quarantineStatus'
+  'recipientDomain' | 'deliveryStatus' | 'quarantineStatus' | 'url' | 'urlDomain'
 >;
 
 /** Table, index, key, time and message columns of each foreign driver (code constants). */
@@ -109,6 +112,23 @@ export const FOREIGN_DRIVERS: Readonly<
     index: MESSAGE_INDEXES.quarantineStatus,
     key: 't.status',
     time: 't.message_received_at',
+    message: 't.message_id',
+  },
+  // Step ATP-3 SA13: the URLs of a message (`message_urls`, one row per distinct URL). These
+  // indexes do not hold `received_at` in key order: the matches of the key within the window
+  // (partition pruned) are sorted; the scan budget bounds a budgeted page.
+  url: {
+    table: 'message_urls',
+    index: MESSAGE_INDEXES.urlSha256,
+    key: 't.url_sha256',
+    time: 't.received_at',
+    message: 't.message_id',
+  },
+  urlDomain: {
+    table: 'message_urls',
+    index: MESSAGE_INDEXES.urlDomain,
+    key: 't.registrable_domain',
+    time: 't.received_at',
     message: 't.message_id',
   },
 });
@@ -146,6 +166,10 @@ export interface ResolvedResiduals {
   recipientDomain?: string;
   deliveryStatus?: string;
   quarantineStatus?: string;
+  /** Step ATP-3 SA13: `message_urls.url_sha256` of the normalized URL. */
+  url?: string;
+  /** Step ATP-3 SA13: `message_urls.registrable_domain`. */
+  urlDomain?: string;
 }
 
 /** The residual predicates on `email_messages m`; columns from code constants, values bound. */
@@ -205,6 +229,18 @@ export function residualSql(organizationId: bigint, r: ResolvedResiduals): Prism
     parts.push(Prisma.sql`EXISTS (SELECT 1 FROM quarantine_messages q
       WHERE q.organization_id = ${organizationId} AND q.message_id = m.id
         AND q.message_received_at = m.received_at AND q.status = ${r.quarantineStatus})`);
+  }
+  // Step ATP-3 SA13: the message's URLs (unique keys (message_id, url_sha256, received_at) and
+  // (message_id, url_seq, received_at)).
+  if (r.url !== undefined) {
+    parts.push(Prisma.sql`EXISTS (SELECT 1 FROM message_urls u
+      WHERE u.organization_id = ${organizationId} AND u.message_id = m.id
+        AND u.received_at = m.received_at AND u.url_sha256 = ${r.url})`);
+  }
+  if (r.urlDomain !== undefined) {
+    parts.push(Prisma.sql`EXISTS (SELECT 1 FROM message_urls u
+      WHERE u.organization_id = ${organizationId} AND u.message_id = m.id
+        AND u.received_at = m.received_at AND u.registrable_domain = ${r.urlDomain})`);
   }
   return parts;
 }

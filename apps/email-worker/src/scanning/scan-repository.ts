@@ -1001,6 +1001,8 @@ export class ScanRepository implements ScanStore {
           finalHost: r.finalHost,
           finalStatus: r.finalStatus,
           ...(r.landing ? { landing: json(r.landing) } : {}),
+          // Step ATP-3 SA10 (migration 50): the download summary, never the bytes.
+          ...(r.download ? { download: json(r.download) } : {}),
           rewritten: r.rewritten,
           dynamicRequested: r.dynamicRequested,
           fetchCache: r.fetchCache,
@@ -1142,6 +1144,8 @@ export class ScanRepository implements ScanStore {
         yaraBundleId: result.yara?.bundleId ?? null,
         ...(result.yara ? { yaraMatches: json(result.yara.matches) } : {}),
         ...(result.archive ? { archive: json(result.archive) } : {}),
+        // Step ATP-3 SA3 (migration 50): codes, confidences, counts, index paths only.
+        ...(result.staticAnalysis ? { staticAnalysis: json(result.staticAnalysis) } : {}),
         knownHashSeverity: result.knownHash?.severity ?? null,
         cacheResult: result.cache,
         contentVersion,

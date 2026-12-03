@@ -49,7 +49,7 @@ export const ScanSettingsPutSchema = z.strictObject({
         'maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, ' +
         'lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, ' +
         'excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, ' +
-        'allowContinue}, dynamicInspection; bec: suspiciousScore, maliciousScore, ' +
+        'allowContinue}, dynamicInspection, suspiciousTlds.{add, remove}; bec: suspiciousScore, maliciousScore, ' +
         'freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, ' +
         'llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, ' +
         'disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled ' +
@@ -193,6 +193,8 @@ export const AttachmentSettingsViewSchema = z.object({
 
 const Domain = z.string().describe('Lower-case ASCII domain or host (A-labels after IDNA)');
 const DomainList = z.array(Domain);
+/** Lower-case A-label public suffixes (`zip`, `co.uk`, `xn--…`). */
+const TldList = z.array(z.string());
 const MaxItems = z.object({ maxItems: z.number().int() });
 const FetchMode = z.enum(SCAN_TIME_FETCH_MODES);
 const Direction = z.enum(MESSAGE_DIRECTIONS);
@@ -211,6 +213,15 @@ export const UrlPlatformSettingsDoc = z.object({
     dkimSignedPolicy: DkimPolicy,
   }),
   dynamicInspection: z.boolean().describe('Platform switch of the isolated browser inspection'),
+  tldList: z
+    .object({
+      version: z.string().describe('Versioned platform list id (url-tld/1)'),
+      high: TldList.describe('→ url.tld_high_risk (suspicious)'),
+      elevated: TldList.describe(
+        '→ url.tld_elevated_risk (informational; suspicious only with another heuristic)',
+      ),
+    })
+    .describe('The platform suspicious-TLD list (read-only; step ATP-3 SA7)'),
 });
 
 export const UrlOverrideDoc = z.object({
@@ -243,6 +254,16 @@ export const UrlOverrideDoc = z.object({
     .optional()
     .describe('Time-of-click policy (clean is always allowed, malicious always blocked)'),
   dynamicInspection: z.boolean().optional(),
+  suspiciousTlds: z
+    .object({
+      add: TldList.optional().describe('Public suffixes treated as high risk (≤ 50)'),
+      remove: TldList.optional().describe('Public suffixes never flagged (≤ 50)'),
+    })
+    .optional()
+    .describe(
+      'Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix ' +
+        'may not be in both lists)',
+    ),
 });
 
 export const UrlEffectiveSettingsDoc = z.object({
@@ -264,6 +285,12 @@ export const UrlEffectiveSettingsDoc = z.object({
     allowContinue: z.boolean(),
   }),
   dynamicInspection: z.boolean(),
+  suspiciousTlds: z
+    .object({
+      high: TldList.describe('(platform high ∪ add) − remove'),
+      elevated: TldList.describe('platform elevated − add − remove'),
+    })
+    .describe('The effective suspicious-TLD tiers'),
 });
 
 export const UrlBoundsDoc = z.object({
@@ -285,6 +312,7 @@ export const UrlBoundsDoc = z.object({
   dynamicInspection: z
     .array(z.boolean())
     .describe('[false] when the platform disabled dynamic inspection'),
+  suspiciousTlds: z.object({ add: MaxItems, remove: MaxItems }),
 });
 
 export const UrlSettingsViewSchema = z.object({

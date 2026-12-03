@@ -45,6 +45,7 @@ import {
   urlPlatformSettingsFromEnv,
 } from '@email-gateway/security-contracts';
 import { isPlatformDefaultId, POLICY_PLATFORM_DEFAULTS } from '@email-gateway/policy-dsl';
+import { URL_TLD_LIST } from '@email-gateway/url-security';
 import { validateQuarantinePlatformBounds } from '@email-gateway/quarantine';
 import { isPlatformProfileId, RISK_PLATFORM_PROFILE_IDS } from '@email-gateway/risk-scoring';
 import { isIP } from 'node:net';
@@ -541,9 +542,13 @@ type UrlConfigKeys = Partial<
   Record<(typeof URL_PLATFORM_ENV_KEYS)[keyof typeof URL_PLATFORM_ENV_KEYS], string>
 >;
 
-/** The validated URL platform settings of the api config (U13). */
+/**
+ * The validated URL platform settings of the api config (U13), with the platform suspicious-TLD
+ * list `url-tld/1` (step ATP-3 SA7) that the email-worker applies, so the settings view shows the
+ * same effective tiers.
+ */
 export function urlPlatformSettingsOf(cfg: UrlConfigKeys): UrlPlatformSettings {
-  return urlPlatformSettingsFromEnv(cfg);
+  return { ...urlPlatformSettingsFromEnv(cfg), tldList: URL_TLD_LIST };
 }
 
 function validateUrlConfig(cfg: UrlConfigKeys, ctx: z.RefinementCtx): void {

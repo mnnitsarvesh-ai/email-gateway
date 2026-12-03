@@ -384,6 +384,53 @@ describe('Settings: scanning', () => {
     expect(await within(card).findByText('Must be at most 60 for your plan')).toBeInTheDocument();
   });
 
+  it('step ATP-3: shows the platform suspicious-TLD list and saves the tenant add/remove lists', async () => {
+    let body: unknown = null;
+    mockApi({
+      ScanSettingsController_list_v1: () => okJson(SCAN_SETTINGS),
+      ScanSettingsController_replace_v1: ({ body: b, params }) => {
+        body = b;
+        expect(params.engine).toBe('url');
+        return okJson({ ...URL_ENGINE, version: 5, note: SCAN_SETTINGS.note });
+      },
+    });
+    const { user } = renderWithProviders(<SettingsPage />, { route: '/settings?tab=scanning' });
+    const card = await screen.findByRole('region', { name: 'URLs' });
+    const tlds = within(card).getByRole('region', { name: 'Suspicious TLDs' });
+    expect(within(tlds).getByText(/url-tld\/1/)).toBeInTheDocument();
+    expect(within(tlds).getAllByText('cf, ga, gq, ml, mov, tk, zip')).toHaveLength(2);
+    await user.click(within(card).getByRole('button', { name: 'Edit' }));
+    const form = within(card).getByRole('form', { name: 'URLs settings' });
+    await user.click(
+      within(form).getByRole('checkbox', { name: 'Override Suspicious TLDs: add as high risk' }),
+    );
+    const add = within(form).getByLabelText('Suspicious TLDs: add as high risk');
+    await user.type(add, 'Top{enter}not a suffix!');
+    await user.click(within(form).getByRole('button', { name: 'Save override' }));
+    expect(
+      await within(form).findByText(
+        'Each line must be a public suffix such as zip or co.uk (A-labels)',
+      ),
+    ).toBeInTheDocument();
+    await user.clear(add);
+    await user.type(add, 'Top{enter}.co.uk');
+    await user.click(
+      within(form).getByRole('checkbox', { name: 'Override Suspicious TLDs: never flag' }),
+    );
+    await user.type(within(form).getByLabelText('Suspicious TLDs: never flag'), 'zip');
+    await user.click(within(form).getByRole('button', { name: 'Save override' }));
+    await waitFor(() =>
+      expect(body).toEqual({
+        expectedVersion: URL_ENGINE.version,
+        settings: {
+          blockedDomains: ['bad.example.test'],
+          suspiciousTlds: { add: ['top', 'co.uk'], remove: ['zip'] },
+        },
+      }),
+    );
+    expectRequestMatchesContract('ScanSettingsController_replace_v1', body);
+  });
+
   it('resets an engine with confirmation (expectedVersion in the query)', async () => {
     let query: string | null = null;
     mockApi({

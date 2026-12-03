@@ -131,6 +131,8 @@ export interface InspectorPoolOptions extends ChildPoolOptions {
   yaraTimeoutMs: number;
   /** The worker's own bundle id (A9): a child reporting another one is refused. */
   expectedBundleId: string;
+  /** Step ATP-3 SA10: another owner's component and rlimits key (default the attachment engine). */
+  owner?: { component: string; rlimitsKey: string };
 }
 
 /** The private directory of a child: `eg-inspect-<worker pid>-<16 hex>`. */
@@ -763,16 +765,24 @@ export function childEntryNextTo(dir: string, file: string, base = 'child'): str
   return join(dir, file.endsWith('.ts') ? `${base}.ts` : `${base}.js`);
 }
 
-/** The attachment inspector descriptor (step 4.2 A4, unchanged): YARA bundle-id handshake. */
+/**
+ * The attachment inspector descriptor (step 4.2 A4, unchanged): YARA bundle-id handshake. Step
+ * ATP-3 SA10: another owner of the same child (the url engine's `url-download-inspector`,
+ * `URL_DOWNLOAD_INSPECTOR_RLIMITS`) names its own component and rlimits key.
+ */
 export function inspectorDescriptor(
-  options: Pick<InspectorPoolOptions, 'rulesDir' | 'yaraTimeoutMs' | 'expectedBundleId'> & {
+  options: Pick<
+    InspectorPoolOptions,
+    'rulesDir' | 'yaraTimeoutMs' | 'expectedBundleId' | 'owner'
+  > & {
     logger: Logger;
   },
 ): ChildDescriptor<InspectionResult> {
-  const logger = options.logger.child({ component: 'attachment-inspector' });
+  const component = options.owner?.component ?? 'attachment-inspector';
+  const logger = options.logger.child({ component });
   return {
-    component: 'attachment-inspector',
-    rlimitsKey: 'ATTACHMENT_INSPECTOR_RLIMITS',
+    component,
+    rlimitsKey: options.owner?.rlimitsKey ?? 'ATTACHMENT_INSPECTOR_RLIMITS',
     entry: childEntryNextTo(__dirname, __filename),
     args: [options.rulesDir, String(options.yaraTimeoutMs)],
     readRoots: [options.rulesDir],

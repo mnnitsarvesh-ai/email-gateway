@@ -1,5 +1,6 @@
 import type { ParsedFilter } from '../../../http/listing/list-query';
 import type { MessageListFilters } from '../dto/message-data.schemas';
+import { normalizeUrl } from '@email-gateway/url-security';
 import { normalizeSubjectKey, normalizeSubjectPrefix } from './search-keys';
 
 /**
@@ -24,8 +25,10 @@ export const DRIVER_PRIORITY = [
   'headerFrom',
   'recipient',
   'subject',
+  'url',
   'senderDomain',
   'recipientDomain',
+  'urlDomain',
   'subjectPrefix',
   'quarantineStatus',
   'deliveryStatus',
@@ -58,6 +61,9 @@ export const DRIVER_KIND: Readonly<Record<MessageListDriver, DriverKind>> = Obje
   subject: 'messages',
   senderDomain: 'messages',
   recipientDomain: 'foreign',
+  // Step ATP-3 SA13 (B18.14): the existing `message_urls` indexes.
+  url: 'foreign',
+  urlDomain: 'foreign',
   subjectPrefix: 'prefix',
   quarantineStatus: 'foreign',
   deliveryStatus: 'foreign',
@@ -85,6 +91,7 @@ export const IDENTIFYING_FILTERS = [
   'internetMessageId',
   'subject',
   'subjectPrefix',
+  'url',
 ] as const;
 export type IdentifyingFilter = (typeof IDENTIFYING_FILTERS)[number];
 
@@ -150,6 +157,11 @@ export function identifyingValue(name: IdentifyingFilter, filters: MessageListFi
   const value = String(filters[name]?.values?.[0] ?? '');
   if (name === 'subject') return normalizeSubjectKey(value);
   if (name === 'subjectPrefix') return normalizeSubjectPrefix(value);
+  // The identity form the search compares (no fragment, no userinfo); the audit hashes it.
+  if (name === 'url') {
+    const normalized = normalizeUrl(value.trim());
+    return normalized.ok ? normalized.url.identity : value;
+  }
   return value;
 }
 

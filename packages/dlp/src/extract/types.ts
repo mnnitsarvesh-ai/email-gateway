@@ -36,7 +36,18 @@ export interface ExtractHint {
   declaredContentType: string | null;
   /** Lower-case filename extension without the dot (`csv`), or null. */
   filenameExt: string | null;
+  /**
+   * Step ATP-3 SA6 (the url engine's document extractor only): also collect the attachment's
+   * links — PDF link annotations (`/URI` actions) and OOXML external hyperlink relationships —
+   * into `DlpExtraction.links`. The DLP engine never sets it (its replies stay unchanged).
+   */
+  links?: boolean;
 }
+
+/** At most this many links per extraction (SA6). */
+export const MAX_EXTRACTED_LINKS = 200;
+/** Longer links are dropped (a cut URL would be wrong). */
+export const MAX_EXTRACTED_LINK_CHARS = 2048;
 
 export type SegmentKind = 'text' | 'table' | 'html';
 
@@ -58,6 +69,11 @@ export interface DlpExtraction {
   reasons: DlpNotExtractedReason[];
   segments: DlpExtractedSegment[];
   entriesVisited: number;
+  /**
+   * Step ATP-3 SA6: links of the attachment (≤ 200, ≤ 2 048 characters each, unique, document
+   * order). Present only when the hint asked for links; never stored, never logged.
+   */
+  links?: string[];
 }
 
 /** Summary of the shared walker's run over a container (from the 4.2 inspection result). */

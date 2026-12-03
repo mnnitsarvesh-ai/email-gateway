@@ -15,6 +15,8 @@ export const SEARCH_FIELD_IDS = [
   'messageId',
   'senderDomain',
   'recipientDomain',
+  'url',
+  'urlDomain',
 ] as const;
 export type SearchFieldId = (typeof SEARCH_FIELD_IDS)[number];
 
@@ -65,6 +67,47 @@ export function validateDomain(raw: string): SearchValidation {
       ok: false,
       message: 'Enter a domain such as example.com (internationalized domains in their xn-- form).',
     };
+  }
+  return { ok: true, value };
+}
+
+/**
+ * `url` (step ATP-3 SA13): an absolute http(s) URL of at most 2 048 characters; the api
+ * normalizes it like the URL engine (case, default port, fragment) and matches its hash.
+ */
+export function validateUrl(raw: string): SearchValidation {
+  const value = raw.trim();
+  let ok = false;
+  if (value.length > 0 && value.length <= 2048) {
+    try {
+      const parsed = new URL(value);
+      ok = (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '';
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    return { ok: false, message: 'Enter a complete link starting with http:// or https://.' };
+  }
+  return { ok: true, value };
+}
+
+/**
+ * `urlDomain` (step ATP-3 SA13): a domain name (internationalized domains in either form); the
+ * api searches its registrable domain and refuses an IP address or a public suffix alone.
+ */
+export function validateUrlDomain(raw: string): SearchValidation {
+  const value = raw.trim().replace(/\.+$/u, '');
+  let host = '';
+  if (value.length > 0 && value.length <= 253 && !/[\s/\\?#@:]/u.test(value)) {
+    try {
+      host = new URL(`http://${value}/`).hostname;
+    } catch {
+      host = '';
+    }
+  }
+  if (!host || !host.includes('.') || /^[0-9.]+$/u.test(host) || host.startsWith('[')) {
+    return { ok: false, message: 'Enter a domain such as example.com (not an IP address).' };
   }
   return { ok: true, value };
 }
@@ -121,6 +164,8 @@ export const VALIDATORS: Readonly<Record<SearchFieldId, (raw: string) => SearchV
   messageId: validateMessageId,
   senderDomain: validateDomain,
   recipientDomain: validateDomain,
+  url: validateUrl,
+  urlDomain: validateUrlDomain,
 };
 
 const AUDITED = 'The search is recorded in the audit log (as a hash).';
@@ -184,5 +229,20 @@ export const SEARCH_FIELDS: readonly (SearchChipField & { readonly id: SearchFie
     placeholder: 'example.com',
     hint: 'The domain of any envelope recipient (internationalized domains in their xn-- form).',
     validate: validateDomain,
+  },
+  {
+    id: 'url',
+    label: 'URL',
+    placeholder: 'https://example.com/login',
+    inputMode: 'url',
+    hint: `An exact link found in the message (body, attachment, document or QR code); case of the host, the default port and the #fragment are ignored. ${AUDITED}`,
+    validate: validateUrl,
+  },
+  {
+    id: 'urlDomain',
+    label: 'URL domain',
+    placeholder: 'example.com',
+    hint: 'Messages with any link under this registrable domain (login.example.co.uk searches example.co.uk).',
+    validate: validateUrlDomain,
   },
 ];

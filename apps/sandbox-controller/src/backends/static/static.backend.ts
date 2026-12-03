@@ -22,8 +22,12 @@ import type {
   SandboxBackend,
   SandboxTaskInput,
 } from '../backend';
-import { ANALYZER_VERSION, STATIC_FINDING_CODES, type AnalysisResult } from './analyzers/analysis';
-import { STATIC_SUPPORTED_TYPES } from './analyzers/analyze';
+import {
+  ANALYZER_VERSION,
+  STATIC_FINDING_CODES,
+  STATIC_SUPPORTED_TYPES,
+  type AnalysisResult,
+} from '@email-gateway/static-analysis';
 import type { AnalyzerChildRunner, ChildOutcome } from './child-runner';
 
 /**

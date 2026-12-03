@@ -94,7 +94,18 @@ describe('attachment engine registration (step 4.2 A1, A8, A12)', () => {
       yaraTimeoutMs: 10_000,
       cpuSeconds: 10,
       maxRssMb: 384,
+      // Step ATP-3 SA4 defaults (part of the content version).
+      static: {
+        maxBytes: 16_777_216,
+        maxEntries: 20,
+        maxTotalBytes: 67_108_864,
+        budgetMs: 5_000,
+        inflateBytes: 33_554_432,
+      },
     });
+    expect(
+      inspectLimitsFromConfig({ ...config, ATTACHMENT_STATIC_ENABLED: false }).static,
+    ).toBeNull();
     expect(rulesDirOf(config)).toBe(BUNDLED_RULES_DIR);
     expect(rulesDirOf({ ...config, ATTACHMENT_YARA_RULES_DIR: '/feed' })).toBe('/feed');
   });

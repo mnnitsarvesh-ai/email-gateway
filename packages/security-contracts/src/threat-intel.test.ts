@@ -155,8 +155,8 @@ describe('threat-intelligence vocabularies (§6.1)', () => {
 });
 
 describe('mapping versions and reason codes (TI6, TI7)', () => {
-  it('uses url-map/2 and attachment-map/2', () => {
-    expect(URL_MAPPING_VERSION).toBe('url-map/2');
+  it('uses url-map/3 (ATP-3) and attachment-map/2', () => {
+    expect(URL_MAPPING_VERSION).toBe('url-map/3');
     expect(ATTACHMENT_MAPPING_VERSION).toBe('attachment-map/2');
   });
 

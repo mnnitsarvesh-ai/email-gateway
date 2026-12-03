@@ -8,6 +8,7 @@ import {
   URL_PLATFORM_DEFAULTS,
   type UrlPlatformSettings,
 } from '@email-gateway/security-contracts';
+import { URL_TLD_LIST } from '@email-gateway/url-security';
 import { describe, expect, it } from 'vitest';
 import {
   type EngineSettingsDefinition,
@@ -334,6 +335,43 @@ describe('url engine settings (step 4.3 U13)', () => {
     });
     expect(off.check({ rewrite: { enabled: false } }).ok).toBe(true);
     expect(off.view(null).bounds).toMatchObject({ rewrite: { enabled: [false] } });
+  });
+
+  it('step ATP-3 SA7: shows the platform TLD list read-only and applies the tenant add/remove', () => {
+    const withList = engineSettingsDefinitions(
+      platforms({}, { ...URL_PLATFORM_DEFAULTS, tldList: URL_TLD_LIST }),
+    ).get('url')!;
+    const plain = withList.view(null);
+    expect(plain.engine === 'url' && plain.platform.tldList).toMatchObject({
+      version: 'url-tld/1',
+      high: expect.arrayContaining(['zip', 'mov', 'tk']),
+      elevated: expect.arrayContaining(['top', 'xyz']),
+    });
+    expect(plain).toMatchObject({
+      bounds: { suspiciousTlds: { add: { maxItems: 50 }, remove: { maxItems: 50 } } },
+      effective: { suspiciousTlds: { high: expect.arrayContaining(['zip']) } },
+    });
+    const checked = withList.check({ suspiciousTlds: { add: ['top', 'co.uk'], remove: ['zip'] } });
+    expect(checked).toEqual({
+      ok: true,
+      settings: { suspiciousTlds: { add: ['top', 'co.uk'], remove: ['zip'] } },
+    });
+    const view = withList.view({
+      settings: { suspiciousTlds: { add: ['top', 'co.uk'], remove: ['zip'] } },
+      version: 2,
+      updatedAt,
+    });
+    if (view.engine !== 'url') throw new Error('url view expected');
+    expect(view.effective.suspiciousTlds.high).toEqual(
+      expect.arrayContaining(['top', 'co.uk', 'mov']),
+    );
+    expect(view.effective.suspiciousTlds.high).not.toContain('zip');
+    expect(view.effective.suspiciousTlds.elevated).not.toContain('top');
+    // Upper case, overlap and more than 50 entries are refused (422 through the service).
+    expect(withList.check({ suspiciousTlds: { add: ['ZIP'] } }).ok).toBe(false);
+    expect(withList.check({ suspiciousTlds: { add: ['top'], remove: ['top'] } }).ok).toBe(false);
+    const many = Array.from({ length: 51 }, (_, i) => `t${String(i).padStart(2, '0')}`);
+    expect(withList.check({ suspiciousTlds: { add: many } }).ok).toBe(false);
   });
 
   it('ignores a stored override the platform no longer allows, listing why', () => {

@@ -25,6 +25,7 @@ import {
   symbolsOf,
   sourcesOf,
   type UrlInputs,
+  urlDepthOf,
   urlsOf,
 } from './message-scans';
 import { QrScanViewSchema, ScanEngineResultSchema } from '../dto/message-scans.schemas';
@@ -268,8 +269,44 @@ describe('attachment results (step 4.2 A16)', () => {
       encrypted: true,
       findings: [{ path: '0', type: 'pdf', reasonCodes: ['archive.encrypted'] }],
     },
+    staticAnalysis: null,
     knownHashSeverity: 'medium',
   };
+
+  it('step ATP-3 SA13: shows the stored static analysis; null for older rows and malformed JSON', () => {
+    const stored = {
+      v: 1,
+      analyzerVersion: 'sandbox-static/1',
+      partial: false,
+      findings: [
+        { code: 'static.office_dde', confidence: 'high', count: 1, scope: '0' },
+        { code: 'static.embedded_urls', confidence: 'low', count: 3, scope: 'attachment' },
+      ],
+    };
+    expect(attachmentOf({ ...base, staticAnalysis: stored }, undefined, undefined)).toMatchObject({
+      staticAnalysis: stored,
+    });
+    expect(attachmentOf(base, undefined, undefined).staticAnalysis).toBeNull();
+    // A frozen archive round captured before ATP-3 has no such key.
+    const { staticAnalysis: _omit, ...older } = base;
+    expect(
+      attachmentOf(older as AttachmentResultRow, undefined, undefined).staticAnalysis,
+    ).toBeNull();
+    // A wrong confidence or an unknown code is never passed through.
+    expect(
+      attachmentOf(
+        {
+          ...base,
+          staticAnalysis: {
+            ...stored,
+            findings: [{ code: 'static.office_dde', confidence: 'low', count: 1, scope: '0' }],
+          },
+        },
+        undefined,
+        undefined,
+      ).staticAnalysis,
+    ).toBeNull();
+  });
 
   it('maps a row with its part metadata and sandbox submission; unknown codes are dropped', () => {
     const view = attachmentOf(
@@ -401,6 +438,7 @@ describe('url results (step 4.3 U16)', () => {
     finalUrl: null,
     finalStatus: null,
     landing: null,
+    download: null,
     rewritten: true,
     ...overrides,
   });
@@ -446,11 +484,88 @@ describe('url results (step 4.3 U16)', () => {
         finalStatus: null,
       },
       landing: null,
+      download: null,
       dynamic: null,
       rewritten: true,
       clicks: { total: 0, lastDecision: null, lastAt: null },
     });
     expect(JSON.stringify(view)).not.toMatch(/cache|durationMs|distance|severity/);
+  });
+
+  it('step ATP-3 SA13: shows the stored download summary and the document source; null when invalid', () => {
+    const download = {
+      v: 1,
+      sha256: 'c'.repeat(64),
+      sizeBytes: 1024,
+      truncated: false,
+      contentType: 'application/octet-stream',
+      detectedType: 'pe_executable',
+      typeFamily: 'executable',
+      clamavSignature: null,
+      yaraRules: [],
+      knownHash: null,
+      staticCodes: ['static.pe_packed'],
+      verdict: 'suspicious',
+    };
+    const [view] = urlsOf(
+      5n,
+      inputs({
+        urls: [messageUrl({ sources: { document: 1 } })],
+        results: [result({ download })],
+      }),
+    );
+    expect(view?.download).toEqual(download);
+    expect(view?.sources).toEqual({ document: 1 });
+    // A truncated download must not carry a hash: the stored value is refused, never raw.
+    const [bad] = urlsOf(
+      5n,
+      inputs({ results: [result({ download: { ...download, truncated: true } })] }),
+    );
+    expect(bad?.download).toBeNull();
+  });
+
+  it('step ATP-3 SA13: the url engine entry carries the documents, downloads and html summaries', () => {
+    const final = {
+      documents: {
+        v: 1,
+        enabled: true,
+        attachments: 2,
+        extracted: 1,
+        incomplete: 1,
+        urls: 3,
+        links: 1,
+      },
+      downloads: {
+        v: 1,
+        enabled: true,
+        scanned: 1,
+        malicious: 0,
+        suspicious: 1,
+        incomplete: 0,
+        notScanned: 0,
+        skipped: 0,
+      },
+      html: {
+        v: 1,
+        forms: 1,
+        passwordInputs: 1,
+        externalForms: 1,
+        hiddenTextBlocks: 0,
+        scripts: 0,
+        remoteImages: 2,
+        textChars: 120,
+      },
+    };
+    expect(urlDepthOf({ evidence: final } as never)).toEqual(final);
+    expect(urlDepthOf({ evidence: { qr: {} } } as never)).toEqual({
+      documents: null,
+      downloads: null,
+      html: null,
+    });
+    expect(urlDepthOf(null)).toEqual({ documents: null, downloads: null, html: null });
+    expect(
+      urlDepthOf({ evidence: { ...final, html: { ...final.html, extra: 1 } } } as never).html,
+    ).toBeNull();
   });
 
   it('adds landing, dynamic inspection (eleven signal keys) and clicks rounded to the second', () => {

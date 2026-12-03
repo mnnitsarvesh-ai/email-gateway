@@ -36,6 +36,9 @@ const run = randomUUID().slice(0, 8);
 const vendor = `vendor-${run}.example`;
 const partner = `partner-${run}.example`;
 const corp = `corp-${run}.example`;
+// Step ATP-3 SA13: URLs of the messages (`message_urls`, identity form).
+const phish = `phish-${run}.example`;
+const payUrl = `https://${phish}/pay?x=${run}`;
 const m: Record<string, SeededMessage> = {};
 
 beforeAll(async () => {
@@ -56,6 +59,7 @@ beforeAll(async () => {
     recipients: [`ap@${partner}`],
     deliveryStatuses: ['bounced'],
     verdict: 'phishing',
+    urls: [{ url: payUrl, host: phish }],
   });
   m.report = await seedMessage(ctx, org, {
     receivedAt: at(4),
@@ -76,6 +80,7 @@ beforeAll(async () => {
       { rcptSeq: 1, status: 'released' },
     ],
     direction: 'outbound',
+    urls: [{ url: `https://${phish}/other`, host: phish }],
   });
   m.forward = await seedMessage(ctx, org, {
     receivedAt: at(2),
@@ -101,6 +106,7 @@ beforeAll(async () => {
     recipients: [`ap@${partner}`],
     deliveryStatuses: ['bounced'],
     quarantine: [{ rcptSeq: 0, status: 'held' }],
+    urls: [{ url: payUrl, host: phish }],
   });
   // 600 messages whose subjects start with "Promo <run>" (above the cap of 500).
   await bulkMessages(ctx, org, {
@@ -171,6 +177,22 @@ describe('GET /messages search drivers against the replica (step 7.2 §2 E1)', (
       () => ['reminder'],
     ],
     ['verdict', () => '?verdict=phishing', () => ['invoice']],
+    // Step ATP-3 SA13 (B18.14): normalized like the engine (case, default port, fragment).
+    [
+      'url (identity form)',
+      () => `?url=${q(payUrl.replace('https://', 'HTTPS://').replace('/pay', ':443/pay') + '#f')}`,
+      () => ['invoice'],
+    ],
+    [
+      'urlDomain (any URL of the message)',
+      () => `?urlDomain=${phish}`,
+      () => ['reminder', 'invoice'],
+    ],
+    [
+      'urlDomain (a host below it)',
+      () => `?urlDomain=login.${phish}`,
+      () => ['reminder', 'invoice'],
+    ],
   ])('%s returns exactly its messages', async (_label, query, expected) => {
     const res = await list(query());
     expect(res.status).toBe(200);
@@ -215,6 +237,12 @@ describe('GET /messages search drivers against the replica (step 7.2 §2 E1)', (
       () => `?subjectPrefix=${q(`invoice ${run}`)}&quarantineStatus=released`,
       () => ['reminder'],
     ],
+    ['urlDomain + direction', () => `?urlDomain=${phish}&direction=outbound`, () => ['reminder']],
+    [
+      'recipientDomain + url',
+      () => `?recipientDomain=${partner}&url=${q(payUrl)}`,
+      () => ['invoice'],
+    ],
     [
       'residuals only (scan)',
       () =>
@@ -233,6 +261,7 @@ describe('GET /messages search drivers against the replica (step 7.2 §2 E1)', (
       `?recipientDomain=${corp}`,
       '?quarantineStatus=held',
       '?deliveryStatus=delivered',
+      `?urlDomain=${phish}`,
     ]) {
       const seen: string[] = [];
       let cursor: string | null = null;
@@ -339,5 +368,20 @@ describe('GET /messages search drivers against the replica (step 7.2 §2 E1)', (
     );
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('cursor_invalid');
+    // Step ATP-3: the same URL in both organizations; each sees only its own message.
+    const urlB = await list(`?url=${q(payUrl)}`, keyB);
+    expect(urlB.status).toBe(200);
+    expect(urlB.body.data).toHaveLength(1);
+    expect(ids(urlB.body)).not.toContain(m.invoice!.publicId);
+    expect(ids((await list(`?url=${q(payUrl)}`)).body)).toEqual([m.invoice!.publicId]);
+    expect(ids((await list(`?urlDomain=${phish}`, keyB)).body)).not.toContain(m.invoice!.publicId);
+  });
+
+  it('step ATP-3: url and urlDomain refuse values that are not a URL or a registrable domain', async () => {
+    for (const query of ['?url=not-a-url', '?urlDomain=192.0.2.1', '?urlDomain=co.uk']) {
+      const res = await list(query);
+      expect(res.status, query).toBe(400);
+      expect(res.body.code).toBe('validation_failed');
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   attachmentArchiveResultSchema,
+  attachmentStaticResultSchema,
   attachmentYaraResultSchema,
   ENGINE_CATALOG,
   fileTypeFamilySchema,
@@ -21,7 +22,11 @@ import {
   sandboxReportViewSchema,
   URL_ENGINE_LEVEL_CODES,
   URL_SOURCES,
+  htmlStructureEvidenceSchema,
   urlChainEntrySchema,
+  urlDocumentsEvidenceSchema,
+  urlDownloadResultSchema,
+  urlDownloadsEvidenceSchema,
   urlDynamicSignalsSchema,
   urlLandingSchema,
   urlLookalikeFindingSchema,
@@ -397,6 +402,11 @@ export function attachmentOf(
         });
   const archive =
     row.archive === null ? null : attachmentArchiveResultSchema.safeParse(row.archive);
+  // Step ATP-3 SA13: null for rows written before migration 50 (and frozen archive rounds).
+  const staticAnalysis =
+    row.staticAnalysis === null || row.staticAnalysis === undefined
+      ? null
+      : attachmentStaticResultSchema.safeParse(row.staticAnalysis);
   return {
     partIndex: row.partIndex,
     filename: part?.filename ?? null,
@@ -422,6 +432,7 @@ export function attachmentOf(
           },
     yara: yara?.success ? yara.data : null,
     archive: archive?.success ? archive.data : null,
+    staticAnalysis: staticAnalysis?.success ? staticAnalysis.data : null,
     knownHash:
       row.knownHashSeverity === null ? null : { severity: row.knownHashSeverity, family: null },
     // No `cache` / `durationMs`: they reveal the cross-tenant cache (AttachmentScanViewSchema).
@@ -584,6 +595,11 @@ export function urlOf(
   const landing =
     row.landing === null ? null : urlLandingSchema.safeParse(pick(row.landing, LANDING_KEYS));
   const reasonCodes = urlCodes(row.reasonCodes, 32);
+  // Step ATP-3 SA13: the scanned download (never cache data); null for older rows.
+  const download =
+    row.download === null || row.download === undefined
+      ? null
+      : urlDownloadResultSchema.safeParse(row.download);
   return {
     urlSeq: row.urlSeq,
     url: url.url,
@@ -609,6 +625,7 @@ export function urlOf(
     ),
     fetch: fetchOf(row),
     landing: landing?.success ? landing.data : null,
+    download: download?.success ? download.data : null,
     dynamic: dynamicOf(inspection),
     rewritten: row.rewritten,
     clicks: {
@@ -616,6 +633,34 @@ export function urlOf(
       lastDecision: clicks?.lastDecision ?? null,
       lastAt: clicks?.lastAt ? toSecond(clicks.lastAt) : null,
     },
+  };
+}
+
+/**
+ * Step ATP-3 SA13: the documents, downloads and HTML-structure summaries of the url engine's final
+ * row (`evidence.documents`, `.downloads`, `.html`); each null when absent (rounds before ATP-3,
+ * a message without an HTML body) or not a valid summary. Counts only.
+ */
+export function urlDepthOf(
+  final: EngineResultRow | null,
+): Pick<ScanEngineResultView, 'documents' | 'downloads' | 'html'> {
+  const evidence = final?.evidence;
+  if (
+    evidence === null ||
+    evidence === undefined ||
+    typeof evidence !== 'object' ||
+    Array.isArray(evidence)
+  ) {
+    return { documents: null, downloads: null, html: null };
+  }
+  const record = evidence as Record<string, unknown>;
+  const documents = urlDocumentsEvidenceSchema.safeParse(record.documents);
+  const downloads = urlDownloadsEvidenceSchema.safeParse(record.downloads);
+  const html = htmlStructureEvidenceSchema.safeParse(record.html);
+  return {
+    documents: documents.success ? documents.data : null,
+    downloads: downloads.success ? downloads.data : null,
+    html: html.success ? html.data : null,
   };
 }
 
@@ -882,6 +927,7 @@ export function roundOf(
           urls: urlsOf(scan.id, urls),
           rewrite: rewriteOf(scan.id, urls),
           qr: qrOf(scan.id, final, urls),
+          ...urlDepthOf(final),
         };
       }
       if (engine === BEC_ENGINE) {

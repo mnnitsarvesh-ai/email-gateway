@@ -137,7 +137,7 @@ describe('QR codes in image parts (ATP-2 QR1, QR5, QR7)', () => {
     const { row, result, reasonCodes } = urlRow(state, target);
     expect(row.sources).toEqual({ qr: 1 });
     expect(row.flags).toEqual(['url.from_qr']);
-    expect(row.extractorVersion).toBe('url-extract/2');
+    expect(row.extractorVersion).toBe('url-extract/3');
     expect(result).toMatchObject({ verdict: 'suspicious', fetchStatus: 'completed' });
     expect(reasonCodes).toEqual(expect.arrayContaining(['url.credential_form', 'url.from_qr']));
     expect(state.qr).toHaveLength(1);

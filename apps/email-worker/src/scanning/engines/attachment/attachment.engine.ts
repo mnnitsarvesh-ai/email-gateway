@@ -12,6 +12,7 @@ import {
   type AttachmentEffectiveSettings,
   type AttachmentResult,
   attachmentResultSchema,
+  fileType,
   fileTypeIdForContentType,
   normalizedEngineResultSchema,
 } from '@email-gateway/security-contracts';
@@ -38,6 +39,7 @@ import type { PartSource } from '../../parts/part-reader';
 import type { VersionSource } from './signature-watcher';
 import {
   contentVerdict,
+  effectiveType,
   type KnownHashHit,
   mapAttachment,
   mapEngine,
@@ -79,8 +81,22 @@ export interface AttachmentEngineOptions {
   sandbox: { enabled: boolean; maxPerMessage: number };
   /** Inspector pool size (readiness details). */
   poolSize: number;
+  /** Step ATP-3 SA5: the first-seen hash query (ATTACHMENT_FIRST_SEEN_*). */
+  firstSeen?: { enabled: boolean; lookbackDays: number };
   now?: () => Date;
 }
+
+/** Families whose attachments are asked for `hash.first_seen` (SA5). */
+const FIRST_SEEN_FAMILIES: ReadonlySet<string> = new Set([
+  'document',
+  'script',
+  'markup',
+  'executable',
+  'archive',
+]);
+/** Server-side bound of the first-seen query (`MAX_EXECUTION_TIME`). */
+export const FIRST_SEEN_TIMEOUT_MS = 2_000;
+const DAY_MS = 86_400_000;
 
 /** Statuses of a parse row that are complete (A1 rule A0 may apply). */
 const COMPLETE_PARSES = new Set(['parsed', 'parsed_with_defects', 'parse_limit_exceeded']);
@@ -122,6 +138,8 @@ function killedContent(code: 'limit.cpu_time' | 'limit.memory'): Omit<ContentRes
     archive: null,
     limits: [code],
     codes: [],
+    // A kill during static analysis loses it: the kill itself is the (suspicious) signal.
+    static: null,
   };
 }
 
@@ -381,6 +399,9 @@ export class AttachmentEngine implements ScanEngineAdapter {
         : new Map<string, KnownHashHit>();
     if (innerSha.length > 0) options.metrics.stage('hash_lookup', seconds(hashStarted));
 
+    // 5b. First-seen hashes (step ATP-3 SA5): one bounded query; never fails the attempt.
+    const firstSeen = await this.firstSeenHashes(ctx, results);
+
     // 6. Map every attachment (A6) and validate it against the row contract.
     const mapped: Array<{
       row: AttachmentRow;
@@ -411,9 +432,13 @@ export class AttachmentEngine implements ScanEngineAdapter {
           hashes: { outer: outerHashes.get(row.sha256) ?? null, inner },
           cache: scanned.cache,
           durationMs: scanned.durationMs,
+          firstSeen: firstSeen.has(row.sha256),
         },
         settings,
       );
+      for (const reason of content?.static?.partialReasons ?? []) {
+        options.metrics.staticPartialReason(reason);
+      }
       const valid = attachmentResultSchema.safeParse(result);
       if (!valid.success) {
         this.logger.error(
@@ -486,6 +511,56 @@ export class AttachmentEngine implements ScanEngineAdapter {
     const parsed = normalizedEngineResultSchema.safeParse({ ...base, outcome: engine.outcome });
     if (!parsed.success) return failure(fail('error', 'result_invalid', false));
     return { kind: 'definite', result: parsed.data, childRows: { attachments, sandbox } };
+  }
+
+  /**
+   * SA5: the hashes of scanned attachments of the families document, script, markup, executable
+   * and archive that the organization has not received within the look-back window (the message
+   * itself excluded). A query error or timeout is logged and counted: no code, never a failure.
+   */
+  private async firstSeenHashes(
+    ctx: EngineScanContext,
+    results: ReadonlyArray<Extract<Scanned, { kind: 'ok' }>>,
+  ): Promise<Set<string>> {
+    const { options } = this;
+    const asked = [
+      ...new Set(
+        results
+          .filter((r) => {
+            if (!r.content) return false;
+            const ext = r.row.filename ? extensionTypeOfName(r.row.filename) : null;
+            return FIRST_SEEN_FAMILIES.has(fileType(effectiveType(r.content, ext)).family);
+          })
+          .map((r) => r.row.sha256),
+      ),
+    ];
+    if (asked.length === 0) return new Set();
+    if (!options.firstSeen?.enabled) {
+      options.metrics.firstSeen('skipped');
+      return new Set();
+    }
+    const started = performance.now();
+    try {
+      const seen = await options.store.seenHashes({
+        organizationId: ctx.organizationId,
+        messageId: ctx.messageId,
+        sha256s: asked,
+        since: new Date(this.now().getTime() - options.firstSeen.lookbackDays * DAY_MS),
+        timeoutMs: FIRST_SEEN_TIMEOUT_MS,
+      });
+      const first = new Set(asked.filter((sha) => !seen.has(sha)));
+      options.metrics.firstSeen('first_seen', first.size);
+      options.metrics.firstSeen('seen', asked.length - first.size);
+      options.metrics.stage('hash_lookup', seconds(started));
+      return first;
+    } catch (error) {
+      options.metrics.firstSeen('error');
+      this.logger.warn(
+        { messageId: ctx.messageId.toString(), round: ctx.round, ...errorFields(error) },
+        'attachment engine: first-seen query failed; hash.first_seen omitted',
+      );
+      return new Set();
+    }
   }
 
   /** `clamav/<engine>/<db>;yara-x/<ver>/<bundle12>` (≤ 64 characters, A6). */
@@ -707,6 +782,9 @@ export class AttachmentEngine implements ScanEngineAdapter {
       const severity =
         result.knownHash.severity === 'critical' ? 'high' : result.knownHash.severity;
       metrics.detections.inc({ source: 'known_hash', severity });
+    }
+    for (const finding of result.staticAnalysis?.findings ?? []) {
+      metrics.staticFinding(finding.code, finding.confidence);
     }
   }
 }

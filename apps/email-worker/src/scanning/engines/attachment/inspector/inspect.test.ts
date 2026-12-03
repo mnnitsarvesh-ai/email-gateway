@@ -31,12 +31,14 @@ describe('attachment inspection (step 4.2 A4)', () => {
   it('reports the type, the bundle and no finding for plain files', async () => {
     const result = await inspect(corpus.pdfLike());
     expect(result).toMatchObject({
-      inspectorVersion: 'att-inspect/1',
+      inspectorVersion: 'att-inspect/2',
       type: { detected: 'pdf', family: 'document', executable: false, textLike: false },
       yara: { bundleId: yara.bundleId, matches: [] },
       archive: null,
       limits: [],
       codes: [],
+      // No static limits: no static analysis (the DLP extractor's walk).
+      static: null,
     });
   });
 

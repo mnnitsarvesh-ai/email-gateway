@@ -92,6 +92,11 @@ export const URL_ENGINE: Extract<EngineView, { engine: 'url' }> = {
       dkimSignedPolicy: 'rewrite',
     },
     dynamicInspection: false,
+    tldList: {
+      version: 'url-tld/1',
+      high: ['cf', 'ga', 'gq', 'ml', 'mov', 'tk', 'zip'],
+      elevated: ['click', 'top', 'xyz'],
+    },
   },
   bounds: {
     allowedDomains: { maxItems: 200 },
@@ -107,6 +112,7 @@ export const URL_ENGINE: Extract<EngineView, { engine: 'url' }> = {
     },
     click: { suspicious: ['warn', 'block'], unknown: ['allow', 'warn', 'block'] },
     dynamicInspection: [false],
+    suspiciousTlds: { add: { maxItems: 50 }, remove: { maxItems: 50 } },
   },
   override: { blockedDomains: ['bad.example.test'] },
   effective: {
@@ -124,6 +130,10 @@ export const URL_ENGINE: Extract<EngineView, { engine: 'url' }> = {
     },
     click: { suspicious: 'warn', unknown: 'allow', allowContinue: true },
     dynamicInspection: false,
+    suspiciousTlds: {
+      high: ['cf', 'ga', 'gq', 'ml', 'mov', 'tk', 'zip'],
+      elevated: ['click', 'top', 'xyz'],
+    },
   },
   required: false,
   tenantMayDisable: false,

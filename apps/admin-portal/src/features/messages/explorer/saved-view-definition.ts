@@ -142,6 +142,8 @@ const PARAMETER_TO_KEY: Readonly<Record<string, keyof ExplorerState>> = {
   internetMessageId: 'messageId',
   senderDomain: 'senderDomain',
   recipientDomain: 'recipientDomain',
+  url: 'url',
+  urlDomain: 'urlDomain',
 };
 
 const ARRAY_KEYS = new Set<keyof ExplorerState>(['direction', 'status', 'verdict', 'action']);

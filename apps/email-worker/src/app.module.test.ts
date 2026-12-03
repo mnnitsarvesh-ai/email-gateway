@@ -447,6 +447,9 @@ describe('AppModule wiring', () => {
       // Step ATP-2: one real QR decoder child (no prlimit on a development host).
       QR_DECODER_RLIMITS: 'best_effort',
       QR_DECODER_POOL_SIZE: '1',
+      // Step ATP-3: one real document extractor and one real download inspector child.
+      URL_DOCUMENT_EXTRACTOR_RLIMITS: 'best_effort',
+      URL_DOWNLOAD_INSPECTOR_RLIMITS: 'best_effort',
     });
     const scanner = idleAmqp();
     const locks = idleLocks();
@@ -486,12 +489,22 @@ describe('AppModule wiring', () => {
         'rabbitmq-scanner',
         'url-engine',
         'qr-decoder',
+        'url-document-extractor',
+        'url-download-inspector',
         'redis',
         's3',
       ]);
       expect(report.checks.find((c) => c.name === 'qr-decoder')).toMatchObject({
         status: 'ok',
         details: { ready: 1, decoderVersion: 'qr-decode/1;zxing-wasm=3.1.7' },
+      });
+      expect(report.checks.find((c) => c.name === 'url-document-extractor')).toMatchObject({
+        status: 'ok',
+        details: { ready: 1, rlimits: 'none' },
+      });
+      expect(report.checks.find((c) => c.name === 'url-download-inspector')).toMatchObject({
+        status: 'ok',
+        details: { ready: 1, rlimits: 'none' },
       });
       // The resolver is unreachable: a detail, not a readiness failure (U3).
       const url = report.checks.find((c) => c.name === 'url-engine')!;

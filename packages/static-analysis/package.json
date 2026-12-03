@@ -1,0 +1,34 @@
+{
+  "name": "@email-gateway/static-analysis",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./test-support": {
+      "types": "./test-support.d.ts",
+      "default": "./test-support.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "test-support.js",
+    "test-support.d.ts"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --dir src",
+    "test:integration": "echo 'no infrastructure suites in @email-gateway/static-analysis'"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@email-gateway/security-contracts": "workspace:*"
+  }
+}

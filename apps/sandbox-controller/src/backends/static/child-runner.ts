@@ -1,7 +1,8 @@
 import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { ANALYZER_VERSION } from './analyzers/analysis';
+import { ANALYZER_VERSION } from '@email-gateway/static-analysis';
 import { type ChildMessage, CODE_PATTERN, isChildMessage, type ParentMessage } from './protocol';
 import { defaultSampler, type ProcessSampler } from './sampler';
 
@@ -9,8 +10,10 @@ import { defaultSampler, type ProcessSampler } from './sampler';
  * Spawns, limits and reaps ONE analyzer child per task (step 4.6 X4; the ADR-0036 pattern with
  * its own small runner: the email-worker `ChildPool` cannot be imported across apps).
  *
- * - `env: {}`; Node's permission model: `--allow-fs-read` of the analyzer's compiled directory
- *   and `<scratch>/in`, `--allow-fs-write` of `<scratch>/out`; no `--allow-child-process`, no
+ * - `env: {}`; Node's permission model: `--allow-fs-read` of the analyzer's compiled directory,
+ *   of the `@email-gateway/static-analysis` package directory (step ATP-3 SA1; realpath plus the
+ *   `node_modules` link the child resolves it through, see `analyzerPackageRoots`) and
+ *   `<scratch>/in`, `--allow-fs-write` of `<scratch>/out`; no `--allow-child-process`, no
  *   `--allow-worker`, no `--allow-addons`; `--max-old-space-size`; cwd = the task scratch.
  * - Linux: under `prlimit --cpu=<s>:<s+1> --core=0` when found (backstop); the parent samples
  *   `/proc/<pid>` (elsewhere `ps`) and kills on RSS / CPU; a wall timer kills on time.
@@ -74,6 +77,42 @@ const real = (path: string): string => {
   }
 };
 
+const ANALYZER_PACKAGE = '@email-gateway/static-analysis';
+
+/**
+ * The directory of `@email-gateway/static-analysis` (realpath; step ATP-3 SA1): the analyzers the
+ * child loads live there since they moved out of this app. Resolved from this module, so the
+ * same package build the controller loads is the one the child may read.
+ */
+export function analyzerPackageDir(): string {
+  return real(dirname(createRequire(__filename).resolve(`${ANALYZER_PACKAGE}/package.json`)));
+}
+
+/**
+ * The read roots the child needs for the package (step ATP-3 SA1): its realpath directory and,
+ * when the package is reached through a `node_modules` link (pnpm workspace and `pnpm deploy`
+ * layouts), the link itself — Node's CommonJS resolver reads `<link>/package.json` through the
+ * lookup path before it resolves the symlink, and the permission model checks that path as
+ * spelled. The link is the first `node_modules/@email-gateway/static-analysis` above the child's
+ * (real) directory, i.e. exactly the one the child's `require` finds. Nothing else of
+ * `node_modules` becomes readable.
+ */
+export function analyzerPackageRoots(entry: string): string[] {
+  const roots = [analyzerPackageDir()];
+  let dir = real(dirname(entry));
+  for (;;) {
+    const link = join(dir, 'node_modules', ...ANALYZER_PACKAGE.split('/'));
+    if (existsSync(link)) {
+      if (real(link) === roots[0] && link !== roots[0]) roots.push(link);
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return roots;
+}
+
 export class AnalyzerChildRunner {
   readonly prlimit: string | null;
   private readonly sampler: ProcessSampler;
@@ -104,6 +143,7 @@ export class AnalyzerChildRunner {
     const nodeArgs = [
       '--permission',
       `--allow-fs-read=${real(dirname(o.entry))}`,
+      ...analyzerPackageRoots(o.entry).map((root) => `--allow-fs-read=${root}`),
       `--allow-fs-read=${real(join(scratchDir, 'in'))}`,
       `--allow-fs-write=${real(join(scratchDir, 'out'))}`,
       `--max-old-space-size=${String(o.heapMb)}`,

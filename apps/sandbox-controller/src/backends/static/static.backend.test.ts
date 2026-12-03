@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -14,9 +15,9 @@ import { createLogger } from '@email-gateway/logger';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ScratchArea } from '../../scratch/scratch';
 import type { RunContext, SandboxTaskInput } from '../backend';
-import { ANALYZER_VERSION } from './analyzers/analysis';
+import { ANALYZER_VERSION } from '@email-gateway/static-analysis';
 import { compiledAnalyzerChild } from './child.test-support';
-import { AnalyzerChildRunner } from './child-runner';
+import { analyzerPackageDir, analyzerPackageRoots, AnalyzerChildRunner } from './child-runner';
 import { StaticBackend } from './static.backend';
 
 const logger = createLogger({ service: 'static-test', level: 'silent' });
@@ -172,6 +173,21 @@ describe('StaticBackend (real analyzer child)', { timeout: 30_000 }, () => {
     expect(args).toContain('--permission');
     expect(args.some((a) => a.startsWith('--allow-fs-write=') && a.endsWith('/out'))).toBe(true);
     expect(args.some((a) => a.startsWith('--allow-fs-read=') && a.endsWith('/in'))).toBe(true);
+    // Exactly three read roots: the child's directory, the analyzer package (ATP-3 SA1), in/
+    // (the compiled test child requires the package by its real path: no node_modules link).
+    const reads = args.filter((a) => a.startsWith('--allow-fs-read='));
+    expect(reads).toHaveLength(3);
+    expect(reads).toContain(`--allow-fs-read=${analyzerPackageDir()}`);
+    expect(analyzerPackageDir()).toBe(
+      realpathSync(join(__dirname, '..', '..', '..', '..', '..', 'packages', 'static-analysis')),
+    );
+    // A compiled child of the app (dist/…) reaches the package through the app's node_modules
+    // link: that link is the one extra lookup root, nothing else of node_modules.
+    const appDir = realpathSync(join(__dirname, '..', '..', '..'));
+    expect(analyzerPackageRoots(join(appDir, 'dist', 'backends', 'static', 'x.js'))).toEqual([
+      analyzerPackageDir(),
+      join(appDir, 'node_modules', '@email-gateway', 'static-analysis'),
+    ]);
     expect(args).toContain('--max-old-space-size=128');
     expect(args.join(' ')).not.toMatch(/allow-child-process|allow-worker|allow-addons|--selftest/);
     const withPrlimit = new AnalyzerChildRunner({

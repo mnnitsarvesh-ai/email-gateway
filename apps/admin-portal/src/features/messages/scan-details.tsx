@@ -17,6 +17,14 @@ import { RouteGate } from '@/lib/auth/route-gate';
 import { formatBytes, formatDuration, formatNumber, humanize } from '@/lib/format';
 import { CodeList, CursorPager, DetailList, EnumBadge, Section, YesNo } from './controls';
 import { attachmentSearchHref, detailSectionHref, messageHref } from './links';
+import {
+  DocumentSourceBadge,
+  DownloadBlock,
+  FirstSeenNote,
+  hasDocumentSource,
+  isFirstSeen,
+  StaticFindings,
+} from './depth';
 import { hasQrSource, QrSourceBadge } from './qr';
 import {
   AUTH_RESULT_TONE,
@@ -712,6 +720,8 @@ export const ATTACHMENT_COLUMNS: DataTableColumn<AttachmentRow>[] = [
               {scan.archive.encrypted ? ', encrypted' : ''}
             </span>
           ) : null}
+          {isFirstSeen(scan.reasonCodes) ? <FirstSeenNote /> : null}
+          <StaticFindings analysis={scan.staticAnalysis} />
         </div>
       );
     },
@@ -779,6 +789,11 @@ export const URL_COLUMNS: DataTableColumn<UrlRow>[] = [
             <QrSourceBadge />
           </span>
         ) : null}
+        {hasDocumentSource(row.original.sources) ? (
+          <span>
+            <DocumentSourceBadge />
+          </span>
+        ) : null}
       </div>
     ),
   },
@@ -794,6 +809,7 @@ export const URL_COLUMNS: DataTableColumn<UrlRow>[] = [
           emptyLabel="Not scanned"
         />
         <CodeList codes={row.original.latest?.reasonCodes} emptyLabel="" />
+        <DownloadBlock download={row.original.latest?.download} />
       </div>
     ),
   },

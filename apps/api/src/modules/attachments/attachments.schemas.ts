@@ -1,3 +1,4 @@
+import { attachmentStaticResultSchema } from '@email-gateway/security-contracts';
 import { z } from 'zod';
 import { defineListQuery } from '../../http/listing/list-query';
 import {
@@ -56,6 +57,12 @@ export const AttachmentLatestScanSchema = AttachmentScanViewSchema.pick({
   knownHash: true,
 }).extend({
   round: z.number().int().min(0).describe('Lifecycle round of the scan (0 = initial scan)'),
+  staticAnalysis: attachmentStaticResultSchema
+    .nullable()
+    .describe(
+      'Step ATP-3: static analysis findings (code, confidence high/medium/low, count, scope ' +
+        '`attachment` or an archive entry index path); null for rounds before ATP-3',
+    ),
 });
 export type AttachmentLatestScan = z.output<typeof AttachmentLatestScanSchema>;
 

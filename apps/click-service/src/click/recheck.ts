@@ -291,6 +291,11 @@ export class Rechecker {
       lookalike,
       shortened,
       fetch: { required: fetchRequired, skippedLimit: false, result: fetchResult },
+      // The scan-time download verdict (ATP-3 SA10) is content-based and is never re-fetched at
+      // click time: its stored `url.download_*` codes are carried over (the mapper keeps only
+      // those), so a link whose download was malicious, suspicious or executable at scan time is
+      // never re-evaluated as clean when clicked.
+      download: scanRow !== null ? { codes: storedCodes } : null,
       dynamic,
       tenant: { allowedDomains: settings.allowedDomains, blockedDomains: settings.blockedDomains },
       suspiciousHops: this.options.suspiciousHops,

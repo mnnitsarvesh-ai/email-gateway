@@ -131,6 +131,10 @@ const STATIC_FLAGS = new Set([
   'url.control_chars',
   'url.text_mismatch',
   'url.too_long',
+  // Step ATP-3 SA7/SA8: the raising heuristic flags make a URL a `suspicious`-mode fetch candidate.
+  'url.tld_high_risk',
+  'url.path_executable_file',
+  'url.heuristics_combined',
 ]);
 
 /** Static risk (U9 `suspicious` mode): static S-rule signals + non-clear reputation answers. */

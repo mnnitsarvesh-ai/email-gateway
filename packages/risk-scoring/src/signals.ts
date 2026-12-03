@@ -1,5 +1,6 @@
 import {
   ATTACHMENT_REASON_CODES,
+  attachmentStaticCodesOf,
   BEC_REASON_CODES,
   DLP_REASON_CODES,
   ENGINE_NAMES,
@@ -384,6 +385,9 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     ALL,
   ),
   sig('credential_link_malicious', 'credential', ['bec:bec.link.malicious'], 500, N, ALL),
+  // Additive signal of step ATP-3 (SA12, ADR-0114): a password form inside an email body
+  // (engine-level `html.password_form`). Old inputs never carry it (risk-signals/1 replays).
+  sig('html_body_password_form', 'credential', ['url:html.password_form'], 300, N, IN),
   // url_structure (capped_sum 300)
   sig('url_redirect_internal', 'url_structure', ['url:url.redirect_blocked_internal'], 200, N, ALL),
   sig(
@@ -411,6 +415,10 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     ALL,
   ),
   sig('url_too_long', 'url_structure', ['url:url.too_long'], 40, T, ALL),
+  // Additive signals of step ATP-3 (SA12): suspicious TLD, combined heuristics, executable link.
+  sig('url_suspicious_tld', 'url_structure', ['url:url.tld_high_risk'], 100, T, ALL),
+  sig('url_heuristics_combined', 'url_structure', ['url:url.heuristics_combined'], 120, T, ALL),
+  sig('url_executable_path', 'url_structure', ['url:url.path_executable_file'], 150, N, ALL),
   // phishing_content (max)
   sig(
     'phish_link_mismatch_auth',
@@ -442,6 +450,8 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     N,
     ALL,
   ),
+  // Additive signal of step ATP-3 (SA12): a file served by a scanned link is malware (M7).
+  sig('url_download_malware', 'attachment_malware', ['url:url.download_malicious'], 1000, N, ALL),
   // attachment_risky (max)
   sig(
     'attachment_disguised_exec',
@@ -495,6 +505,32 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   sig('attachment_malformed', 'attachment_risky', ['attachment:archive.malformed'], 200, N, ALL),
   sig('attachment_macros', 'attachment_risky', ['attachment:office.macros'], 100, N, ALL),
   sig('attachment_yara_low', 'attachment_risky', ['attachment:yara.low'], 80, N, ALL),
+  // Additive signals of step ATP-3 (SA12, ADR-0114): in-round static findings by their fixed
+  // confidence (low codes are informational) and suspicious/executable downloads of scanned links.
+  sig(
+    'attachment_static_high',
+    'attachment_risky',
+    attachmentStaticCodesOf('high').map((c) => `attachment:${c}`),
+    450,
+    N,
+    ALL,
+  ),
+  sig(
+    'attachment_static_medium',
+    'attachment_risky',
+    attachmentStaticCodesOf('medium').map((c) => `attachment:${c}`),
+    200,
+    N,
+    ALL,
+  ),
+  sig(
+    'url_download_suspicious',
+    'attachment_risky',
+    ['url:url.download_suspicious', 'url:url.download_executable'],
+    350,
+    N,
+    ALL,
+  ),
   // bec_impersonation (max)
   sig(
     'bec_exec_freemail',
@@ -640,6 +676,9 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
       'url:url.fetch_skipped_limit',
       // Additive placement of step ATP-2 (QR9): an image was not fully decoded (unknown effect).
       'url:qr.decode_incomplete',
+      // Additive placements of step ATP-3 (SA12): a static budget, an incomplete document.
+      'attachment:static.analysis_partial',
+      'url:url.document_incomplete',
     ],
     60,
     N,
@@ -654,6 +693,8 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
       'url:url.invalid',
       // Placement decided in WP2 (wp2 note): U3, the dynamic fetch failed (unknown effect).
       'url:url.dynamic_failed',
+      // Step ATP-3 (SA12): a download could not be scanned (unknown effect, U4).
+      'url:url.download_not_scanned',
     ],
     60,
     N,
@@ -729,7 +770,9 @@ export function signalForAssertion(assertion: string): RiskSignalDefinition | un
  * lists so that it stays complete: the `clean.*` codes, `URL_INFORMATIONAL_CODES` except
  * `url.fetch_skipped_limit` (coverage), `url.none`, `attachment.none`, the ATP-1 low-confidence
  * intelligence codes `url.intel_low_confidence` and `hash.intel_low_confidence` (TI8), the ATP-2
- * QR marker `url.from_qr` (QR9), `bayes.ham`,
+ * QR marker `url.from_qr` (QR9), the ATP-3 low-confidence static codes, `hash.first_seen`, the
+ * informational heuristic/document/download URL codes and the informational `html.*` codes (SA12),
+ * `bayes.ham`,
  * `fuzzy.unknown`, `auth.dmarc_fail_arc_trusted`, the Rspamd `engine.*` codes (their effect is the
  * `unknown` status), the attachment `engine.*` attempt-failure codes (their effect is the
  * `failed` status, R6), `bec.trusted_sender` (trust is R7), `bec.feedback_suppressed`,
@@ -767,6 +810,21 @@ export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
   'attachment:hash.intel_low_confidence',
   // Step ATP-2 (QR9): the per-URL QR marker is informational (the QR evidence is qr.url_threat).
   'url:url.from_qr',
+  // Step ATP-3 (SA12): low static codes (except static.analysis_partial: coverage), the first
+  // seen hash, informational heuristics, the document source, truncated downloads, HTML structure.
+  ...attachmentStaticCodesOf('low').map((c) => `attachment:${c}`),
+  'attachment:hash.first_seen',
+  'url:url.tld_elevated_risk',
+  'url:url.path_credential_keywords',
+  'url:url.query_redirect_param',
+  'url:url.query_recipient_address',
+  'url:url.encoded_payload',
+  'url:url.from_document',
+  'url:url.download_incomplete',
+  'url:html.external_form',
+  'url:html.hidden_text',
+  'url:html.image_only',
+  'url:html.script',
   // bec
   'bec:clean.below_threshold',
   'bec:bec.trusted_sender',

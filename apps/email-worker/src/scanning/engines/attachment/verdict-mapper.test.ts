@@ -67,6 +67,7 @@ const content = (
   archive: null,
   limits: [],
   codes: [],
+  static: null,
   ...over,
 });
 const archive = (over: Partial<ArchiveContent> = {}): ArchiveContent => ({
@@ -604,5 +605,195 @@ describe('engine level (A0, E1, aggregation)', () => {
       { index: 0, verdict: 'unknown' },
     ]);
     expect(selectSandbox([{ result: suspicious, stored: true }], 0)).toEqual([]);
+  });
+});
+
+describe('static findings and first-seen (step ATP-3 SA3, SA5; attachment-map/2 additive)', () => {
+  const staticContent = (
+    analyses: NonNullable<ContentResult['static']>['analyses'],
+    partial = false,
+  ): ContentResult['static'] => ({
+    analyzerVersion: 'sandbox-static/1',
+    analyses,
+    partial,
+    partialReasons: partial ? ['entries'] : [],
+  });
+  const format = (codes: string[], scope = 'attachment') => ({
+    scope,
+    kind: 'format' as const,
+    format: 'pdf',
+    findings: codes.map((code) => ({ code, count: 2 })),
+  });
+
+  it('maps an att-inspect/1 content result (no static field) exactly as before', () => {
+    const legacy = { ...content() } as Partial<ContentResult>;
+    delete legacy.static;
+    const before = map(input({ content: legacy as ContentResult }));
+    expect(before).toMatchObject({
+      verdict: 'clean',
+      reasonCodes: ['clean.no_findings'],
+      staticAnalysis: null,
+    });
+  });
+
+  it('raises suspicious for high and medium codes, informational for low ones, never malicious', () => {
+    const high = map(
+      input({
+        content: content({
+          static: staticContent([format(['static.pdf_open_action_js', 'static.embedded_urls'])]),
+        }),
+      }),
+    );
+    expect(high.verdict).toBe('suspicious');
+    expect(high.reasonCodes).toEqual(['static.pdf_open_action_js', 'static.embedded_urls']);
+    expect(high.staticAnalysis).toEqual({
+      v: 1,
+      analyzerVersion: 'sandbox-static/1',
+      partial: false,
+      findings: [
+        { code: 'static.pdf_open_action_js', confidence: 'high', count: 2, scope: 'attachment' },
+        { code: 'static.embedded_urls', confidence: 'low', count: 2, scope: 'attachment' },
+      ],
+    });
+    const medium = map(
+      input({ content: content({ static: staticContent([format(['static.pdf_javascript'])]) }) }),
+    );
+    expect(medium).toMatchObject({ verdict: 'suspicious', reasonCodes: ['static.pdf_javascript'] });
+    const low = map(
+      input({
+        content: content({
+          static: staticContent([format(['static.pdf_embedded_file', 'static.eicar_test'])]),
+        }),
+      }),
+    );
+    expect(low.verdict).toBe('clean');
+    expect(low.reasonCodes).toEqual([
+      'clean.no_findings',
+      'static.eicar_test',
+      'static.pdf_embedded_file',
+    ]);
+    // static.office_macro is office.macros (informational), never a static code of its own.
+    const macro = map(
+      input({ content: content({ static: staticContent([format(['static.office_macro'])]) }) }),
+    );
+    expect(macro.reasonCodes).toEqual(['clean.no_findings', 'office.macros']);
+    expect(macro.staticAnalysis?.findings).toEqual([]);
+  });
+
+  it('keeps script/markup analyses of a text-like file only for a matching effective type', () => {
+    const textLike = (ext: FileTypeId | null) =>
+      map(
+        input({
+          ext,
+          content: content(
+            {
+              static: staticContent([
+                {
+                  scope: 'attachment',
+                  kind: 'script',
+                  format: 'script',
+                  findings: [{ code: 'static.script_download_cradle', count: 1 }],
+                },
+                {
+                  scope: 'attachment',
+                  kind: 'markup',
+                  format: 'html',
+                  findings: [{ code: 'static.html_password_form', count: 1 }],
+                },
+              ]),
+            },
+            'text',
+          ),
+        }),
+      );
+    const staticCodes = (ext: FileTypeId | null) =>
+      textLike(ext).reasonCodes.filter((c) => c.startsWith('static.'));
+    // ps1 and hta are also on the platform deny list (type.denied); only the static codes matter.
+    expect(textLike('script_ps1')).toMatchObject({
+      detectedType: 'script_ps1',
+      verdict: 'suspicious',
+    });
+    expect(staticCodes('script_ps1')).toEqual(['static.script_download_cradle']);
+    expect(staticCodes('html')).toEqual(['static.html_password_form']);
+    // .hta: an HTML application is both.
+    expect(staticCodes('hta').sort()).toEqual([
+      'static.html_password_form',
+      'static.script_download_cradle',
+    ]);
+    expect(textLike(null)).toMatchObject({ verdict: 'clean', reasonCodes: ['clean.no_findings'] });
+    expect(textLike('text').staticAnalysis?.findings).toEqual([]);
+  });
+
+  it('adds entry-scoped findings to the archive findings', () => {
+    const result = map(
+      input({
+        ext: 'zip',
+        content: content(
+          {
+            archive: archive({
+              entryHashes: [
+                { path: '0', sha256: 'b'.repeat(64), type: 'ooxml_word', ext: 'ooxml_word' },
+              ],
+            }),
+            static: staticContent([format(['static.office_dde', 'static.embedded_urls'], '0')]),
+          },
+          'zip',
+        ),
+      }),
+    );
+    expect(result.verdict).toBe('suspicious');
+    expect(result.archive?.findings).toEqual([
+      { path: '0', type: 'ooxml_word', reasonCodes: ['static.office_dde', 'static.embedded_urls'] },
+    ]);
+    expect(result.staticAnalysis?.findings.map((f) => f.scope)).toEqual(['0', '0']);
+  });
+
+  it('records a partial analysis and the first-seen hash as informational', () => {
+    const result = map({
+      ...input({ content: content({ static: staticContent([], true) }) }),
+      firstSeen: true,
+    });
+    expect(result).toMatchObject({
+      verdict: 'clean',
+      reasonCodes: ['clean.no_findings', 'hash.first_seen', 'static.analysis_partial'],
+      staticAnalysis: { partial: true, findings: [] },
+    });
+    // The engine level keeps them informational too.
+    const engine = mapEngine({
+      attachments: [result],
+      parseIncomplete: false,
+      countExceeded: false,
+    });
+    expect(engine.outcome).toBe('clean');
+    expect(engine.reasonCodes).toEqual([
+      'clean.no_findings',
+      'hash.first_seen',
+      'static.analysis_partial',
+    ]);
+  });
+
+  it('bounds the stored findings at 64 and merges repeated codes by scope', () => {
+    const many = Array.from({ length: 70 }, (_, i) => format(['static.pdf_javascript'], String(i)));
+    const result = map(
+      input({
+        ext: 'zip',
+        content: content({ archive: archive(), static: staticContent(many) }, 'zip'),
+      }),
+    );
+    expect(result.staticAnalysis?.findings).toHaveLength(64);
+    const twice = map(
+      input({
+        content: content({
+          static: staticContent([
+            format(['static.embedded_urls']),
+            format(['static.embedded_urls']),
+          ]),
+        }),
+      }),
+    );
+    expect(twice.staticAnalysis?.findings).toHaveLength(1);
+    expect(
+      contentVerdict(content({ static: staticContent([format(['static.pdf_launch'])]) })),
+    ).toBe('suspicious');
   });
 });

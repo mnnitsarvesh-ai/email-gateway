@@ -1,4 +1,4 @@
-import { CLICK_DECISIONS } from '@email-gateway/security-contracts';
+import { CLICK_DECISIONS, urlDownloadResultSchema } from '@email-gateway/security-contracts';
 import { z } from 'zod';
 import { defineListQuery } from '../../http/listing/list-query';
 import {
@@ -74,6 +74,13 @@ export const MessageUrlItemSchema = UrlFieldsSchema.extend({
       verdict: tenantUrlShape.verdict,
       reasonCodes: z.array(z.string()),
       rewritten: z.boolean(),
+      download: urlDownloadResultSchema
+        .nullable()
+        .describe(
+          'Step ATP-3: the scanned download of the final response (hash, size, type, ClamAV, ' +
+            'YARA rule names, known hash, static codes, verdict); null when nothing was ' +
+            'downloaded or for rounds before ATP-3',
+        ),
     })
     .nullable()
     .describe(
@@ -133,6 +140,7 @@ export const URL_EXAMPLES = {
           verdict: 'malicious',
           reasonCodes: ['url.feed_malicious'],
           rewritten: true,
+          download: null,
         },
         rewrite: { round: 0, status: 'rewritten', skipReason: null },
         clicks: { total: 3, byDecision: { blocked: 2, continued: 1 } },

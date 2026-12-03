@@ -1,7 +1,8 @@
 /**
  * Entry of the static analyzer child (step 4.6 X4). Started by `AnalyzerChildRunner` (one child
  * per task, never reused) with an EMPTY environment, `cwd` = the task scratch directory, the V8
- * heap cap and Node's permission model: reads of this directory and `<scratch>/in` only, writes
+ * heap cap and Node's permission model: reads of this directory, the `@email-gateway/static-analysis`
+ * package directory (step ATP-3 SA1) and `<scratch>/in` only, writes
  * to `<scratch>/out` only, no child processes, no worker threads, no addons; on Linux under
  * `prlimit` (CPU, address space, no core files). stdin/stdout are closed; stderr is read by the
  * parent only to classify a fatal V8 exit, never logged.
@@ -9,12 +10,11 @@
  * It reports its handshake, analyzes exactly one sample (`<scratch>/in/sample`, mode 0400, never
  * executable) and replies with a bounded result. It never evaluates the sample: no `eval`, no
  * `vm`, no JavaScript engine for page scripts, no external tools — only the pure analyzers of
- * this directory.
+ * `@email-gateway/static-analysis` (node built-ins only, moved there unchanged in step ATP-3).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ANALYZER_VERSION } from './analyzers/analysis';
-import { analyzeSample } from './analyzers/analyze';
+import { analyzeSample, ANALYZER_VERSION } from '@email-gateway/static-analysis';
 import {
   type ChildMessage,
   isParentMessage,

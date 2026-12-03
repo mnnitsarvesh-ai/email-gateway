@@ -85,6 +85,8 @@ export const attachmentResultSelect = {
   yaraBundleId: true,
   yaraMatches: true,
   archive: true,
+  // Step ATP-3 SA3/SA13: the static findings (migration 50; null for older rows).
+  staticAnalysis: true,
   knownHashSeverity: true,
   // Not `cache_result` / `duration_ms`: never shown to tenants (they reveal the cross-tenant
   // content cache, step 4.2 A10/A16).
@@ -199,6 +201,8 @@ export const urlResultSelect = {
   finalUrl: true,
   finalStatus: true,
   landing: true,
+  // Step ATP-3 SA10/SA13: the scanned download summary (migration 50; null for older rows).
+  download: true,
   rewritten: true,
   // Not `fetch_cache` / `duration_ms`: never shown to tenants (they reveal the cross-tenant
   // reputation/chain caches, step 4.3 U6/U16).

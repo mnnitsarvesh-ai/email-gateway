@@ -16,11 +16,13 @@ import {
   wordPartText,
   type OfficePartRole,
 } from './office';
-import { extractPdfText } from './pdf';
+import { extractPdfText, LinkCollector } from './pdf';
 import { capText, csvDelimiter, decodeText, delimitedToTable } from './text';
 import {
   DEFAULT_EXTRACT_LIMITS,
   EMPTY_WALK,
+  MAX_EXTRACTED_LINK_CHARS,
+  MAX_EXTRACTED_LINKS,
   type DlpExtractedSegment,
   type DlpExtraction,
   type ExtractHint,
@@ -217,8 +219,45 @@ const EMBEDDED_OBJECT = /(?:^|\/)embeddings\/|^Object [0-9]+\//;
 /** Buffered XML of office parts that need their siblings (UTF-16 code units). */
 const MAX_BUFFERED_XML_CHARS = 32 * 1024 * 1024;
 
+/** An OOXML relationships part (`word/_rels/document.xml.rels`, `_rels/.rels`, …). */
+const RELS_PART = /(?:^|\/)_rels\/[^/]*\.rels$/i;
+const RELATIONSHIP = /<(?:\w+:)?Relationship\b([^>]*)>/g;
+const REL_ATTRIBUTE = /\b(Type|Target|TargetMode)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/** External hyperlink targets of an OOXML relationships part (step ATP-3 SA6). */
+export function externalHyperlinks(xml: string): string[] {
+  const links: string[] = [];
+  for (const match of xml.slice(0, 4 * 1024 * 1024).matchAll(RELATIONSHIP)) {
+    const attrs: Record<string, string> = {};
+    for (const a of (match[1] ?? '').matchAll(REL_ATTRIBUTE)) attrs[a[1]!] = a[2] ?? a[3] ?? '';
+    if ((attrs.TargetMode ?? '').toLowerCase() !== 'external') continue;
+    if (!/\/hyperlink$/i.test(attrs.Type ?? '')) continue;
+    const target = (attrs.Target ?? '').replace(
+      /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi,
+      (entity, dec?: string, hex?: string, named?: string) => {
+        if (named) return XML_ENTITIES[named.toLowerCase()] ?? entity;
+        const code = dec ? Number(dec) : parseInt(hex ?? '', 16);
+        return Number.isInteger(code) && code > 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : entity;
+      },
+    );
+    links.push(target);
+  }
+  return links;
+}
+
 export class ExtractionSession {
   private readonly limits: ExtractLimits;
+  /** Step ATP-3 SA6: links collected when `hint.links` is set. */
+  private readonly links: LinkCollector | null;
   private readonly children = new Map<string, Pending[]>();
   private entries = 0;
   private chars = 0;
@@ -230,6 +269,9 @@ export class ExtractionSession {
     limits: Partial<ExtractLimits> = {},
   ) {
     this.limits = { ...DEFAULT_EXTRACT_LIMITS, ...limits };
+    this.links = hint.links
+      ? new LinkCollector(MAX_EXTRACTED_LINKS, MAX_EXTRACTED_LINK_CHARS)
+      : null;
   }
 
   /** The walker's entry visitor (`onEntry(data, path, depth, type, ext, name)`). */
@@ -254,6 +296,9 @@ export class ExtractionSession {
       reasons: [],
       kind: kindOf(formatOf(type, ext, null)),
     };
+    if (this.links && name !== null && RELS_PART.test(name)) {
+      for (const link of externalHyperlinks(decodeText(data).text)) this.links.add(link);
+    }
     if (OFFICE.has(type)) {
       const office = this.office(path, type, this.takeChildren(path), ext);
       pending.segments = office.segments;
@@ -461,7 +506,12 @@ export class ExtractionSession {
     if (format === 'image') return { segments: [], reasons: ['image'] };
     if (format === 'unsupported') return { segments: [], reasons: ['unsupported_type'] };
     if (format === 'pdf') {
-      const pdf = await extractPdfText(data, this.limits.pdfMaxPages, max);
+      const pdf = await extractPdfText(
+        data,
+        this.limits.pdfMaxPages,
+        max,
+        this.links ? { links: this.links } : {},
+      );
       if (pdf.status === 'not_extracted') return { segments: [], reasons: pdf.reasons };
       const capped = capText(pdf.pages.join('\n'), max);
       return {
@@ -599,6 +649,7 @@ export class ExtractionSession {
       reasons,
       segments: segments.filter((s) => s.text.length > 0 || s.truncated),
       entriesVisited: this.entries,
+      ...(this.links ? { links: this.links.links } : {}),
     };
   }
 }

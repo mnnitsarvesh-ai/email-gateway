@@ -3,7 +3,7 @@
 // (or the API and its OpenAPI snapshot), then run the command again.
 import type { NotApplicableOperation, OperationTool } from './types';
 
-export const REGISTRY_VERSION = '5600b9c434d63379';
+export const REGISTRY_VERSION = '4145d6d33965d2a2';
 
 export const OPERATION_TOOLS: readonly OperationTool[] = [
   {
@@ -14279,6 +14279,16 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
           description:
             'One quarantine entry state: at least one entry of the message (any recipient and round) is currently in it. Requires `quarantine:read`',
         },
+        url: {
+          type: 'string',
+          description:
+            'Exact URL found in the message (body, attachment, QR code or document; at most 2048 characters): normalized like the URL engine does (scheme and host case, default port, IDN, no fragment or userinfo) and matched on its SHA-256 (index driver). A value that is not an absolute http(s) URL is `400`. Au…',
+        },
+        urlDomain: {
+          type: 'string',
+          description:
+            'Registrable domain of any URL found in the message (`login.example.co.uk` searches `example.co.uk`; IDNs in U- or A-label form; index driver). An IP address or a public suffix alone is `400`',
+        },
       },
       additionalProperties: false,
     },
@@ -14310,6 +14320,8 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
       'recipientDomain',
       'deliveryStatus',
       'quarantineStatus',
+      'url',
+      'urlDomain',
     ],
     hasBody: false,
     requirement: { mode: 'all', permissions: ['message:read'] },

@@ -8,6 +8,8 @@ import {
   validateMessageId,
   validateSubject,
   validateSubjectPrefix,
+  validateUrl,
+  validateUrlDomain,
 } from './search-fields';
 
 const value = (result: ReturnType<typeof validateAddress>) => (result.ok ? result.value : null);
@@ -64,7 +66,22 @@ describe('explorer search validators (mirror the api rules)', () => {
     expect(isMessageUuid('<01933c3a@x>')).toBe(false);
   });
 
-  it('offers the eight search fields of §2 E10', () => {
+  it('step ATP-3: URL is an absolute http(s) link, URL domain a domain name (not an IP)', () => {
+    expect(value(validateUrl(' https://Login.Example.com/pay?x=1#top '))).toBe(
+      'https://Login.Example.com/pay?x=1#top',
+    );
+    expect(validateUrl('example.com/pay').ok).toBe(false);
+    expect(validateUrl('ftp://files.example/a').ok).toBe(false);
+    expect(validateUrl('javascript:alert(1)').ok).toBe(false);
+    expect(validateUrl(`https://a.example/${'x'.repeat(2048)}`).ok).toBe(false);
+    expect(value(validateUrlDomain('login.example.co.uk'))).toBe('login.example.co.uk');
+    expect(value(validateUrlDomain('münchen.example'))).toBe('münchen.example');
+    expect(validateUrlDomain('192.0.2.1').ok).toBe(false);
+    expect(validateUrlDomain('localhost').ok).toBe(false);
+    expect(validateUrlDomain('a/b.example').ok).toBe(false);
+  });
+
+  it('offers the eight search fields of §2 E10 and the two URL fields of step ATP-3', () => {
     expect(SEARCH_FIELDS.map((field) => field.label)).toEqual([
       'Sender (envelope)',
       'Sender (From header)',
@@ -74,6 +91,8 @@ describe('explorer search validators (mirror the api rules)', () => {
       'Message ID',
       'Sender domain',
       'Recipient domain',
+      'URL',
+      'URL domain',
     ]);
   });
 });

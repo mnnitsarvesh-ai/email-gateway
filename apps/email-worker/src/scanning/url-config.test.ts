@@ -1,4 +1,5 @@
 import { URL_PLATFORM_DEFAULTS } from '@email-gateway/security-contracts';
+import { URL_TLD_LIST } from '@email-gateway/url-security';
 import { describe, expect, it } from 'vitest';
 import { loadWorkerConfig } from '../config';
 import {
@@ -100,6 +101,22 @@ describe('url engine config (step 4.3 §5, U17)', () => {
     expect(urlPlatformFromConfig(config)).toEqual({
       ...URL_PLATFORM_DEFAULTS,
       rewrite: { ...URL_PLATFORM_DEFAULTS.rewrite, directions: ['inbound'] },
+      // Step ATP-3 SA7: the platform suspicious-TLD list of url-security.
+      tldList: URL_TLD_LIST,
+    });
+    // Step ATP-3 §3.4 defaults.
+    expect(config).toMatchObject({
+      URL_HEURISTICS_ENABLED: true,
+      URL_DOCUMENT_URLS_ENABLED: true,
+      URL_DOCUMENT_MAX_ATTACHMENTS: 5,
+      URL_DOCUMENT_MAX_BYTES: 16_777_216,
+      URL_DOCUMENT_EXTRACTOR_POOL_SIZE: 1,
+      URL_DOCUMENT_EXTRACTOR_RLIMITS: 'required',
+      URL_DOWNLOAD_SCAN_ENABLED: true,
+      URL_DOWNLOAD_MAX_PER_MESSAGE: 3,
+      URL_DOWNLOAD_MAX_BYTES: 8_388_608,
+      URL_DOWNLOAD_INSPECTOR_POOL_SIZE: 1,
+      URL_DOWNLOAD_INSPECTOR_RLIMITS: 'required',
     });
   });
 

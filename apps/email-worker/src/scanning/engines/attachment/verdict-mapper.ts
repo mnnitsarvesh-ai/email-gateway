@@ -1,6 +1,9 @@
 import {
   type ArchiveFinding,
   ATTACHMENT_MAPPING_VERSION,
+  ATTACHMENT_STATIC_CONFIDENCE,
+  type AttachmentStaticCode,
+  type AttachmentStaticFinding,
   type AttachmentCacheResult,
   type AttachmentEffectiveSettings,
   type AttachmentReasonCode,
@@ -15,6 +18,8 @@ import {
   MAX_ARCHIVE_FINDINGS,
   MAX_REASON_CODES,
   MAX_SIGNALS,
+  MAX_STATIC_FINDINGS,
+  type StaticConfidence,
   type TiGate,
   type TiSourceKind,
   intelGateRank,
@@ -31,6 +36,12 @@ import { executableDisguised, typeMismatch } from './type-rules';
  * with a definite ClamAV `OK` and nothing raised, §2.0 invariant 1). Tenant settings (A8) can
  * only raise verdicts and add deny-list entries. The engine level adds A0 (no attachments →
  * `skipped`), E1 (incomplete parse → at least `suspicious`) and the attachment-count limit.
+ *
+ * Step ATP-3 SA3 (additive, still `attachment-map/2`: an `att-inspect/1` content result has no
+ * static analysis and maps exactly as before): static findings raise by their fixed confidence
+ * (`high`/`medium` → suspicious, `low` → informational; never malicious), script/markup analyses of
+ * a text-like file count only for a matching effective type, entry-scoped findings are added to
+ * the archive findings, `static.analysis_partial` and `hash.first_seen` (SA5) are informational.
  */
 export const MAPPING_VERSION = ATTACHMENT_MAPPING_VERSION;
 
@@ -75,6 +86,65 @@ export interface MapInput {
   hashes: { outer: KnownHashHit | null; inner: ReadonlyMap<string, KnownHashHit> };
   cache: AttachmentCacheResult;
   durationMs: number;
+  /**
+   * Step ATP-3 SA5: the SHA-256 has no row of the organization in the look-back window
+   * (`hash.first_seen`, informational); false/absent when not asked or the lookup failed.
+   */
+  firstSeen?: boolean;
+}
+
+/** The fixed confidence of a static code or of the two SA3 markers, else null. */
+export function staticConfidenceOf(code: string): StaticConfidence | null {
+  return (ATTACHMENT_STATIC_CONFIDENCE as Readonly<Record<string, StaticConfidence>>)[code] ?? null;
+}
+
+const CONFIDENCE_RANK: Readonly<Record<StaticConfidence, number>> = { high: 2, medium: 1, low: 0 };
+
+/** Effective types for which the `markup` analysis of a text-like file counts (SA2). */
+const MARKUP_TYPES: ReadonlySet<FileTypeId> = new Set<FileTypeId>(['html', 'svg', 'xml', 'hta']);
+
+/**
+ * The static findings that count for an attachment of effective type `detected` (SA2, SA3):
+ * merged by code and scope (largest count), sorted by confidence, scope, code; at most
+ * `MAX_STATIC_FINDINGS`. `static.office_macro` is reported as `office.macros` (`macroScopes`).
+ */
+export function staticFindingsOf(
+  content: ContentResult,
+  detected: FileTypeId,
+): { findings: AttachmentStaticFinding[]; macroScopes: string[] } {
+  const merged = new Map<string, AttachmentStaticFinding>();
+  const macroScopes = new Set<string>();
+  const family = fileType(detected).family;
+  for (const analysis of content.static?.analyses ?? []) {
+    if (analysis.kind === 'script' && family !== 'script') continue;
+    if (analysis.kind === 'markup' && !MARKUP_TYPES.has(detected)) continue;
+    for (const finding of analysis.findings) {
+      if (finding.code === 'static.office_macro') {
+        macroScopes.add(analysis.scope);
+        continue;
+      }
+      const confidence = staticConfidenceOf(finding.code);
+      if (confidence === null || finding.code === 'static.analysis_partial') continue;
+      const key = `${finding.code}|${analysis.scope}`;
+      const previous = merged.get(key);
+      merged.set(key, {
+        code: finding.code as AttachmentStaticCode,
+        confidence,
+        count: Math.max(previous?.count ?? 0, Math.min(Math.max(1, finding.count), 1_000_000)),
+        scope: analysis.scope,
+      });
+    }
+  }
+  const findings = [...merged.values()]
+    .sort(
+      (a, b) =>
+        CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence] ||
+        Number(b.scope === 'attachment') - Number(a.scope === 'attachment') ||
+        (a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0) ||
+        (a.code < b.code ? -1 : a.code > b.code ? 1 : 0),
+    )
+    .slice(0, MAX_STATIC_FINDINGS);
+  return { findings, macroScopes: [...macroScopes] };
 }
 
 /** `attachment-map/2` known-hash rule (TI7): the code and the verdict a hash hit raises. */
@@ -116,6 +186,8 @@ export function clamavRule(
 
 /** Verdict a code raises on its own (entry findings ordering; mirrors the attachment rules). */
 function codeRaise(code: AttachmentReasonCode, settings: AttachmentEffectiveSettings): Raise {
+  const confidence = staticConfidenceOf(code);
+  if (confidence !== null) return confidence === 'low' ? 'info' : 'suspicious';
   switch (code) {
     case 'malware.known_hash':
     case 'malware.clamav':
@@ -230,6 +302,7 @@ export function mapAttachment(
   }
 
   let mismatch = false;
+  let staticFindings: ReturnType<typeof staticFindingsOf> | null = null;
   const findings = new Map<string, { type: FileTypeId; codes: Set<AttachmentReasonCode> }>();
   const entryFinding = (path: string, type: FileTypeId, code: AttachmentReasonCode) => {
     const current = findings.get(path) ?? { type, codes: new Set<AttachmentReasonCode>() };
@@ -273,6 +346,22 @@ export function mapAttachment(
       mismatch = true;
     }
 
+    // SA3: static findings by confidence; entry-scoped ones are archive findings too.
+    const entryType = (path: string): FileTypeId =>
+      content.archive?.entryHashes.find((e) => e.path === path)?.type ?? 'unknown';
+    staticFindings = staticFindingsOf(content, detected);
+    for (const finding of staticFindings.findings) {
+      const raise = finding.confidence === 'low' ? 'info' : 'suspicious';
+      raised.add(finding.code, raise);
+      if (finding.scope !== 'attachment')
+        entryFinding(finding.scope, entryType(finding.scope), finding.code);
+    }
+    for (const scope of staticFindings.macroScopes) {
+      raised.add('office.macros', 'info');
+      if (scope !== 'attachment') entryFinding(scope, entryType(scope), 'office.macros');
+    }
+    if (content.static?.partial) raised.add('static.analysis_partial', 'info');
+
     const archive = content.archive;
     if (archive) {
       for (const finding of archive.findings) {
@@ -308,6 +397,9 @@ export function mapAttachment(
       }
     }
   }
+
+  // SA5: first seen in the organization (informational).
+  if (input.firstSeen) raised.add('hash.first_seen', 'info');
 
   // C1: clean only for a complete inspection with a definite ClamAV OK and nothing raised.
   let verdict = raised.verdict;
@@ -373,6 +465,15 @@ export function mapAttachment(
         }
       : null,
     knownHash,
+    staticAnalysis:
+      content?.static && staticFindings
+        ? {
+            v: 1,
+            analyzerVersion: content.static.analyzerVersion,
+            partial: content.static.partial,
+            findings: staticFindings.findings,
+          }
+        : null,
     cache: input.cache,
     durationMs: Math.max(0, Math.round(input.durationMs)),
   };
@@ -400,8 +501,11 @@ export function mostSevereHash(
   return best ? { severity: best.severity, family: best.family } : null;
 }
 
-/** Neutral settings: the verdict a content result implies on its own (cache TTL, A10). */
-const NEUTRAL: AttachmentEffectiveSettings = {
+/**
+ * Neutral settings: the verdict a content result implies on its own (cache TTL, A10; step ATP-3
+ * SA10: the url engine's download scanning).
+ */
+export const NEUTRAL_SETTINGS: Readonly<AttachmentEffectiveSettings> = {
   maxAttachmentBytes: Number.MAX_SAFE_INTEGER,
   deniedTypes: [],
   allowedTypes: null,
@@ -428,7 +532,7 @@ export function contentVerdict(content: ContentResult): AttachmentVerdict {
       cache: 'miss',
       durationMs: 0,
     },
-    NEUTRAL,
+    NEUTRAL_SETTINGS,
   ).verdict;
 }
 
@@ -512,7 +616,8 @@ function attachmentRaise(code: AttachmentReasonCode, attachment: AttachmentResul
     code === 'yara.low' ||
     code === 'office.macros' ||
     code === 'hash.intel_low_confidence' ||
-    code.startsWith('filename.')
+    code.startsWith('filename.') ||
+    staticConfidenceOf(code) === 'low'
   ) {
     return 'info';
   }

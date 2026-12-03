@@ -72,6 +72,8 @@ export function dlpLimitsFromConfig(config: Readonly<WorkerConfig>): DlpEngineLi
       ...inspectLimitsFromConfig(config),
       cpuSeconds: config.DLP_EXTRACT_CPU_SECONDS,
       maxRssMb: config.DLP_EXTRACT_MAX_RSS_MB,
+      // Step ATP-3: the extractor walks only; static analysis belongs to the inspector.
+      static: null,
     },
     extract: {
       maxTextChars: config.DLP_TEXT_MAX_CHARS_PER_PART,

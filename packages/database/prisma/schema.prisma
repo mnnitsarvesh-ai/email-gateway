@@ -3132,6 +3132,11 @@ model AttachmentScanResult {
   /// `{ format, supported, entries, depthReached, decompressedBytes, maxRatio, encrypted,
   /// findings[≤ 20] { path, type, reasonCodes } }` (A16); index paths, never entry names.
   archive             Json?
+  /// In-round static analysis (step ATP-3 SA3, migration 50): `{ v: 1, analyzerVersion, partial,
+  /// findings[≤ 64] { code, confidence, count, scope } }`; codes, counts and index paths only.
+  /// NULL when static analysis was disabled, the content was not scanned, or the row predates
+  /// ATP-3.
+  staticAnalysis      Json?                 @map("static_analysis")
   /// Most severe malware_signatures hit of the attachment or an archive entry.
   knownHashSeverity   Severity?             @map("known_hash_severity")
   cacheResult         AttachmentCacheResult @map("cache_result")
@@ -3454,6 +3459,11 @@ model UrlScanResult {
   /// `{ passwordFields, forms, crossOriginFormAction, formActionHosts, titleBrandMatches }`
   /// (U9); counts, booleans, hosts and brand ids only.
   landing          Json?
+  /// Scanned download of the final response (step ATP-3 SA10, migration 50): `{ v: 1, sha256,
+  /// sizeBytes, truncated, contentType, detectedType, typeFamily, clamavSignature, yaraRules[≤ 8],
+  /// knownHash { gate, severity }, staticCodes[≤ 16], verdict }`; never the bytes. NULL when
+  /// nothing was downloaded or the row predates ATP-3.
+  download         Json?
   rewritten        Boolean
   dynamicRequested Boolean        @map("dynamic_requested")
   /// Chain cache result of the fetch (never returned to tenants).

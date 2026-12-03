@@ -1,4 +1,4 @@
-import { type Analysis, countMatches, latin1 } from './analysis';
+import { type Analysis, countMatches } from './analysis';
 import { hostOfAuthority } from './generic';
 
 /**
@@ -26,7 +26,7 @@ function absoluteHost(url: string): ReturnType<typeof hostOfAuthority> {
 }
 
 export function analyzeHtml(bytes: Buffer, analysis: Analysis, format: 'html' | 'svg'): void {
-  const text = latin1(bytes);
+  const text = analysis.text(bytes);
   analysis.format = format;
   analysis.supported = true;
   const lower = text.toLowerCase();

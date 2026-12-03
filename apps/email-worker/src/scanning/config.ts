@@ -28,6 +28,7 @@ import { z } from 'zod';
 import { becConfigShape, validateBecConfig } from './bec-config';
 import { dlpConfigShape, validateDlpConfig } from './dlp-config';
 import { qrConfigShape, validateQrConfig } from './qr-config';
+import { urlDepthConfigShape, validateUrlDepthConfig } from './url-depth-config';
 import { riskConfigShape } from './risk/risk-config';
 import { sandboxConfigShape, validateSandboxConfig } from './sandbox/sandbox-config';
 import { urlConfigShape, validateUrlConfig } from './url-config';
@@ -182,6 +183,17 @@ function attachmentConfigShape() {
     ATTACHMENT_INSPECT_CPU_SECONDS: positiveInt.max(600).default(10),
     ATTACHMENT_INSPECT_MAX_RSS_MB: int.min(64).max(16_384).default(384),
     ATTACHMENT_YARA_TIMEOUT_MS: int.min(100).max(600_000).default(10_000),
+    // In-round static analysis budgets (step ATP-3 SA4; part of the content version).
+    ATTACHMENT_STATIC_ENABLED: flag.default(true),
+    ATTACHMENT_STATIC_MAX_BYTES: positiveInt.max(1_073_741_824).default(16_777_216),
+    ATTACHMENT_STATIC_MAX_ENTRIES: int.min(0).max(1_000).default(20),
+    ATTACHMENT_STATIC_MAX_TOTAL_BYTES: positiveInt.max(1_073_741_824).default(67_108_864),
+    ATTACHMENT_STATIC_BUDGET_MS: positiveInt.max(600_000).default(5_000),
+    // The analyzers' total inflate budget (≤ their own 64 MiB bound).
+    ATTACHMENT_STATIC_INFLATE_BYTES: positiveInt.max(67_108_864).default(33_554_432),
+    // First-seen hash (SA5): one bounded query per message.
+    ATTACHMENT_FIRST_SEEN_ENABLED: flag.default(true),
+    ATTACHMENT_FIRST_SEEN_LOOKBACK_DAYS: positiveInt.max(180).default(30),
     /** Another bundle directory with the layout of apps/email-worker/yara; empty = the bundled one. */
     ATTACHMENT_YARA_RULES_DIR: z.string().trim().default(''),
     /**
@@ -312,6 +324,7 @@ export const scanConfigShape = {
   ...attachmentConfigShape(),
   ...urlConfigShape(),
   ...qrConfigShape(),
+  ...urlDepthConfigShape(),
   ...threatIntelConfigShape(),
   ...becConfigShape(),
   ...dlpConfigShape(),
@@ -565,6 +578,16 @@ function validateAttachmentConfig(
       'must not exceed ATTACHMENT_INSPECT_TIMEOUT_MS (the CPU limit could never fire)',
     );
   }
+  // Step ATP-3 SA4: the soft static budget must end before the hard CPU kill.
+  if (cfg.ATTACHMENT_STATIC_BUDGET_MS >= cfg.ATTACHMENT_INSPECT_CPU_SECONDS * 1000) {
+    refuse(
+      'ATTACHMENT_STATIC_BUDGET_MS',
+      'must be below ATTACHMENT_INSPECT_CPU_SECONDS × 1000 (the soft budget must end before the CPU kill)',
+    );
+  }
+  if (cfg.ATTACHMENT_STATIC_MAX_BYTES > cfg.ATTACHMENT_STATIC_MAX_TOTAL_BYTES) {
+    refuse('ATTACHMENT_STATIC_MAX_BYTES', 'must not exceed ATTACHMENT_STATIC_MAX_TOTAL_BYTES');
+  }
   if (cfg.ATTACHMENT_YARA_TIMEOUT_MS > cfg.ATTACHMENT_INSPECT_TIMEOUT_MS) {
     refuse('ATTACHMENT_YARA_TIMEOUT_MS', 'must not exceed ATTACHMENT_INSPECT_TIMEOUT_MS');
   }
@@ -660,6 +683,7 @@ export function validateScanConfig(
   if (cfg.SCAN_ENGINES.includes('url')) {
     validateUrlConfig(cfg, runsUrlConsumer(cfg), engineQueueMaxAttempts('url'), refuse);
     validateQrConfig(cfg, refuse);
+    validateUrlDepthConfig(cfg, refuse);
   }
   if (cfg.SCAN_ENGINES.includes('bec')) {
     validateBecConfig(cfg, runsBecConsumer(cfg), engineQueueMaxAttempts('bec'), refuse);

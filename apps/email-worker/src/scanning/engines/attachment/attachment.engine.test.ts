@@ -21,6 +21,7 @@ import {
   type AttachmentRow,
   type AttachmentStore,
   InconsistentAttachmentReadError,
+  type SeenHashesQuery,
   type ParseRow,
 } from './attachment-store';
 import { ByteBudget } from './byte-budget';
@@ -91,6 +92,15 @@ class Store implements AttachmentStore {
   knownHashes(list: readonly string[]) {
     this.lookups.push([...list]);
     return Promise.resolve(new Map([...this.hashes].filter(([k]) => list.includes(k))));
+  }
+  /** SA5: hashes the organization saw before; `seenError` makes the query fail. */
+  seen = new Set<string>();
+  seenError: Error | null = null;
+  seenQueries: SeenHashesQuery[] = [];
+  seenHashes(query: SeenHashesQuery): Promise<Set<string>> {
+    this.seenQueries.push(query);
+    if (this.seenError) return Promise.reject(this.seenError);
+    return Promise.resolve(new Set(query.sha256s.filter((s) => this.seen.has(s))));
   }
 }
 
@@ -164,7 +174,9 @@ class Redis {
   }
 }
 
-function setup(options: { cache?: boolean; maxPerMessage?: number; sandbox?: boolean } = {}) {
+function setup(
+  options: { cache?: boolean; maxPerMessage?: number; sandbox?: boolean; firstSeen?: boolean } = {},
+) {
   const store = new Store();
   const parts = new Parts();
   const clamd = new Clamd();
@@ -200,6 +212,10 @@ function setup(options: { cache?: boolean; maxPerMessage?: number; sandbox?: boo
     parallelism: 2,
     sandbox: { enabled: options.sandbox ?? true, maxPerMessage: 5 },
     poolSize: 2,
+    ...(options.firstSeen !== undefined
+      ? { firstSeen: { enabled: options.firstSeen, lookbackDays: 30 } }
+      : {}),
+    now: () => new Date('2026-11-05T10:00:05Z'),
   });
   let nextId = 100n;
   const add = (bytes: Buffer, over: Partial<AttachmentRow> = {}): AttachmentRow => {
@@ -693,5 +709,59 @@ describe('AttachmentEngine (step 4.2 A3)', () => {
     const outage = Object.assign(new Error('S3 down'), { name: 'S3Stalled' });
     s.parts.read = () => Promise.reject(outage);
     await expect(scan(s)).rejects.toBe(outage);
+  });
+});
+
+describe('first-seen hash (step ATP-3 SA5)', () => {
+  it('asks once for the documents/scripts/markup/executables/archives and adds hash.first_seen', async () => {
+    const s = setup({ cache: false, firstSeen: true });
+    const pdf = s.add(corpus.pdfLike());
+    const seenPdf = s.add(corpus.pdfLike(2048));
+    const png = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
+      Buffer.alloc(64),
+    ]);
+    s.add(png, { filename: 'logo.png', declaredContentType: 'image/png' });
+    s.store.seen.add(seenPdf.sha256);
+    const outcome = await scan(s);
+    expect(outcome.kind).toBe('definite');
+    if (outcome.kind !== 'definite') return;
+    expect(s.store.seenQueries).toHaveLength(1);
+    const query = s.store.seenQueries[0]!;
+    expect(query).toMatchObject({ organizationId: ORG, messageId: 55n, timeoutMs: 2_000 });
+    expect(query.since.toISOString()).toBe('2026-10-06T10:00:05.000Z');
+    // The image is not asked (its family is not in SA5's list).
+    expect([...query.sha256s].sort()).toEqual([pdf.sha256, seenPdf.sha256].sort());
+    const rows = outcome.childRows?.attachments ?? [];
+    const codesOf = (sha256: string) =>
+      rows.find((r) => r.result.sha256 === sha256)?.result.reasonCodes ?? [];
+    expect(codesOf(pdf.sha256)).toContain('hash.first_seen');
+    expect(codesOf(seenPdf.sha256)).not.toContain('hash.first_seen');
+    // Informational: a first-seen clean PDF stays clean.
+    expect(rows.find((r) => r.result.sha256 === pdf.sha256)?.result.verdict).toBe('clean');
+    expect(await s.registry.metrics()).toMatch(
+      /scan_attachment_first_seen_total\{[^}]*result="first_seen"[^}]*\} 1/,
+    );
+  });
+
+  it('omits the code on a query error and never fails the attempt; off asks nothing', async () => {
+    const failing = setup({ cache: false, firstSeen: true });
+    failing.add(corpus.pdfLike());
+    failing.store.seenError = new Error(
+      'Query execution was interrupted, maximum statement execution time exceeded',
+    );
+    const outcome = await scan(failing);
+    expect(outcome.kind).toBe('definite');
+    if (outcome.kind !== 'definite') return;
+    expect(outcome.childRows?.attachments?.[0]?.result.reasonCodes).not.toContain(
+      'hash.first_seen',
+    );
+    expect(await failing.registry.metrics()).toMatch(
+      /scan_attachment_first_seen_total\{[^}]*result="error"[^}]*\} 1/,
+    );
+    const off = setup({ cache: false, firstSeen: false });
+    off.add(corpus.pdfLike());
+    await scan(off);
+    expect(off.store.seenQueries).toHaveLength(0);
   });
 });

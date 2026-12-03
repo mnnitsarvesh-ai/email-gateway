@@ -5,7 +5,7 @@ import { sandboxObservationsSchema } from '@email-gateway/security-contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SandboxBackend } from '../../src/backends/backend';
 import { createBackend, type FactoryConfig } from '../../src/backends/factory';
-import { eicarTestString } from '../../src/backends/static/analyzers/generic';
+import { eicarTestString } from '@email-gateway/static-analysis';
 import { compiledAnalyzerChild } from '../../src/backends/static/child.test-support';
 import { ScratchArea } from '../../src/scratch/scratch';
 import { describeBackendConformance } from '../support/backend-conformance';

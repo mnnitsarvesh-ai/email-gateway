@@ -306,6 +306,66 @@ const QR_EVIDENCE = {
   limits: ['limit.pixels'],
 };
 
+/** Step ATP-3: the static analysis of the phish message's HTML attachment (SA3 shape). */
+const STATIC_ANALYSIS = {
+  v: 1,
+  analyzerVersion: 'sandbox-static/1',
+  partial: false,
+  findings: [
+    { code: 'static.html_smuggling', confidence: 'high', count: 1, scope: 'attachment' },
+    { code: 'static.html_password_form', confidence: 'medium', count: 2, scope: 'attachment' },
+  ],
+};
+
+/** Step ATP-3: a scanned download of the QR URL's final response (SA10 shape, synthetic). */
+const DOWNLOAD = {
+  v: 1,
+  sha256: 'a1b2c3d4e5f6'.padEnd(64, '7'),
+  sizeBytes: 2_048,
+  truncated: false,
+  contentType: 'application/octet-stream',
+  detectedType: 'pe_executable',
+  typeFamily: 'executable',
+  clamavSignature: null,
+  yaraRules: ['EG_Test_Marker_High'],
+  knownHash: null,
+  staticCodes: ['static.pe_packed'],
+  verdict: 'malicious',
+};
+
+/** Step ATP-3: the url round's documents / downloads / HTML-structure summaries. */
+const DEPTH_EVIDENCE = {
+  documents: {
+    v: 1,
+    enabled: true,
+    attachments: 1,
+    extracted: 1,
+    incomplete: 0,
+    urls: 1,
+    links: 1,
+  },
+  downloads: {
+    v: 1,
+    enabled: true,
+    scanned: 1,
+    malicious: 1,
+    suspicious: 0,
+    incomplete: 0,
+    notScanned: 0,
+    skipped: 0,
+  },
+  html: {
+    v: 1,
+    forms: 1,
+    passwordInputs: 1,
+    externalForms: 1,
+    hiddenTextBlocks: 0,
+    scripts: 0,
+    remoteImages: 2,
+    textChars: 180,
+  },
+};
+
 /** Masked DLP findings (never the matched values; dlp.test.ts FINDINGS shape). */
 const DLP_FINDINGS = [
   {
@@ -398,7 +458,14 @@ export async function writeMessageDetails(
           reasonCodes:
             attachment.verdict === 'clean'
               ? ['clean.no_findings']
-              : ['attachment.html_credential_form'],
+              : [
+                  'attachment.html_credential_form',
+                  ...(attachment.staticFindings
+                    ? ['static.html_smuggling', 'static.html_password_form', 'hash.first_seen']
+                    : []),
+                ],
+          // Step ATP-3: the in-round static analysis findings (codes, confidences, scopes only).
+          ...(attachment.staticFindings ? { staticAnalysis: STATIC_ANALYSIS } : {}),
           clamavEngineVersion: '1.4.1',
           clamavDbVersion: 27450,
           cacheResult: 'miss',
@@ -421,8 +488,12 @@ export async function writeMessageDetails(
           registrableDomain: 'e2e-portal.test',
           hostKind: 'domain',
           // Step ATP-2: a URL decoded from a QR-code image (source `qr`, flag `url.from_qr`).
-          sources: url.fromQr ? { qr: 1 } : { html_href: 1 },
-          flags: url.fromQr ? ['url.from_qr'] : [],
+          sources: url.fromQr
+            ? { qr: 1 }
+            : url.fromDocument
+              ? { html_href: 1, document: 1 }
+              : { html_href: 1 },
+          flags: url.fromQr ? ['url.from_qr'] : url.fromDocument ? ['url.from_document'] : [],
           occurrences: 1,
           firstLifecycleRound: 0,
           extractorVersion: url.fromQr ? 'url-extract/2' : 'url-extract/1',
@@ -439,6 +510,8 @@ export async function writeMessageDetails(
           reasonCodes: url.verdict === 'clean' ? ['clean.no_findings'] : ['url.feed_malicious'],
           reputation: [],
           fetchStatus: 'not_attempted',
+          // Step ATP-3: the scanned download of the final response (summary only).
+          ...(url.download ? { download: DOWNLOAD } : {}),
           rewritten: true,
           dynamicRequested: false,
           fetchCache: 'none',
@@ -618,7 +691,9 @@ export async function writeMessageDetails(
         reasonCodes: outcome === 'clean' ? ['clean.no_findings'] : ['url.feed_malicious'],
         settingsVersion: 'url-map/1;p=0123456789ab;t=none',
         // Step ATP-2: the round's QR summary (QR11) when a URL came from a QR code.
-        evidence: urls.some((u) => u.fromQr) ? { signals: [], qr: QR_EVIDENCE } : { signals: [] },
+        evidence: urls.some((u) => u.fromQr)
+          ? { signals: [], qr: QR_EVIDENCE, ...DEPTH_EVIDENCE }
+          : { signals: [] },
       });
     }
     let bec: RoundRows['bec'] = null;

@@ -7,7 +7,11 @@ import {
   ATTACHMENT_PLATFORM_DEFAULTS,
   ATTACHMENT_PLATFORM_ENV_KEYS,
   ATTACHMENT_REASON_CODES,
+  ATTACHMENT_STATIC_CODES,
+  ATTACHMENT_STATIC_CONFIDENCE,
   ATTACHMENT_VERDICTS,
+  attachmentStaticCodesOf,
+  attachmentStaticResultSchema,
   type AttachmentPlatformSettings,
   attachmentPlatformSettingsFromEnv,
   attachmentPlatformSettingsSchema,
@@ -21,6 +25,8 @@ import {
   REASON_CODE_MAX_LENGTH,
   REASON_CODE_PATTERN,
   resolveAttachmentSettings,
+  SANDBOX_FINDING_CODES,
+  STATIC_CONFIDENCES,
   settingsVersion,
 } from './index';
 
@@ -106,6 +112,73 @@ describe('attachment verdicts and reason codes (A6)', () => {
       expect(code.length).toBeLessThanOrEqual(REASON_CODE_MAX_LENGTH);
     }
     expect(attachmentReasonCodeSchema.safeParse('spam.score').success).toBe(false);
+  });
+});
+
+describe('static analysis codes and confidence (ATP-3 SA3)', () => {
+  it('adds every static code, static.analysis_partial and hash.first_seen additively', () => {
+    expect(ATTACHMENT_STATIC_CODES).toHaveLength(33);
+    for (const code of [...ATTACHMENT_STATIC_CODES, 'static.analysis_partial', 'hash.first_seen']) {
+      expect(ATTACHMENT_REASON_CODES, code).toContain(code);
+    }
+    // The sandbox vocabulary keeps the analyzer codes (static.office_macro = office.macros here).
+    for (const code of ATTACHMENT_STATIC_CODES) expect(SANDBOX_FINDING_CODES).toContain(code);
+    expect(ATTACHMENT_REASON_CODES).not.toContain('static.office_macro');
+  });
+
+  it('fixes the confidence of every code exactly as the SA3 table', () => {
+    expect([...STATIC_CONFIDENCES]).toEqual(['high', 'medium', 'low']);
+    expect(Object.keys(ATTACHMENT_STATIC_CONFIDENCE).sort()).toEqual(
+      [...ATTACHMENT_STATIC_CODES, 'static.analysis_partial', 'hash.first_seen'].sort(),
+    );
+    expect(attachmentStaticCodesOf('high')).toEqual([
+      'static.pdf_open_action_js',
+      'static.pdf_launch',
+      'static.office_auto_exec_shell',
+      'static.office_dde',
+      'static.office_external_template',
+      'static.html_smuggling',
+      'static.script_download_cradle',
+      'static.script_encoded_powershell',
+      'static.lnk_command',
+      'static.pe_injection_imports',
+    ]);
+    expect(attachmentStaticCodesOf('medium')).toHaveLength(16);
+    expect(attachmentStaticCodesOf('low')).toEqual([
+      'static.pdf_embedded_file',
+      'static.lnk_present',
+      'static.pe_overlay',
+      'static.embedded_urls',
+      'static.embedded_ips',
+      'static.high_entropy',
+      'static.eicar_test',
+    ]);
+    expect(ATTACHMENT_STATIC_CONFIDENCE['static.analysis_partial']).toBe('low');
+    expect(ATTACHMENT_STATIC_CONFIDENCE['hash.first_seen']).toBe('low');
+  });
+
+  it('validates the stored static analysis (bounded, scoped, confidence fixed)', () => {
+    const value = {
+      v: 1,
+      analyzerVersion: 'sandbox-static/1',
+      partial: false,
+      findings: [
+        { code: 'static.office_dde', confidence: 'high', count: 1, scope: 'attachment' },
+        { code: 'static.embedded_urls', confidence: 'low', count: 3, scope: '2/0' },
+      ],
+    };
+    expect(attachmentStaticResultSchema.parse(value)).toEqual(value);
+    const bad = (patch: Record<string, unknown>) =>
+      attachmentStaticResultSchema.safeParse({ ...value, ...patch }).success;
+    const finding = value.findings[0]!;
+    expect(bad({ findings: [{ ...finding, confidence: 'low' }] })).toBe(false);
+    expect(bad({ findings: [{ ...finding, scope: 'word/document.xml' }] })).toBe(false);
+    expect(bad({ findings: [{ ...finding, code: 'static.office_macro' }] })).toBe(false);
+    expect(bad({ findings: [{ ...finding, count: 0 }] })).toBe(false);
+    expect(bad({ findings: [{ ...finding, host: 'a.test' }] })).toBe(false);
+    expect(bad({ findings: Array(65).fill(finding) })).toBe(false);
+    expect(bad({ analyzerVersion: 'sandbox static' })).toBe(false);
+    expect(bad({ text: 'x' })).toBe(false);
   });
 });
 
@@ -430,6 +503,23 @@ describe('attachmentResultSchema (A16, A18)', () => {
   it('accepts a clean and a malicious normalized result', () => {
     expect(attachmentResultSchema.parse(cleanResult)).toEqual(cleanResult);
     expect(attachmentResultSchema.parse(maliciousZip)).toEqual(maliciousZip);
+    // ATP-3 SA3: staticAnalysis is null (disabled), a value, or absent (rows before ATP-3).
+    expect(attachmentResultSchema.parse({ ...cleanResult, staticAnalysis: null })).toMatchObject({
+      staticAnalysis: null,
+    });
+    const withStatic = {
+      ...maliciousZip,
+      staticAnalysis: {
+        v: 1,
+        analyzerVersion: 'sandbox-static/1',
+        partial: true,
+        findings: [{ code: 'static.office_dde', confidence: 'high', count: 1, scope: '0' }],
+      },
+    };
+    expect(attachmentResultSchema.parse(withStatic)).toEqual(withStatic);
+    expect(
+      attachmentResultSchema.safeParse({ ...withStatic, staticAnalysis: { v: 2 } }).success,
+    ).toBe(false);
   });
 
   it('never carries a filename, content or an entry name (strict)', () => {

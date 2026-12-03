@@ -90,6 +90,46 @@ export const ATTACHMENT_REASON_CODES = [
   'filename.bidi_control',
   // R (attachment-map/2, TI7): known hash below the suspicious gate.
   'hash.intel_low_confidence',
+  // ATP-3 SA3 (additive, attachment-map/2): in-round static analysis, same names as the
+  // analyzer's `STATIC_FINDING_CODES` except `static.office_macro` (= `office.macros`). The
+  // raise is fixed per code by `ATTACHMENT_STATIC_CONFIDENCE` (high/medium → suspicious, low → R).
+  'static.pdf_open_action_js',
+  'static.pdf_launch',
+  'static.office_auto_exec_shell',
+  'static.office_dde',
+  'static.office_external_template',
+  'static.html_smuggling',
+  'static.script_download_cradle',
+  'static.script_encoded_powershell',
+  'static.lnk_command',
+  'static.pe_injection_imports',
+  'static.pdf_javascript',
+  'static.pdf_obfuscated_names',
+  'static.office_auto_exec',
+  'static.office_macro_shell',
+  'static.office_ole_object',
+  'static.html_password_form',
+  'static.html_external_form',
+  'static.html_meta_refresh_external',
+  'static.html_obfuscated_script',
+  'static.script_lolbin',
+  'static.script_shell_exec',
+  'static.script_obfuscation',
+  'static.pe_downloader_imports',
+  'static.pe_packed',
+  'static.pe_anti_debug',
+  'static.elf_packed',
+  'static.pdf_embedded_file',
+  'static.lnk_present',
+  'static.pe_overlay',
+  'static.embedded_urls',
+  'static.embedded_ips',
+  'static.high_entropy',
+  'static.eicar_test',
+  // ATP-3 SA3/SA4 (R): a static budget skipped part of the attachment (coverage in risk).
+  'static.analysis_partial',
+  // ATP-3 SA5 (R): the SHA-256 was not seen in the organization within the look-back window.
+  'hash.first_seen',
   // C1: clean.
   'clean.no_findings',
   // Engine level: A0 (no attachments), E1 (parse incomplete).
@@ -115,6 +155,147 @@ export const attachmentReasonCodeSchema = z.enum(ATTACHMENT_REASON_CODES);
 
 export const isAttachmentReasonCode = (value: string): value is AttachmentReasonCode =>
   (ATTACHMENT_REASON_CODES as readonly string[]).includes(value);
+
+/** Index path of an archive entry (A4), declared before its first use. */
+const ARCHIVE_INDEX_PATH_PATTERN_SOURCE = /^(0|[1-9][0-9]{0,5})(\/(0|[1-9][0-9]{0,5})){0,15}$/;
+
+// ---------------------------------------------------------------------------------------------
+// Static analysis in the round (step ATP-3 SA2, SA3)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The attachment codes of the static analyzers (SA3), in the order of the confidence table: the
+ * `@email-gateway/static-analysis` finding codes except `static.office_macro` (a test of that
+ * package asserts the correspondence).
+ */
+export const ATTACHMENT_STATIC_CODES = [
+  'static.pdf_open_action_js',
+  'static.pdf_launch',
+  'static.office_auto_exec_shell',
+  'static.office_dde',
+  'static.office_external_template',
+  'static.html_smuggling',
+  'static.script_download_cradle',
+  'static.script_encoded_powershell',
+  'static.lnk_command',
+  'static.pe_injection_imports',
+  'static.pdf_javascript',
+  'static.pdf_obfuscated_names',
+  'static.office_auto_exec',
+  'static.office_macro_shell',
+  'static.office_ole_object',
+  'static.html_password_form',
+  'static.html_external_form',
+  'static.html_meta_refresh_external',
+  'static.html_obfuscated_script',
+  'static.script_lolbin',
+  'static.script_shell_exec',
+  'static.script_obfuscation',
+  'static.pe_downloader_imports',
+  'static.pe_packed',
+  'static.pe_anti_debug',
+  'static.elf_packed',
+  'static.pdf_embedded_file',
+  'static.lnk_present',
+  'static.pe_overlay',
+  'static.embedded_urls',
+  'static.embedded_ips',
+  'static.high_entropy',
+  'static.eicar_test',
+] as const satisfies readonly AttachmentReasonCode[];
+export type AttachmentStaticCode = (typeof ATTACHMENT_STATIC_CODES)[number];
+export const attachmentStaticCodeSchema = z.enum(ATTACHMENT_STATIC_CODES);
+
+/** Confidence of a static code (SA3): `high`/`medium` raise `suspicious`, `low` is informational. */
+export const STATIC_CONFIDENCES = ['high', 'medium', 'low'] as const;
+export type StaticConfidence = (typeof STATIC_CONFIDENCES)[number];
+
+/**
+ * The fixed confidence of every static code, `static.analysis_partial` and `hash.first_seen`
+ * (SA3 table; contract level, not configurable). No static code ever raises `malicious`.
+ */
+export const ATTACHMENT_STATIC_CONFIDENCE: Readonly<
+  Record<AttachmentStaticCode | 'static.analysis_partial' | 'hash.first_seen', StaticConfidence>
+> = Object.freeze({
+  'static.pdf_open_action_js': 'high',
+  'static.pdf_launch': 'high',
+  'static.office_auto_exec_shell': 'high',
+  'static.office_dde': 'high',
+  'static.office_external_template': 'high',
+  'static.html_smuggling': 'high',
+  'static.script_download_cradle': 'high',
+  'static.script_encoded_powershell': 'high',
+  'static.lnk_command': 'high',
+  'static.pe_injection_imports': 'high',
+  'static.pdf_javascript': 'medium',
+  'static.pdf_obfuscated_names': 'medium',
+  'static.office_auto_exec': 'medium',
+  'static.office_macro_shell': 'medium',
+  'static.office_ole_object': 'medium',
+  'static.html_password_form': 'medium',
+  'static.html_external_form': 'medium',
+  'static.html_meta_refresh_external': 'medium',
+  'static.html_obfuscated_script': 'medium',
+  'static.script_lolbin': 'medium',
+  'static.script_shell_exec': 'medium',
+  'static.script_obfuscation': 'medium',
+  'static.pe_downloader_imports': 'medium',
+  'static.pe_packed': 'medium',
+  'static.pe_anti_debug': 'medium',
+  'static.elf_packed': 'medium',
+  // e-invoices (ZUGFeRD/Factur-X) embed XML: informational (ATP3-3).
+  'static.pdf_embedded_file': 'low',
+  'static.lnk_present': 'low',
+  'static.pe_overlay': 'low',
+  'static.embedded_urls': 'low',
+  'static.embedded_ips': 'low',
+  'static.high_entropy': 'low',
+  // ClamAV decides EICAR (`malware.clamav`); the static marker is informational.
+  'static.eicar_test': 'low',
+  'static.analysis_partial': 'low',
+  'hash.first_seen': 'low',
+});
+
+/** The static codes of one confidence, in `ATTACHMENT_STATIC_CODES` order. */
+export const attachmentStaticCodesOf = (confidence: StaticConfidence): AttachmentStaticCode[] =>
+  ATTACHMENT_STATIC_CODES.filter((code) => ATTACHMENT_STATIC_CONFIDENCE[code] === confidence);
+
+/** At most this many static findings per attachment result (SA3). */
+export const MAX_STATIC_FINDINGS = 64;
+/** Why a static analysis was partial (SA4 budgets). */
+export const STATIC_PARTIAL_REASONS = ['bytes', 'entries', 'time'] as const;
+export type StaticPartialReason = (typeof STATIC_PARTIAL_REASONS)[number];
+/** The analyzer version written by the static analyzers (`sandbox-static/<n>`). */
+export const STATIC_ANALYZER_VERSION_PATTERN = /^[a-z][a-z0-9-]{0,31}\/[1-9][0-9]{0,3}$/;
+
+/**
+ * One static finding of an attachment result (SA3): code, its fixed confidence, the analyzer's
+ * count and where it was found (`attachment` or an archive entry's index path; never a name).
+ */
+export const attachmentStaticFindingSchema = z
+  .strictObject({
+    code: attachmentStaticCodeSchema,
+    confidence: z.enum(STATIC_CONFIDENCES),
+    count: z.number().int().min(1).max(1_000_000),
+    scope: z.union([z.literal('attachment'), z.string().regex(ARCHIVE_INDEX_PATH_PATTERN_SOURCE)]),
+  })
+  .refine((finding) => ATTACHMENT_STATIC_CONFIDENCE[finding.code] === finding.confidence, {
+    message: 'confidence must be the fixed confidence of the code',
+    path: ['confidence'],
+  });
+export type AttachmentStaticFinding = z.infer<typeof attachmentStaticFindingSchema>;
+
+/**
+ * The static analysis of one attachment (SA3), stored in `attachment_scan_results.static_analysis`
+ * (migration 50) and returned by the scans read API. Codes, confidences, counts and scopes only.
+ */
+export const attachmentStaticResultSchema = z.strictObject({
+  v: z.literal(1),
+  analyzerVersion: z.string().max(32).regex(STATIC_ANALYZER_VERSION_PATTERN),
+  partial: z.boolean(),
+  findings: z.array(attachmentStaticFindingSchema).max(MAX_STATIC_FINDINGS),
+});
+export type AttachmentStaticResult = z.infer<typeof attachmentStaticResultSchema>;
 
 // ---------------------------------------------------------------------------------------------
 // Settings (A8)
@@ -493,7 +674,7 @@ export const YARA_RULE_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 /** YARA bundle id (A9): `yara-<version>-<12 hex>`. */
 export const YARA_BUNDLE_ID_PATTERN = /^yara-(0|[1-9][0-9]{0,8})-[0-9a-f]{12}$/;
 /** Index path of an archive entry (A4): `"2/0/5"`, never a name. */
-export const ARCHIVE_INDEX_PATH_PATTERN = /^(0|[1-9][0-9]{0,5})(\/(0|[1-9][0-9]{0,5})){0,15}$/;
+export const ARCHIVE_INDEX_PATH_PATTERN = ARCHIVE_INDEX_PATH_PATTERN_SOURCE;
 
 export const YARA_SEVERITIES = ['high', 'medium', 'low'] as const;
 export type YaraSeverity = (typeof YARA_SEVERITIES)[number];
@@ -589,6 +770,11 @@ export const attachmentResultSchema = z
     yara: attachmentYaraResultSchema.nullable(),
     archive: attachmentArchiveResultSchema.nullable(),
     knownHash: knownHashResultSchema.nullable(),
+    /**
+     * In-round static analysis (ATP-3 SA3): null when it was disabled, absent on results stored
+     * before ATP-3. The email-worker always writes the key.
+     */
+    staticAnalysis: attachmentStaticResultSchema.nullable().optional(),
     cache: z.enum(ATTACHMENT_CACHE_RESULTS),
     durationMs: z.number().int().nonnegative(),
   })

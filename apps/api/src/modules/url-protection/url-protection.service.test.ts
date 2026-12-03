@@ -141,6 +141,7 @@ describe('URL protection (step 6.1 WP2)', () => {
         verdict: 'malicious',
         reasonCodes: ['url.feed_malicious'],
         rewritten: true,
+        download: null,
       },
       rewrite,
       clicks: { total: 3, byDecision: { blocked: 2, continued: 1 } },
@@ -150,6 +151,45 @@ describe('URL protection (step 6.1 WP2)', () => {
       latest: null,
       clicks: { total: 0, byDecision: {} },
     });
+  });
+
+  it('step ATP-3 SA13: shows the stored download summary of the latest result; invalid is null', () => {
+    const download = {
+      v: 1,
+      sha256: null,
+      sizeBytes: 8_388_608,
+      truncated: true,
+      contentType: 'application/octet-stream',
+      detectedType: 'pe_executable',
+      typeFamily: 'executable',
+      clamavSignature: null,
+      yaraRules: [],
+      knownHash: null,
+      staticCodes: [],
+      verdict: 'suspicious',
+    };
+    const row = {
+      scanId: 30n,
+      urlSeq: 0,
+      urlSha256: 'a'.repeat(64),
+      verdict: 'suspicious',
+      reasonCodes: ['url.download_executable', 'url.download_incomplete'],
+      rewritten: true,
+    };
+    expect(toUrlItem(url(0), { ...row, download }, 1, null, undefined).latest).toMatchObject({
+      reasonCodes: ['url.download_executable', 'url.download_incomplete'],
+      download,
+    });
+    // A truncated download with a hash is not a valid summary: never passed through raw.
+    expect(
+      toUrlItem(
+        url(0),
+        { ...row, download: { ...download, sha256: 'c'.repeat(64) } },
+        1,
+        null,
+        undefined,
+      ).latest?.download,
+    ).toBeNull();
   });
 
   it('maps a click without token material', () => {

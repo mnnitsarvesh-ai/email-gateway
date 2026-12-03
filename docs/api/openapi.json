@@ -25228,7 +25228,7 @@
     },
     "/api/v1/messages": {
       "get": {
-        "description": "Message metadata of your organization received in `[from, to)` (default the last 24 hours, at most API_MESSAGES_MAX_RANGE_DAYS days, default 31), newest first (`sort=-receivedAt`) or oldest first (`sort=receivedAt`), from the read replica (a few seconds behind the writer). **Search drivers (step 7.2).** The first present filter of `internetMessageId` > `sender` > `headerFrom` > `recipient` > `subject` > `senderDomain` > `recipientDomain` > `subjectPrefix` > `quarantineStatus` > `deliveryStatus` > `verdict` (exactly one value) drives the search: its index is read in time order, so a page with no other filter is exact (no short pages). Every other filter is a residual: with residuals each request examines at most API_LIST_SCAN_BUDGET_ROWS (default 5 000) entries of the driver’s index and may return a short or empty page with a `nextCursor`; with residuals only (no driver) the whole range is scanned that way. A message matched by several recipients, deliveries or quarantine entries is listed once. `subjectPrefix` reads at most API_MESSAGES_SEARCH_MAX_MATCHES (default 5 000) matching messages of the range: more is `422 message_search_too_broad` (type more, use the exact `subject` or narrow the range); a prefix search that takes longer than API_MESSAGES_SEARCH_TIMEOUT_MS is `503 message_search_timeout`. **Filter permissions.** `recipient`, `subject` and `subjectPrefix` require `message:reveal`, `deliveryStatus` requires `delivery:read`, `quarantineStatus` requires `quarantine:read` (`403 message_filter_forbidden` naming the filter and permission, before anything is read). Pages follow the v1 list contract: `{ data, nextCursor }`, no totals. When filters need non-indexed columns, each request examines at most API_LIST_SCAN_BUDGET_ROWS index entries (default 5 000), so a page may hold fewer rows than `limit` (even none) while `nextCursor` is set; follow `nextCursor` until it is null. The cursor is signed and bound to the filters, the sort, your organization and the first page’s time window: repeat the same filters (or omit `from`/`to`) with it, anything else is `400 cursor_invalid`. The cursor is also bound to the search driver: after a deploy that changes driver selection an old cursor is `400 cursor_invalid` once; restart the list. A search with `sender`, `headerFrom`, `recipient`, `internetMessageId`, `subject` or `subjectPrefix` is audited (`message.searched`, first page only; values only as SHA-256, subjects normalized first). Subjects and addresses are attacker-controlled text; bodies and attachments are never returned.",
+        "description": "Message metadata of your organization received in `[from, to)` (default the last 24 hours, at most API_MESSAGES_MAX_RANGE_DAYS days, default 31), newest first (`sort=-receivedAt`) or oldest first (`sort=receivedAt`), from the read replica (a few seconds behind the writer). **Search drivers (step 7.2).** The first present filter of `internetMessageId` > `sender` > `headerFrom` > `recipient` > `subject` > `url` > `senderDomain` > `recipientDomain` > `urlDomain` > `subjectPrefix` > `quarantineStatus` > `deliveryStatus` > `verdict` (exactly one value) drives the search: its index is read in time order, so a page with no other filter is exact (no short pages; `url` and `urlDomain` (step ATP-3) sort the matches of their key in the range). Every other filter is a residual: with residuals each request examines at most API_LIST_SCAN_BUDGET_ROWS (default 5 000) entries of the driver’s index and may return a short or empty page with a `nextCursor`; with residuals only (no driver) the whole range is scanned that way. A message matched by several recipients, deliveries or quarantine entries is listed once. `subjectPrefix` reads at most API_MESSAGES_SEARCH_MAX_MATCHES (default 5 000) matching messages of the range: more is `422 message_search_too_broad` (type more, use the exact `subject` or narrow the range); a prefix search that takes longer than API_MESSAGES_SEARCH_TIMEOUT_MS is `503 message_search_timeout`. **Filter permissions.** `recipient`, `subject` and `subjectPrefix` require `message:reveal`, `deliveryStatus` requires `delivery:read`, `quarantineStatus` requires `quarantine:read` (`403 message_filter_forbidden` naming the filter and permission, before anything is read). Pages follow the v1 list contract: `{ data, nextCursor }`, no totals. When filters need non-indexed columns, each request examines at most API_LIST_SCAN_BUDGET_ROWS index entries (default 5 000), so a page may hold fewer rows than `limit` (even none) while `nextCursor` is set; follow `nextCursor` until it is null. The cursor is signed and bound to the filters, the sort, your organization and the first page’s time window: repeat the same filters (or omit `from`/`to`) with it, anything else is `400 cursor_invalid`. The cursor is also bound to the search driver: after a deploy that changes driver selection an old cursor is `400 cursor_invalid` once; restart the list. A search with `sender`, `headerFrom`, `recipient`, `internetMessageId`, `subject` or `subjectPrefix` is audited (`message.searched`, first page only; values only as SHA-256, subjects normalized first). Subjects and addresses are attacker-controlled text; bodies and attachments are never returned.",
         "operationId": "MessagesController_list_v1",
         "parameters": [
           {
@@ -25419,6 +25419,20 @@
             "required": false,
             "in": "query",
             "description": "One quarantine entry state: at least one entry of the message (any recipient and round) is currently in it. Requires `quarantine:read`",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "url",
+            "required": false,
+            "in": "query",
+            "description": "Exact URL found in the message (body, attachment, QR code or document; at most 2048 characters): normalized like the URL engine does (scheme and host case, default port, IDN, no fragment or userinfo) and matched on its SHA-256 (index driver). A value that is not an absolute http(s) URL is `400`. Audited (SHA-256 of the normalized URL)",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "urlDomain",
+            "required": false,
+            "in": "query",
+            "description": "Registrable domain of any URL found in the message (`login.example.co.uk` searches `example.co.uk`; IDNs in U- or A-label form; index driver). An IP address or a public suffix alone is `400`",
             "schema": { "type": "string" }
           }
         ],
@@ -28384,6 +28398,41 @@
                                             "filename.executable_extension",
                                             "filename.bidi_control",
                                             "hash.intel_low_confidence",
+                                            "static.pdf_open_action_js",
+                                            "static.pdf_launch",
+                                            "static.office_auto_exec_shell",
+                                            "static.office_dde",
+                                            "static.office_external_template",
+                                            "static.html_smuggling",
+                                            "static.script_download_cradle",
+                                            "static.script_encoded_powershell",
+                                            "static.lnk_command",
+                                            "static.pe_injection_imports",
+                                            "static.pdf_javascript",
+                                            "static.pdf_obfuscated_names",
+                                            "static.office_auto_exec",
+                                            "static.office_macro_shell",
+                                            "static.office_ole_object",
+                                            "static.html_password_form",
+                                            "static.html_external_form",
+                                            "static.html_meta_refresh_external",
+                                            "static.html_obfuscated_script",
+                                            "static.script_lolbin",
+                                            "static.script_shell_exec",
+                                            "static.script_obfuscation",
+                                            "static.pe_downloader_imports",
+                                            "static.pe_packed",
+                                            "static.pe_anti_debug",
+                                            "static.elf_packed",
+                                            "static.pdf_embedded_file",
+                                            "static.lnk_present",
+                                            "static.pe_overlay",
+                                            "static.embedded_urls",
+                                            "static.embedded_ips",
+                                            "static.high_entropy",
+                                            "static.eicar_test",
+                                            "static.analysis_partial",
+                                            "hash.first_seen",
                                             "clean.no_findings",
                                             "attachment.none",
                                             "attachment.parse_incomplete",
@@ -28641,6 +28690,41 @@
                                                       "filename.executable_extension",
                                                       "filename.bidi_control",
                                                       "hash.intel_low_confidence",
+                                                      "static.pdf_open_action_js",
+                                                      "static.pdf_launch",
+                                                      "static.office_auto_exec_shell",
+                                                      "static.office_dde",
+                                                      "static.office_external_template",
+                                                      "static.html_smuggling",
+                                                      "static.script_download_cradle",
+                                                      "static.script_encoded_powershell",
+                                                      "static.lnk_command",
+                                                      "static.pe_injection_imports",
+                                                      "static.pdf_javascript",
+                                                      "static.pdf_obfuscated_names",
+                                                      "static.office_auto_exec",
+                                                      "static.office_macro_shell",
+                                                      "static.office_ole_object",
+                                                      "static.html_password_form",
+                                                      "static.html_external_form",
+                                                      "static.html_meta_refresh_external",
+                                                      "static.html_obfuscated_script",
+                                                      "static.script_lolbin",
+                                                      "static.script_shell_exec",
+                                                      "static.script_obfuscation",
+                                                      "static.pe_downloader_imports",
+                                                      "static.pe_packed",
+                                                      "static.pe_anti_debug",
+                                                      "static.elf_packed",
+                                                      "static.pdf_embedded_file",
+                                                      "static.lnk_present",
+                                                      "static.pe_overlay",
+                                                      "static.embedded_urls",
+                                                      "static.embedded_ips",
+                                                      "static.high_entropy",
+                                                      "static.eicar_test",
+                                                      "static.analysis_partial",
+                                                      "hash.first_seen",
                                                       "clean.no_findings",
                                                       "attachment.none",
                                                       "attachment.parse_incomplete",
@@ -28694,6 +28778,88 @@
                                           }
                                         },
                                         "required": ["severity", "family"],
+                                        "additionalProperties": false
+                                      },
+                                      "staticAnalysis": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "properties": {
+                                          "v": { "type": "number", "enum": [1] },
+                                          "analyzerVersion": {
+                                            "type": "string",
+                                            "maxLength": 32,
+                                            "pattern": "^[a-z][a-z0-9-]{0,31}\\/[1-9][0-9]{0,3}$"
+                                          },
+                                          "partial": { "type": "boolean" },
+                                          "findings": {
+                                            "maxItems": 64,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "code": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "static.pdf_open_action_js",
+                                                    "static.pdf_launch",
+                                                    "static.office_auto_exec_shell",
+                                                    "static.office_dde",
+                                                    "static.office_external_template",
+                                                    "static.html_smuggling",
+                                                    "static.script_download_cradle",
+                                                    "static.script_encoded_powershell",
+                                                    "static.lnk_command",
+                                                    "static.pe_injection_imports",
+                                                    "static.pdf_javascript",
+                                                    "static.pdf_obfuscated_names",
+                                                    "static.office_auto_exec",
+                                                    "static.office_macro_shell",
+                                                    "static.office_ole_object",
+                                                    "static.html_password_form",
+                                                    "static.html_external_form",
+                                                    "static.html_meta_refresh_external",
+                                                    "static.html_obfuscated_script",
+                                                    "static.script_lolbin",
+                                                    "static.script_shell_exec",
+                                                    "static.script_obfuscation",
+                                                    "static.pe_downloader_imports",
+                                                    "static.pe_packed",
+                                                    "static.pe_anti_debug",
+                                                    "static.elf_packed",
+                                                    "static.pdf_embedded_file",
+                                                    "static.lnk_present",
+                                                    "static.pe_overlay",
+                                                    "static.embedded_urls",
+                                                    "static.embedded_ips",
+                                                    "static.high_entropy",
+                                                    "static.eicar_test"
+                                                  ]
+                                                },
+                                                "confidence": {
+                                                  "type": "string",
+                                                  "enum": ["high", "medium", "low"]
+                                                },
+                                                "count": {
+                                                  "type": "integer",
+                                                  "minimum": 1,
+                                                  "maximum": 1000000
+                                                },
+                                                "scope": {
+                                                  "anyOf": [
+                                                    { "type": "string", "enum": ["attachment"] },
+                                                    {
+                                                      "type": "string",
+                                                      "pattern": "^(0|[1-9][0-9]{0,5})(\\/(0|[1-9][0-9]{0,5})){0,15}$"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "required": ["code", "confidence", "count", "scope"],
+                                              "additionalProperties": false
+                                            }
+                                          }
+                                        },
+                                        "required": ["v", "analyzerVersion", "partial", "findings"],
                                         "additionalProperties": false
                                       },
                                       "filename": {
@@ -28869,6 +29035,7 @@
                                             "url.tenant_blocked",
                                             "url.dynamic_phishing",
                                             "url.tenant_indicator_malicious",
+                                            "url.download_malicious",
                                             "url.lookalike_homoglyph",
                                             "url.lookalike_edit_distance",
                                             "url.lookalike_combosquat",
@@ -28894,6 +29061,11 @@
                                             "url.dynamic_download",
                                             "url.dynamic_cross_origin_form",
                                             "url.tenant_indicator_suspicious",
+                                            "url.tld_high_risk",
+                                            "url.path_executable_file",
+                                            "url.heuristics_combined",
+                                            "url.download_suspicious",
+                                            "url.download_executable",
                                             "url.fetch_timeout",
                                             "url.fetch_dns_error",
                                             "url.fetch_tls_error",
@@ -28904,6 +29076,7 @@
                                             "url.fetch_not_performed",
                                             "url.reputation_unavailable",
                                             "url.dynamic_failed",
+                                            "url.download_not_scanned",
                                             "url.shortened",
                                             "url.redirected",
                                             "url.meta_refresh",
@@ -28917,6 +29090,13 @@
                                             "url.fetch_skipped_limit",
                                             "url.intel_low_confidence",
                                             "url.from_qr",
+                                            "url.tld_elevated_risk",
+                                            "url.path_credential_keywords",
+                                            "url.query_redirect_param",
+                                            "url.query_recipient_address",
+                                            "url.encoded_payload",
+                                            "url.from_document",
+                                            "url.download_incomplete",
                                             "clean.no_findings",
                                             "url.none",
                                             "url.content_incomplete",
@@ -28926,7 +29106,13 @@
                                             "limit.url_count",
                                             "url.invalid",
                                             "qr.decode_incomplete",
-                                            "qr.url_threat"
+                                            "qr.url_threat",
+                                            "html.password_form",
+                                            "html.external_form",
+                                            "html.hidden_text",
+                                            "html.image_only",
+                                            "html.script",
+                                            "url.document_incomplete"
                                           ]
                                         }
                                       },
@@ -28949,6 +29135,7 @@
                                             "url.tenant_blocked",
                                             "url.dynamic_phishing",
                                             "url.tenant_indicator_malicious",
+                                            "url.download_malicious",
                                             "url.lookalike_homoglyph",
                                             "url.lookalike_edit_distance",
                                             "url.lookalike_combosquat",
@@ -28974,6 +29161,11 @@
                                             "url.dynamic_download",
                                             "url.dynamic_cross_origin_form",
                                             "url.tenant_indicator_suspicious",
+                                            "url.tld_high_risk",
+                                            "url.path_executable_file",
+                                            "url.heuristics_combined",
+                                            "url.download_suspicious",
+                                            "url.download_executable",
                                             "url.fetch_timeout",
                                             "url.fetch_dns_error",
                                             "url.fetch_tls_error",
@@ -28984,6 +29176,7 @@
                                             "url.fetch_not_performed",
                                             "url.reputation_unavailable",
                                             "url.dynamic_failed",
+                                            "url.download_not_scanned",
                                             "url.shortened",
                                             "url.redirected",
                                             "url.meta_refresh",
@@ -28997,6 +29190,13 @@
                                             "url.fetch_skipped_limit",
                                             "url.intel_low_confidence",
                                             "url.from_qr",
+                                            "url.tld_elevated_risk",
+                                            "url.path_credential_keywords",
+                                            "url.query_redirect_param",
+                                            "url.query_recipient_address",
+                                            "url.encoded_payload",
+                                            "url.from_document",
+                                            "url.download_incomplete",
                                             "clean.no_findings",
                                             "url.none",
                                             "url.content_incomplete",
@@ -29006,7 +29206,13 @@
                                             "limit.url_count",
                                             "url.invalid",
                                             "qr.decode_incomplete",
-                                            "qr.url_threat"
+                                            "qr.url_threat",
+                                            "html.password_form",
+                                            "html.external_form",
+                                            "html.hidden_text",
+                                            "html.image_only",
+                                            "html.script",
+                                            "url.document_incomplete"
                                           ]
                                         }
                                       },
@@ -29069,6 +29275,7 @@
                                                 "url.tenant_blocked",
                                                 "url.dynamic_phishing",
                                                 "url.tenant_indicator_malicious",
+                                                "url.download_malicious",
                                                 "url.lookalike_homoglyph",
                                                 "url.lookalike_edit_distance",
                                                 "url.lookalike_combosquat",
@@ -29094,6 +29301,11 @@
                                                 "url.dynamic_download",
                                                 "url.dynamic_cross_origin_form",
                                                 "url.tenant_indicator_suspicious",
+                                                "url.tld_high_risk",
+                                                "url.path_executable_file",
+                                                "url.heuristics_combined",
+                                                "url.download_suspicious",
+                                                "url.download_executable",
                                                 "url.fetch_timeout",
                                                 "url.fetch_dns_error",
                                                 "url.fetch_tls_error",
@@ -29104,6 +29316,7 @@
                                                 "url.fetch_not_performed",
                                                 "url.reputation_unavailable",
                                                 "url.dynamic_failed",
+                                                "url.download_not_scanned",
                                                 "url.shortened",
                                                 "url.redirected",
                                                 "url.meta_refresh",
@@ -29117,6 +29330,13 @@
                                                 "url.fetch_skipped_limit",
                                                 "url.intel_low_confidence",
                                                 "url.from_qr",
+                                                "url.tld_elevated_risk",
+                                                "url.path_credential_keywords",
+                                                "url.query_redirect_param",
+                                                "url.query_recipient_address",
+                                                "url.encoded_payload",
+                                                "url.from_document",
+                                                "url.download_incomplete",
                                                 "clean.no_findings",
                                                 "url.none",
                                                 "url.content_incomplete",
@@ -29126,7 +29346,13 @@
                                                 "limit.url_count",
                                                 "url.invalid",
                                                 "qr.decode_incomplete",
-                                                "qr.url_threat"
+                                                "qr.url_threat",
+                                                "html.password_form",
+                                                "html.external_form",
+                                                "html.hidden_text",
+                                                "html.image_only",
+                                                "html.script",
+                                                "url.document_incomplete"
                                               ]
                                             }
                                           },
@@ -29202,6 +29428,186 @@
                                           }
                                         },
                                         "required": ["status", "verdict", "reasonCodes", "signals"],
+                                        "additionalProperties": false
+                                      },
+                                      "download": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "properties": {
+                                          "v": { "type": "number", "enum": [1] },
+                                          "sha256": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "pattern": "^[0-9a-f]{64}$"
+                                          },
+                                          "sizeBytes": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          "truncated": { "type": "boolean" },
+                                          "contentType": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "maxLength": 64,
+                                            "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]{0,30}\\/[a-z0-9][a-z0-9!#$&^_.+-]{0,31}$"
+                                          },
+                                          "detectedType": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "enum": [
+                                              "pdf",
+                                              "ooxml_word",
+                                              "ooxml_excel",
+                                              "ooxml_powerpoint",
+                                              "ooxml_macro",
+                                              "odf",
+                                              "ole_office",
+                                              "rtf",
+                                              "chm",
+                                              "zip",
+                                              "gzip",
+                                              "tar",
+                                              "7z",
+                                              "rar",
+                                              "cab",
+                                              "bzip2",
+                                              "xz",
+                                              "jar",
+                                              "apk",
+                                              "pe_executable",
+                                              "msi",
+                                              "elf",
+                                              "macho",
+                                              "lnk",
+                                              "script_js",
+                                              "script_vbs",
+                                              "script_ps1",
+                                              "script_batch",
+                                              "script_shell",
+                                              "hta",
+                                              "iso",
+                                              "vhd",
+                                              "html",
+                                              "svg",
+                                              "xml",
+                                              "png",
+                                              "jpeg",
+                                              "gif",
+                                              "bmp",
+                                              "webp",
+                                              "tiff",
+                                              "text",
+                                              "ics",
+                                              "eml",
+                                              "unknown"
+                                            ]
+                                          },
+                                          "typeFamily": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "enum": [
+                                              "document",
+                                              "archive",
+                                              "executable",
+                                              "script",
+                                              "disk_image",
+                                              "image",
+                                              "markup",
+                                              "text",
+                                              "other"
+                                            ]
+                                          },
+                                          "clamavSignature": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "pattern": "^[\\x21-\\x7e]{1,128}$"
+                                          },
+                                          "yaraRules": {
+                                            "maxItems": 8,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                                            }
+                                          },
+                                          "knownHash": {
+                                            "nullable": true,
+                                            "type": "object",
+                                            "properties": {
+                                              "gate": {
+                                                "type": "string",
+                                                "enum": ["malicious", "suspicious", "informational"]
+                                              },
+                                              "severity": {
+                                                "type": "string",
+                                                "enum": ["low", "medium", "high", "critical"]
+                                              }
+                                            },
+                                            "required": ["gate", "severity"],
+                                            "additionalProperties": false
+                                          },
+                                          "staticCodes": {
+                                            "maxItems": 16,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "enum": [
+                                                "static.pdf_open_action_js",
+                                                "static.pdf_launch",
+                                                "static.office_auto_exec_shell",
+                                                "static.office_dde",
+                                                "static.office_external_template",
+                                                "static.html_smuggling",
+                                                "static.script_download_cradle",
+                                                "static.script_encoded_powershell",
+                                                "static.lnk_command",
+                                                "static.pe_injection_imports",
+                                                "static.pdf_javascript",
+                                                "static.pdf_obfuscated_names",
+                                                "static.office_auto_exec",
+                                                "static.office_macro_shell",
+                                                "static.office_ole_object",
+                                                "static.html_password_form",
+                                                "static.html_external_form",
+                                                "static.html_meta_refresh_external",
+                                                "static.html_obfuscated_script",
+                                                "static.script_lolbin",
+                                                "static.script_shell_exec",
+                                                "static.script_obfuscation",
+                                                "static.pe_downloader_imports",
+                                                "static.pe_packed",
+                                                "static.pe_anti_debug",
+                                                "static.elf_packed",
+                                                "static.pdf_embedded_file",
+                                                "static.lnk_present",
+                                                "static.pe_overlay",
+                                                "static.embedded_urls",
+                                                "static.embedded_ips",
+                                                "static.high_entropy",
+                                                "static.eicar_test"
+                                              ]
+                                            }
+                                          },
+                                          "verdict": {
+                                            "type": "string",
+                                            "enum": ["clean", "suspicious", "malicious", "unknown"]
+                                          }
+                                        },
+                                        "required": [
+                                          "v",
+                                          "sha256",
+                                          "sizeBytes",
+                                          "truncated",
+                                          "contentType",
+                                          "detectedType",
+                                          "typeFamily",
+                                          "clamavSignature",
+                                          "yaraRules",
+                                          "knownHash",
+                                          "staticCodes",
+                                          "verdict"
+                                        ],
                                         "additionalProperties": false
                                       },
                                       "rewritten": { "type": "boolean" },
@@ -29703,6 +30109,146 @@
                                     "symbols",
                                     "limits",
                                     "findings"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "documents": {
+                                  "description": "Engine url only (step ATP-3 SA6): URLs from PDF/Office attachments (attachments considered, extracted, incomplete, URLs taken, links read); null for rounds without it",
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "v": { "type": "number", "enum": [1] },
+                                    "enabled": { "type": "boolean" },
+                                    "attachments": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "extracted": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "incomplete": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "urls": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+                                    "links": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+                                  },
+                                  "required": [
+                                    "v",
+                                    "enabled",
+                                    "attachments",
+                                    "extracted",
+                                    "incomplete",
+                                    "urls",
+                                    "links"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "downloads": {
+                                  "description": "Engine url only (step ATP-3 SA10): downloads of fetched URLs that were hashed and scanned (counts); null for rounds without it",
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "v": { "type": "number", "enum": [1] },
+                                    "enabled": { "type": "boolean" },
+                                    "scanned": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "malicious": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "suspicious": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "incomplete": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "notScanned": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "skipped": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    }
+                                  },
+                                  "required": [
+                                    "v",
+                                    "enabled",
+                                    "scanned",
+                                    "malicious",
+                                    "suspicious",
+                                    "incomplete",
+                                    "notScanned",
+                                    "skipped"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "html": {
+                                  "description": "Engine url only (step ATP-3 SA9): HTML-body structure counts (forms, password inputs, external forms, hidden text, scripts, remote images, visible characters); null when the round has none",
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "v": { "type": "number", "enum": [1] },
+                                    "forms": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "passwordInputs": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "externalForms": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "hiddenTextBlocks": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "scripts": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "remoteImages": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "textChars": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    }
+                                  },
+                                  "required": [
+                                    "v",
+                                    "forms",
+                                    "passwordInputs",
+                                    "externalForms",
+                                    "hiddenTextBlocks",
+                                    "scripts",
+                                    "remoteImages",
+                                    "textChars"
                                   ],
                                   "additionalProperties": false
                                 },
@@ -31832,17 +32378,22 @@
                                           "credential_form_cross_origin",
                                           "credential_form",
                                           "credential_link_malicious",
+                                          "html_body_password_form",
                                           "url_redirect_internal",
                                           "url_obfuscation",
                                           "url_ip_host",
                                           "url_text_mismatch",
                                           "url_redirects",
                                           "url_too_long",
+                                          "url_suspicious_tld",
+                                          "url_heuristics_combined",
+                                          "url_executable_path",
                                           "phish_link_mismatch_auth",
                                           "phish_link_mismatch",
                                           "phish_brand_display_name",
                                           "qr_url_threat",
                                           "attachment_malware",
+                                          "url_download_malware",
                                           "attachment_disguised_exec",
                                           "attachment_known_suspicious",
                                           "attachment_denied_type",
@@ -31856,6 +32407,9 @@
                                           "attachment_malformed",
                                           "attachment_macros",
                                           "attachment_yara_low",
+                                          "attachment_static_high",
+                                          "attachment_static_medium",
+                                          "url_download_suspicious",
                                           "bec_exec_freemail",
                                           "bec_vendor_unauthenticated",
                                           "bec_exec_name",
@@ -36067,9 +36621,36 @@
                                   "dynamicInspection": {
                                     "type": "boolean",
                                     "description": "Platform switch of the isolated browser inspection"
+                                  },
+                                  "tldList": {
+                                    "type": "object",
+                                    "properties": {
+                                      "version": {
+                                        "type": "string",
+                                        "description": "Versioned platform list id (url-tld/1)"
+                                      },
+                                      "high": {
+                                        "type": "array",
+                                        "items": { "type": "string" },
+                                        "description": "→ url.tld_high_risk (suspicious)"
+                                      },
+                                      "elevated": {
+                                        "type": "array",
+                                        "items": { "type": "string" },
+                                        "description": "→ url.tld_elevated_risk (informational; suspicious only with another heuristic)"
+                                      }
+                                    },
+                                    "required": ["version", "high", "elevated"],
+                                    "additionalProperties": false,
+                                    "description": "The platform suspicious-TLD list (read-only; step ATP-3 SA7)"
                                   }
                                 },
-                                "required": ["scanTimeFetch", "rewrite", "dynamicInspection"],
+                                "required": [
+                                  "scanTimeFetch",
+                                  "rewrite",
+                                  "dynamicInspection",
+                                  "tldList"
+                                ],
                                 "additionalProperties": false,
                                 "description": "Platform settings (URL_*)"
                               },
@@ -36207,6 +36788,37 @@
                                     "type": "array",
                                     "items": { "type": "boolean" },
                                     "description": "[false] when the platform disabled dynamic inspection"
+                                  },
+                                  "suspiciousTlds": {
+                                    "type": "object",
+                                    "properties": {
+                                      "add": {
+                                        "type": "object",
+                                        "properties": {
+                                          "maxItems": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                          }
+                                        },
+                                        "required": ["maxItems"],
+                                        "additionalProperties": false
+                                      },
+                                      "remove": {
+                                        "type": "object",
+                                        "properties": {
+                                          "maxItems": {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                          }
+                                        },
+                                        "required": ["maxItems"],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": ["add", "remove"],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -36216,7 +36828,8 @@
                                   "lookalike",
                                   "rewrite",
                                   "click",
-                                  "dynamicInspection"
+                                  "dynamicInspection",
+                                  "suspiciousTlds"
                                 ],
                                 "additionalProperties": false,
                                 "description": "What an override may choose"
@@ -36305,7 +36918,24 @@
                                     },
                                     "additionalProperties": false
                                   },
-                                  "dynamicInspection": { "type": "boolean" }
+                                  "dynamicInspection": { "type": "boolean" },
+                                  "suspiciousTlds": {
+                                    "description": "Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix may not be in both lists)",
+                                    "type": "object",
+                                    "properties": {
+                                      "add": {
+                                        "description": "Public suffixes treated as high risk (≤ 50)",
+                                        "type": "array",
+                                        "items": { "type": "string" }
+                                      },
+                                      "remove": {
+                                        "description": "Public suffixes never flagged (≤ 50)",
+                                        "type": "array",
+                                        "items": { "type": "string" }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  }
                                 },
                                 "additionalProperties": false
                               },
@@ -36396,7 +37026,25 @@
                                     "required": ["suspicious", "unknown", "allowContinue"],
                                     "additionalProperties": false
                                   },
-                                  "dynamicInspection": { "type": "boolean" }
+                                  "dynamicInspection": { "type": "boolean" },
+                                  "suspiciousTlds": {
+                                    "type": "object",
+                                    "properties": {
+                                      "high": {
+                                        "type": "array",
+                                        "items": { "type": "string" },
+                                        "description": "(platform high ∪ add) − remove"
+                                      },
+                                      "elevated": {
+                                        "type": "array",
+                                        "items": { "type": "string" },
+                                        "description": "platform elevated − add − remove"
+                                      }
+                                    },
+                                    "required": ["high", "elevated"],
+                                    "additionalProperties": false,
+                                    "description": "The effective suspicious-TLD tiers"
+                                  }
                                 },
                                 "required": [
                                   "allowedDomains",
@@ -36405,7 +37053,8 @@
                                   "lookalike",
                                   "rewrite",
                                   "click",
-                                  "dynamicInspection"
+                                  "dynamicInspection",
+                                  "suspiciousTlds"
                                 ],
                                 "additionalProperties": false,
                                 "description": "What the URL engine (rewrite and scan settings) and the click-service (click policy and lists, read live) apply"
@@ -37787,7 +38436,7 @@
                   "settings": {
                     "type": "object",
                     "additionalProperties": {},
-                    "description": "The override, all keys optional (rspamd: spamScore, suspiciousScore, phishingVerdict, dmarcRejectVerdict, authFailureVerdict; attachment: deniedTypes, allowedTypes, deniedTypeVerdict, typeMismatchVerdict, encryptedArchiveVerdict, maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, allowContinue}, dynamicInspection; bec: suspiciousScore, maliciousScore, freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled (true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), fileTypes, maxSampleBytes, browserAnalysis); replaces the previous override. Unknown keys are refused (422)"
+                    "description": "The override, all keys optional (rspamd: spamScore, suspiciousScore, phishingVerdict, dmarcRejectVerdict, authFailureVerdict; attachment: deniedTypes, allowedTypes, deniedTypeVerdict, typeMismatchVerdict, encryptedArchiveVerdict, maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, allowContinue}, dynamicInspection, suspiciousTlds.{add, remove}; bec: suspiciousScore, maliciousScore, freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled (true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), fileTypes, maxSampleBytes, browserAnalysis); replaces the previous override. Unknown keys are refused (422)"
                   }
                 },
                 "required": ["expectedVersion", "settings"],
@@ -38760,9 +39409,31 @@
                             "dynamicInspection": {
                               "type": "boolean",
                               "description": "Platform switch of the isolated browser inspection"
+                            },
+                            "tldList": {
+                              "type": "object",
+                              "properties": {
+                                "version": {
+                                  "type": "string",
+                                  "description": "Versioned platform list id (url-tld/1)"
+                                },
+                                "high": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "→ url.tld_high_risk (suspicious)"
+                                },
+                                "elevated": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "→ url.tld_elevated_risk (informational; suspicious only with another heuristic)"
+                                }
+                              },
+                              "required": ["version", "high", "elevated"],
+                              "additionalProperties": false,
+                              "description": "The platform suspicious-TLD list (read-only; step ATP-3 SA7)"
                             }
                           },
-                          "required": ["scanTimeFetch", "rewrite", "dynamicInspection"],
+                          "required": ["scanTimeFetch", "rewrite", "dynamicInspection", "tldList"],
                           "additionalProperties": false,
                           "description": "Platform settings (URL_*)"
                         },
@@ -38897,6 +39568,37 @@
                               "type": "array",
                               "items": { "type": "boolean" },
                               "description": "[false] when the platform disabled dynamic inspection"
+                            },
+                            "suspiciousTlds": {
+                              "type": "object",
+                              "properties": {
+                                "add": {
+                                  "type": "object",
+                                  "properties": {
+                                    "maxItems": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["maxItems"],
+                                  "additionalProperties": false
+                                },
+                                "remove": {
+                                  "type": "object",
+                                  "properties": {
+                                    "maxItems": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["maxItems"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": ["add", "remove"],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -38906,7 +39608,8 @@
                             "lookalike",
                             "rewrite",
                             "click",
-                            "dynamicInspection"
+                            "dynamicInspection",
+                            "suspiciousTlds"
                           ],
                           "additionalProperties": false,
                           "description": "What an override may choose"
@@ -38992,7 +39695,24 @@
                               },
                               "additionalProperties": false
                             },
-                            "dynamicInspection": { "type": "boolean" }
+                            "dynamicInspection": { "type": "boolean" },
+                            "suspiciousTlds": {
+                              "description": "Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix may not be in both lists)",
+                              "type": "object",
+                              "properties": {
+                                "add": {
+                                  "description": "Public suffixes treated as high risk (≤ 50)",
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                },
+                                "remove": {
+                                  "description": "Public suffixes never flagged (≤ 50)",
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "additionalProperties": false
                         },
@@ -39080,7 +39800,25 @@
                               "required": ["suspicious", "unknown", "allowContinue"],
                               "additionalProperties": false
                             },
-                            "dynamicInspection": { "type": "boolean" }
+                            "dynamicInspection": { "type": "boolean" },
+                            "suspiciousTlds": {
+                              "type": "object",
+                              "properties": {
+                                "high": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "(platform high ∪ add) − remove"
+                                },
+                                "elevated": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "platform elevated − add − remove"
+                                }
+                              },
+                              "required": ["high", "elevated"],
+                              "additionalProperties": false,
+                              "description": "The effective suspicious-TLD tiers"
+                            }
                           },
                           "required": [
                             "allowedDomains",
@@ -39089,7 +39827,8 @@
                             "lookalike",
                             "rewrite",
                             "click",
-                            "dynamicInspection"
+                            "dynamicInspection",
+                            "suspiciousTlds"
                           ],
                           "additionalProperties": false,
                           "description": "What the URL engine (rewrite and scan settings) and the click-service (click policy and lists, read live) apply"
@@ -41543,9 +42282,31 @@
                             "dynamicInspection": {
                               "type": "boolean",
                               "description": "Platform switch of the isolated browser inspection"
+                            },
+                            "tldList": {
+                              "type": "object",
+                              "properties": {
+                                "version": {
+                                  "type": "string",
+                                  "description": "Versioned platform list id (url-tld/1)"
+                                },
+                                "high": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "→ url.tld_high_risk (suspicious)"
+                                },
+                                "elevated": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "→ url.tld_elevated_risk (informational; suspicious only with another heuristic)"
+                                }
+                              },
+                              "required": ["version", "high", "elevated"],
+                              "additionalProperties": false,
+                              "description": "The platform suspicious-TLD list (read-only; step ATP-3 SA7)"
                             }
                           },
-                          "required": ["scanTimeFetch", "rewrite", "dynamicInspection"],
+                          "required": ["scanTimeFetch", "rewrite", "dynamicInspection", "tldList"],
                           "additionalProperties": false,
                           "description": "Platform settings (URL_*)"
                         },
@@ -41680,6 +42441,37 @@
                               "type": "array",
                               "items": { "type": "boolean" },
                               "description": "[false] when the platform disabled dynamic inspection"
+                            },
+                            "suspiciousTlds": {
+                              "type": "object",
+                              "properties": {
+                                "add": {
+                                  "type": "object",
+                                  "properties": {
+                                    "maxItems": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["maxItems"],
+                                  "additionalProperties": false
+                                },
+                                "remove": {
+                                  "type": "object",
+                                  "properties": {
+                                    "maxItems": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["maxItems"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": ["add", "remove"],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -41689,7 +42481,8 @@
                             "lookalike",
                             "rewrite",
                             "click",
-                            "dynamicInspection"
+                            "dynamicInspection",
+                            "suspiciousTlds"
                           ],
                           "additionalProperties": false,
                           "description": "What an override may choose"
@@ -41775,7 +42568,24 @@
                               },
                               "additionalProperties": false
                             },
-                            "dynamicInspection": { "type": "boolean" }
+                            "dynamicInspection": { "type": "boolean" },
+                            "suspiciousTlds": {
+                              "description": "Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix may not be in both lists)",
+                              "type": "object",
+                              "properties": {
+                                "add": {
+                                  "description": "Public suffixes treated as high risk (≤ 50)",
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                },
+                                "remove": {
+                                  "description": "Public suffixes never flagged (≤ 50)",
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                }
+                              },
+                              "additionalProperties": false
+                            }
                           },
                           "additionalProperties": false
                         },
@@ -41863,7 +42673,25 @@
                               "required": ["suspicious", "unknown", "allowContinue"],
                               "additionalProperties": false
                             },
-                            "dynamicInspection": { "type": "boolean" }
+                            "dynamicInspection": { "type": "boolean" },
+                            "suspiciousTlds": {
+                              "type": "object",
+                              "properties": {
+                                "high": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "(platform high ∪ add) − remove"
+                                },
+                                "elevated": {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "platform elevated − add − remove"
+                                }
+                              },
+                              "required": ["high", "elevated"],
+                              "additionalProperties": false,
+                              "description": "The effective suspicious-TLD tiers"
+                            }
                           },
                           "required": [
                             "allowedDomains",
@@ -41872,7 +42700,8 @@
                             "lookalike",
                             "rewrite",
                             "click",
-                            "dynamicInspection"
+                            "dynamicInspection",
+                            "suspiciousTlds"
                           ],
                           "additionalProperties": false,
                           "description": "What the URL engine (rewrite and scan settings) and the click-service (click policy and lists, read live) apply"
@@ -75076,17 +75905,22 @@
                                   "credential_form_cross_origin",
                                   "credential_form",
                                   "credential_link_malicious",
+                                  "html_body_password_form",
                                   "url_redirect_internal",
                                   "url_obfuscation",
                                   "url_ip_host",
                                   "url_text_mismatch",
                                   "url_redirects",
                                   "url_too_long",
+                                  "url_suspicious_tld",
+                                  "url_heuristics_combined",
+                                  "url_executable_path",
                                   "phish_link_mismatch_auth",
                                   "phish_link_mismatch",
                                   "phish_brand_display_name",
                                   "qr_url_threat",
                                   "attachment_malware",
+                                  "url_download_malware",
                                   "attachment_disguised_exec",
                                   "attachment_known_suspicious",
                                   "attachment_denied_type",
@@ -75100,6 +75934,9 @@
                                   "attachment_malformed",
                                   "attachment_macros",
                                   "attachment_yara_low",
+                                  "attachment_static_high",
+                                  "attachment_static_medium",
+                                  "url_download_suspicious",
                                   "bec_exec_freemail",
                                   "bec_vendor_unauthenticated",
                                   "bec_exec_name",
@@ -103706,6 +104543,41 @@
                                     "filename.executable_extension",
                                     "filename.bidi_control",
                                     "hash.intel_low_confidence",
+                                    "static.pdf_open_action_js",
+                                    "static.pdf_launch",
+                                    "static.office_auto_exec_shell",
+                                    "static.office_dde",
+                                    "static.office_external_template",
+                                    "static.html_smuggling",
+                                    "static.script_download_cradle",
+                                    "static.script_encoded_powershell",
+                                    "static.lnk_command",
+                                    "static.pe_injection_imports",
+                                    "static.pdf_javascript",
+                                    "static.pdf_obfuscated_names",
+                                    "static.office_auto_exec",
+                                    "static.office_macro_shell",
+                                    "static.office_ole_object",
+                                    "static.html_password_form",
+                                    "static.html_external_form",
+                                    "static.html_meta_refresh_external",
+                                    "static.html_obfuscated_script",
+                                    "static.script_lolbin",
+                                    "static.script_shell_exec",
+                                    "static.script_obfuscation",
+                                    "static.pe_downloader_imports",
+                                    "static.pe_packed",
+                                    "static.pe_anti_debug",
+                                    "static.elf_packed",
+                                    "static.pdf_embedded_file",
+                                    "static.lnk_present",
+                                    "static.pe_overlay",
+                                    "static.embedded_urls",
+                                    "static.embedded_ips",
+                                    "static.high_entropy",
+                                    "static.eicar_test",
+                                    "static.analysis_partial",
+                                    "hash.first_seen",
                                     "clean.no_findings",
                                     "attachment.none",
                                     "attachment.parse_incomplete",
@@ -104028,6 +104900,41 @@
                                               "filename.executable_extension",
                                               "filename.bidi_control",
                                               "hash.intel_low_confidence",
+                                              "static.pdf_open_action_js",
+                                              "static.pdf_launch",
+                                              "static.office_auto_exec_shell",
+                                              "static.office_dde",
+                                              "static.office_external_template",
+                                              "static.html_smuggling",
+                                              "static.script_download_cradle",
+                                              "static.script_encoded_powershell",
+                                              "static.lnk_command",
+                                              "static.pe_injection_imports",
+                                              "static.pdf_javascript",
+                                              "static.pdf_obfuscated_names",
+                                              "static.office_auto_exec",
+                                              "static.office_macro_shell",
+                                              "static.office_ole_object",
+                                              "static.html_password_form",
+                                              "static.html_external_form",
+                                              "static.html_meta_refresh_external",
+                                              "static.html_obfuscated_script",
+                                              "static.script_lolbin",
+                                              "static.script_shell_exec",
+                                              "static.script_obfuscation",
+                                              "static.pe_downloader_imports",
+                                              "static.pe_packed",
+                                              "static.pe_anti_debug",
+                                              "static.elf_packed",
+                                              "static.pdf_embedded_file",
+                                              "static.lnk_present",
+                                              "static.pe_overlay",
+                                              "static.embedded_urls",
+                                              "static.embedded_ips",
+                                              "static.high_entropy",
+                                              "static.eicar_test",
+                                              "static.analysis_partial",
+                                              "hash.first_seen",
                                               "clean.no_findings",
                                               "attachment.none",
                                               "attachment.parse_incomplete",
@@ -104088,6 +104995,89 @@
                                 "minimum": 0,
                                 "maximum": 9007199254740991,
                                 "description": "Lifecycle round of the scan (0 = initial scan)"
+                              },
+                              "staticAnalysis": {
+                                "nullable": true,
+                                "description": "Step ATP-3: static analysis findings (code, confidence high/medium/low, count, scope `attachment` or an archive entry index path); null for rounds before ATP-3",
+                                "type": "object",
+                                "properties": {
+                                  "v": { "type": "number", "enum": [1] },
+                                  "analyzerVersion": {
+                                    "type": "string",
+                                    "maxLength": 32,
+                                    "pattern": "^[a-z][a-z0-9-]{0,31}\\/[1-9][0-9]{0,3}$"
+                                  },
+                                  "partial": { "type": "boolean" },
+                                  "findings": {
+                                    "maxItems": 64,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "static.pdf_open_action_js",
+                                            "static.pdf_launch",
+                                            "static.office_auto_exec_shell",
+                                            "static.office_dde",
+                                            "static.office_external_template",
+                                            "static.html_smuggling",
+                                            "static.script_download_cradle",
+                                            "static.script_encoded_powershell",
+                                            "static.lnk_command",
+                                            "static.pe_injection_imports",
+                                            "static.pdf_javascript",
+                                            "static.pdf_obfuscated_names",
+                                            "static.office_auto_exec",
+                                            "static.office_macro_shell",
+                                            "static.office_ole_object",
+                                            "static.html_password_form",
+                                            "static.html_external_form",
+                                            "static.html_meta_refresh_external",
+                                            "static.html_obfuscated_script",
+                                            "static.script_lolbin",
+                                            "static.script_shell_exec",
+                                            "static.script_obfuscation",
+                                            "static.pe_downloader_imports",
+                                            "static.pe_packed",
+                                            "static.pe_anti_debug",
+                                            "static.elf_packed",
+                                            "static.pdf_embedded_file",
+                                            "static.lnk_present",
+                                            "static.pe_overlay",
+                                            "static.embedded_urls",
+                                            "static.embedded_ips",
+                                            "static.high_entropy",
+                                            "static.eicar_test"
+                                          ]
+                                        },
+                                        "confidence": {
+                                          "type": "string",
+                                          "enum": ["high", "medium", "low"]
+                                        },
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 1000000
+                                        },
+                                        "scope": {
+                                          "anyOf": [
+                                            { "type": "string", "enum": ["attachment"] },
+                                            {
+                                              "type": "string",
+                                              "pattern": "^(0|[1-9][0-9]{0,5})(\\/(0|[1-9][0-9]{0,5})){0,15}$"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": ["code", "confidence", "count", "scope"],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["v", "analyzerVersion", "partial", "findings"],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -104100,7 +105090,8 @@
                               "yara",
                               "archive",
                               "knownHash",
-                              "round"
+                              "round",
+                              "staticAnalysis"
                             ],
                             "additionalProperties": false
                           }
@@ -104732,6 +105723,7 @@
                                 "url.tenant_blocked",
                                 "url.dynamic_phishing",
                                 "url.tenant_indicator_malicious",
+                                "url.download_malicious",
                                 "url.lookalike_homoglyph",
                                 "url.lookalike_edit_distance",
                                 "url.lookalike_combosquat",
@@ -104757,6 +105749,11 @@
                                 "url.dynamic_download",
                                 "url.dynamic_cross_origin_form",
                                 "url.tenant_indicator_suspicious",
+                                "url.tld_high_risk",
+                                "url.path_executable_file",
+                                "url.heuristics_combined",
+                                "url.download_suspicious",
+                                "url.download_executable",
                                 "url.fetch_timeout",
                                 "url.fetch_dns_error",
                                 "url.fetch_tls_error",
@@ -104767,6 +105764,7 @@
                                 "url.fetch_not_performed",
                                 "url.reputation_unavailable",
                                 "url.dynamic_failed",
+                                "url.download_not_scanned",
                                 "url.shortened",
                                 "url.redirected",
                                 "url.meta_refresh",
@@ -104780,6 +105778,13 @@
                                 "url.fetch_skipped_limit",
                                 "url.intel_low_confidence",
                                 "url.from_qr",
+                                "url.tld_elevated_risk",
+                                "url.path_credential_keywords",
+                                "url.query_redirect_param",
+                                "url.query_recipient_address",
+                                "url.encoded_payload",
+                                "url.from_document",
+                                "url.download_incomplete",
                                 "clean.no_findings",
                                 "url.none",
                                 "url.content_incomplete",
@@ -104789,7 +105794,13 @@
                                 "limit.url_count",
                                 "url.invalid",
                                 "qr.decode_incomplete",
-                                "qr.url_threat"
+                                "qr.url_threat",
+                                "html.password_form",
+                                "html.external_form",
+                                "html.hidden_text",
+                                "html.image_only",
+                                "html.script",
+                                "url.document_incomplete"
                               ]
                             }
                           },
@@ -104808,9 +105819,196 @@
                                 "enum": ["clean", "suspicious", "malicious", "unknown"]
                               },
                               "reasonCodes": { "type": "array", "items": { "type": "string" } },
-                              "rewritten": { "type": "boolean" }
+                              "rewritten": { "type": "boolean" },
+                              "download": {
+                                "nullable": true,
+                                "description": "Step ATP-3: the scanned download of the final response (hash, size, type, ClamAV, YARA rule names, known hash, static codes, verdict); null when nothing was downloaded or for rounds before ATP-3",
+                                "type": "object",
+                                "properties": {
+                                  "v": { "type": "number", "enum": [1] },
+                                  "sha256": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                  },
+                                  "sizeBytes": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "truncated": { "type": "boolean" },
+                                  "contentType": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "maxLength": 64,
+                                    "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]{0,30}\\/[a-z0-9][a-z0-9!#$&^_.+-]{0,31}$"
+                                  },
+                                  "detectedType": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "pdf",
+                                      "ooxml_word",
+                                      "ooxml_excel",
+                                      "ooxml_powerpoint",
+                                      "ooxml_macro",
+                                      "odf",
+                                      "ole_office",
+                                      "rtf",
+                                      "chm",
+                                      "zip",
+                                      "gzip",
+                                      "tar",
+                                      "7z",
+                                      "rar",
+                                      "cab",
+                                      "bzip2",
+                                      "xz",
+                                      "jar",
+                                      "apk",
+                                      "pe_executable",
+                                      "msi",
+                                      "elf",
+                                      "macho",
+                                      "lnk",
+                                      "script_js",
+                                      "script_vbs",
+                                      "script_ps1",
+                                      "script_batch",
+                                      "script_shell",
+                                      "hta",
+                                      "iso",
+                                      "vhd",
+                                      "html",
+                                      "svg",
+                                      "xml",
+                                      "png",
+                                      "jpeg",
+                                      "gif",
+                                      "bmp",
+                                      "webp",
+                                      "tiff",
+                                      "text",
+                                      "ics",
+                                      "eml",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "typeFamily": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "document",
+                                      "archive",
+                                      "executable",
+                                      "script",
+                                      "disk_image",
+                                      "image",
+                                      "markup",
+                                      "text",
+                                      "other"
+                                    ]
+                                  },
+                                  "clamavSignature": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "pattern": "^[\\x21-\\x7e]{1,128}$"
+                                  },
+                                  "yaraRules": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                                    }
+                                  },
+                                  "knownHash": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "gate": {
+                                        "type": "string",
+                                        "enum": ["malicious", "suspicious", "informational"]
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": ["low", "medium", "high", "critical"]
+                                      }
+                                    },
+                                    "required": ["gate", "severity"],
+                                    "additionalProperties": false
+                                  },
+                                  "staticCodes": {
+                                    "maxItems": 16,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "static.pdf_open_action_js",
+                                        "static.pdf_launch",
+                                        "static.office_auto_exec_shell",
+                                        "static.office_dde",
+                                        "static.office_external_template",
+                                        "static.html_smuggling",
+                                        "static.script_download_cradle",
+                                        "static.script_encoded_powershell",
+                                        "static.lnk_command",
+                                        "static.pe_injection_imports",
+                                        "static.pdf_javascript",
+                                        "static.pdf_obfuscated_names",
+                                        "static.office_auto_exec",
+                                        "static.office_macro_shell",
+                                        "static.office_ole_object",
+                                        "static.html_password_form",
+                                        "static.html_external_form",
+                                        "static.html_meta_refresh_external",
+                                        "static.html_obfuscated_script",
+                                        "static.script_lolbin",
+                                        "static.script_shell_exec",
+                                        "static.script_obfuscation",
+                                        "static.pe_downloader_imports",
+                                        "static.pe_packed",
+                                        "static.pe_anti_debug",
+                                        "static.elf_packed",
+                                        "static.pdf_embedded_file",
+                                        "static.lnk_present",
+                                        "static.pe_overlay",
+                                        "static.embedded_urls",
+                                        "static.embedded_ips",
+                                        "static.high_entropy",
+                                        "static.eicar_test"
+                                      ]
+                                    }
+                                  },
+                                  "verdict": {
+                                    "type": "string",
+                                    "enum": ["clean", "suspicious", "malicious", "unknown"]
+                                  }
+                                },
+                                "required": [
+                                  "v",
+                                  "sha256",
+                                  "sizeBytes",
+                                  "truncated",
+                                  "contentType",
+                                  "detectedType",
+                                  "typeFamily",
+                                  "clamavSignature",
+                                  "yaraRules",
+                                  "knownHash",
+                                  "staticCodes",
+                                  "verdict"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
-                            "required": ["round", "verdict", "reasonCodes", "rewritten"],
+                            "required": [
+                              "round",
+                              "verdict",
+                              "reasonCodes",
+                              "rewritten",
+                              "download"
+                            ],
                             "additionalProperties": false
                           },
                           "rewrite": {
@@ -104902,7 +106100,8 @@
                           "round": 0,
                           "verdict": "malicious",
                           "reasonCodes": ["url.feed_malicious"],
-                          "rewritten": true
+                          "rewritten": true,
+                          "download": null
                         },
                         "rewrite": { "round": 0, "status": "rewritten", "skipReason": null },
                         "clicks": { "total": 3, "byDecision": { "blocked": 2, "continued": 1 } }

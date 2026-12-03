@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { MetricsService } from '@email-gateway/common';
+import { normalizeDomainInput, normalizeUrl } from '@email-gateway/url-security';
 import { API_CONFIG } from '../../../api-config.token';
 import { AuditService } from '../../../audit/audit.service';
 import type { Principal } from '../../../auth-contracts/principal';
@@ -186,6 +187,10 @@ export interface SearchValues {
   quarantineStatus?: string;
   deliveryStatus?: string;
   verdict?: string[];
+  /** Step ATP-3 SA13: SHA-256 of the URL's identity form (`message_urls.url_sha256`). */
+  url?: string;
+  /** Step ATP-3 SA13: the registrable domain (`message_urls.registrable_domain`). */
+  urlDomain?: string;
 }
 
 const one = <T>(filter: { values?: T[] | undefined } | undefined): T | undefined =>
@@ -213,6 +218,17 @@ export function searchValuesOf(filters: MessageListFilters): SearchValues {
     if (value !== undefined) out[name] = value;
   }
   if (filters.verdict?.values) out.verdict = [...filters.verdict.values];
+  // Validated by the query schema (400 otherwise): never fails here.
+  const url = one<string>(filters.url);
+  if (url !== undefined) {
+    const normalized = normalizeUrl(url.trim());
+    if (normalized.ok) out.url = normalized.url.sha256;
+  }
+  const urlDomain = one<string>(filters.urlDomain);
+  if (urlDomain !== undefined) {
+    const domain = normalizeDomainInput(urlDomain);
+    if (domain.ok) out.urlDomain = domain.registrableDomain;
+  }
   return out;
 }
 
@@ -261,6 +277,8 @@ export function residualsOf(
       case 'recipientDomain':
       case 'deliveryStatus':
       case 'quarantineStatus':
+      case 'url':
+      case 'urlDomain':
         r[name] = values[name]!;
         break;
     }

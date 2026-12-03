@@ -1,8 +1,9 @@
-import type { AnalysisResult } from './analyzers/analysis';
+import type { AnalysisResult } from '@email-gateway/static-analysis';
 
 /**
  * Parent ↔ analyzer child protocol over the IPC channel (step 4.6 X4). Pure types and guards,
- * shared by both sides (child-side module: node built-ins and relative imports only).
+ * shared by both sides (child-side module: node built-ins, relative imports and the type-only
+ * import of `@email-gateway/static-analysis`).
  *
  * 1. child → `{ op: 'ready', version }` (handshake; the parent refuses another version);
  * 2. parent → `{ op: 'analyze', samplePath, detectedType }` (one job per child: one child per

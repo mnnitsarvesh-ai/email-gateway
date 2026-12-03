@@ -92,6 +92,10 @@ export function urlOnly(caFile: string): Record<string, string> {
     // Step ATP-2: QR decoding needs its child pool started (`engine.start()`); the QR suite
     // switches it on and starts the pool, the other url suites run without it.
     QR_DECODE_ENABLED: 'false',
+    // Step ATP-3: the document extractor and download inspector pools likewise; the url-scan
+    // depth cases switch them on and start the pools.
+    URL_DOCUMENT_URLS_ENABLED: 'false',
+    URL_DOWNLOAD_SCAN_ENABLED: 'false',
   };
 }
 
@@ -544,3 +548,41 @@ export function emlWithHtml(html: string): string {
 /** Links as an HTML body (each URL an `a[href]`). */
 export const linksHtml = (...urls: string[]): string =>
   `<html><body>${urls.map((u, i) => `<p><a href="${u}">link ${String(i)}</a></p>`).join('')}</body></html>`;
+
+/** An attachment of `emlWithAttachments` (step ATP-3 document URLs). */
+export interface EmlAttachment {
+  bytes: Buffer;
+  type: string;
+  filename: string;
+}
+
+/** An EML with an HTML body and base64 attachments (multipart/mixed, CRLF). */
+export function emlWithAttachments(html: string, attachments: readonly EmlAttachment[]): string {
+  const lines = (bytes: Buffer): string =>
+    (bytes.toString('base64').match(/.{1,76}/g) ?? []).join('\r\n');
+  return [
+    'From: Alice <alice@clean.scan.test>',
+    'To: bob@customer.scan.test',
+    'Subject: url engine integration (documents)',
+    'Message-ID: <it-url-' + randomUUID() + '@clean.scan.test>',
+    'Date: Thu, 03 Dec 2026 10:00:00 +0000',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="mix"',
+    '',
+    '--mix',
+    'Content-Type: text/html; charset=utf-8',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    html,
+    ...attachments.flatMap((a) => [
+      '--mix',
+      `Content-Type: ${a.type}; name="${a.filename}"`,
+      `Content-Disposition: attachment; filename="${a.filename}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      lines(a.bytes),
+    ]),
+    '--mix--',
+    '',
+  ].join('\r\n');
+}

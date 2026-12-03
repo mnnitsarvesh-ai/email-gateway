@@ -69,6 +69,9 @@ export const ATTACHMENT_ONLY: Record<string, string> = {
   SCAN_ROUND_DEADLINE_SECONDS: '1800',
   ATTACHMENT_INSPECTOR_POOL_SIZE: '2',
   ATTACHMENT_SIGNATURE_RESCAN: 'rescan',
+  // Step ATP-3 SA5: the first-seen code depends on what the organization received before; the
+  // suites that check exact codes run without it, the ATP-3 cases switch it on.
+  ATTACHMENT_FIRST_SEEN_ENABLED: 'false',
 };
 
 /**

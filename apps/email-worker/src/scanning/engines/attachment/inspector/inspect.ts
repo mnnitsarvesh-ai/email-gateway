@@ -26,6 +26,7 @@ import {
   TEXT_LIKE_TYPES,
   type ZipNames,
 } from './file-type';
+import { StaticRun } from './static';
 import { addMatches, type YaraEngine } from './yara-engine';
 
 /**
@@ -36,6 +37,10 @@ import { addMatches, type YaraEngine } from './yara-engine';
  * buffer per level; nothing is written anywhere, nothing is executed. Entries are addressed by
  * index path (`"2/0/5"`); their names are read only to sub-type containers, to imply an entry's
  * extension type and to detect path traversal, and are dropped at once.
+ *
+ * Step ATP-3 SA2: with `limits.static`, the static analyzers run over the attachment (by its
+ * detected type) and over the members of plain archives (zip, gzip, tar and their nesting; not the
+ * parts of OOXML/ODF/JAR/APK containers), within the SA4 budgets (`./static`).
  */
 
 /** At most this many YARA matches per attachment (A4). */
@@ -103,13 +108,17 @@ class Walk {
   /** The first error thrown by the entry visitor (rethrown by `inspectBytes`). */
   visitorFailed = false;
   visitorError: unknown = undefined;
+  /** Step ATP-3 SA2: the static analysis of this inspection (null: disabled). */
+  readonly static: StaticRun | null;
 
   constructor(
     readonly limits_: InspectLimits,
     readonly yaraEngine: YaraEngine,
     readonly attachmentBytes: number,
     readonly onEntry: EntryVisitor | null = null,
-  ) {}
+  ) {
+    this.static = limits_.static ? new StaticRun(limits_.static) : null;
+  }
 
   limit(code: InspectorCode): void {
     this.limits.add(code);
@@ -234,7 +243,11 @@ async function readCounted(
   return { kind: 'data', data: Buffer.concat(chunks), malformed: false };
 }
 
-/** Type, hash, YARA and nested walk of one entry at `depth` (≥ 1). */
+/**
+ * Type, hash, YARA and nested walk of one entry at `depth` (≥ 1). `plainParent`: the entry is a
+ * member of a plain archive (static analysis applies, SA2), not a part of an OOXML/ODF/JAR/APK
+ * container.
+ */
 async function processEntry(
   walk: Walk,
   data: Buffer,
@@ -243,6 +256,7 @@ async function processEntry(
   ext: FileTypeId | null,
   extraCodes: InspectorCode[],
   name: string | null,
+  plainParent: boolean,
 ): Promise<void> {
   walk.depthReached = Math.max(walk.depthReached, depth);
   const codes = [...extraCodes];
@@ -267,6 +281,7 @@ async function processEntry(
     codes.push('limit.yara_timeout');
   }
   addMatches(walk.yara, path, yara, MAX_YARA_MATCHES);
+  if (plainParent) walk.static?.entry(data, path, type);
   if (walk.entryHashes.length < walk.limits_.archiveMaxEntries) {
     walk.entryHashes.push({ path, sha256: sha256(data), type, ext });
   }
@@ -334,6 +349,33 @@ function countEntry(walk: Walk): boolean {
   return true;
 }
 
+/**
+ * The zip sub-type from the central directory names alone (step ATP-3 SA2), before any entry is
+ * read: static analysis needs to know whether the members are parts of an OOXML/ODF/JAR/APK
+ * container. Bounded by the entry limit; a directory that cannot be read is not plain.
+ */
+async function prescanZipType(bytes: Buffer, maxEntries: number): Promise<FileTypeId | null> {
+  let zip: ZipFile;
+  try {
+    zip = await openZip(bytes);
+  } catch {
+    return null;
+  }
+  const names = emptyZipNames();
+  try {
+    for (let i = 0; i < maxEntries; i += 1) {
+      const entry = await nextEntry(zip);
+      if (entry === null) break;
+      noteZipName(names, entryName(entry.fileNameRaw, entry.generalPurposeBitFlag));
+    }
+  } catch {
+    return null;
+  } finally {
+    zip.close();
+  }
+  return subtypeZip(names);
+}
+
 async function walkZip(
   walk: Walk,
   bytes: Buffer,
@@ -342,6 +384,8 @@ async function walkZip(
   codes: InspectorCode[],
 ): Promise<ZipNames> {
   const names = emptyZipNames();
+  const plain =
+    walk.static !== null && (await prescanZipType(bytes, walk.limits_.archiveMaxEntries)) === 'zip';
   let zip: ZipFile;
   try {
     zip = await openZip(bytes);
@@ -439,7 +483,7 @@ async function walkZip(
           .toString('latin1')
           .startsWith('application/vnd.oasis.opendocument');
       }
-      await processEntry(walk, read.data, path, depth + 1, ext, entryCodes, name);
+      await processEntry(walk, read.data, path, depth + 1, ext, entryCodes, name, plain);
     }
   } finally {
     zip.close();
@@ -486,7 +530,7 @@ async function walkGzip(
     walk.finding(path, 'unknown', entryCodes);
     return;
   }
-  await processEntry(walk, read.data, path, depth + 1, null, entryCodes, null);
+  await processEntry(walk, read.data, path, depth + 1, null, entryCodes, null, true);
 }
 
 async function walkTar(
@@ -533,7 +577,7 @@ async function walkTar(
         if (walk.stopped) break;
         continue;
       }
-      await processEntry(walk, read.data, path, depth + 1, ext, entryCodes, header.name);
+      await processEntry(walk, read.data, path, depth + 1, ext, entryCodes, header.name, true);
     }
   } catch {
     walk.malformed = true;
@@ -578,6 +622,8 @@ export async function inspectBytes(
     detected = await walkNested(walk, detected, bytes, 0, null, topCodes);
   }
   if (walk.visitorFailed) throw walk.visitorError;
+  // SA2: the attachment itself, by its detected type (archives are not format-analysed).
+  walk.static?.attachment(bytes, detected, textLike);
   for (const code of topCodes) {
     if (code.startsWith('limit.')) walk.limit(code);
     else walk.codes.add(code);
@@ -605,5 +651,6 @@ export async function inspectBytes(
     archive,
     limits: [...walk.limits].sort(),
     codes: [...walk.codes].sort(),
+    static: walk.static ? walk.static.result() : null,
   };
 }

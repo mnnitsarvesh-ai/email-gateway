@@ -5,11 +5,13 @@ import http, { type IncomingMessage, type OutgoingHttpHeaders } from 'node:http'
 import net, { type Socket } from 'node:net';
 import tls from 'node:tls';
 import zlib from 'node:zlib';
+import { URL_DOWNLOAD_CONTENT_TYPE_PATTERN } from '@email-gateway/security-contracts';
 import { decodeText } from '../extract/charset';
 import { findMetaRefresh } from '../extract/html';
 import type { LandingFeatures } from '../landing';
 import { canonicalIp } from '../normalize/ip';
 import { normalizeUrl } from '../normalize/url';
+import type { DownloadScan } from '../reputation/cache';
 import { ConcurrencyLimiter } from './limiter';
 import { literalOnlyLookup } from './literal-lookup';
 import { type RestrictedResolver } from './resolver';
@@ -41,7 +43,12 @@ export function untraced<T>(task: () => T): T {
   return context.with(suppressTracing(context.active()), task);
 }
 
-export const FETCHER_VERSION = 'url-fetch/1';
+/**
+ * `url-fetch/2` (step ATP-3 SA10): `fetchChain` can return the bytes of a non-HTML final 2xx
+ * response (`download`), and results carry the final response's media type. HTML behaviour is
+ * unchanged; the version is part of the chain cache key.
+ */
+export const FETCHER_VERSION = 'url-fetch/2';
 
 export const FETCH_ERRORS = [
   'timeout',
@@ -76,6 +83,43 @@ export interface FetchResult {
   finalStatus: number | null;
   landing: LandingFeatures | null;
   durationMs: number;
+  /**
+   * Step ATP-3 SA10: media type token (`type/subtype`, lower case, no parameters, ≤ 64
+   * characters) of the final 2xx response; null otherwise or when it is not a valid token.
+   */
+  finalContentType?: string | null;
+  /**
+   * Step ATP-3 SA10, in memory only: the decoded bytes of a non-HTML final 2xx response when
+   * `fetchChain` was asked for downloads. Never cached, logged, stored or executed (the chain
+   * cache refuses the field).
+   */
+  download?: FetchedDownload | null;
+  /** Step ATP-3 SA10: the scan summary of the download (cache value only; set by the engine). */
+  downloadScan?: DownloadScan;
+}
+
+/**
+ * The download option of `fetchChain` (SA10): at most `maxBytes` decoded bytes; `admit` (when
+ * given) is asked once per non-HTML 2xx final response before its body is read — the url engine
+ * admits at most `URL_DOWNLOAD_MAX_PER_MESSAGE` per message, so at most that many bodies are held.
+ */
+export interface DownloadOption {
+  maxBytes: number;
+  admit?: () => boolean;
+}
+
+/** A downloaded final response (SA10), in memory. */
+export interface FetchedDownload {
+  bytes: Buffer;
+  /** More decoded bytes existed than `maxBytes`: only the prefix is here. */
+  truncated: boolean;
+  contentType: string | null;
+}
+
+/** The media type token of a Content-Type header value, or null (SA10). */
+export function contentTypeToken(value: string | null | undefined): string | null {
+  const token = (value ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  return token.length <= 64 && URL_DOWNLOAD_CONTENT_TYPE_PATTERN.test(token) ? token : null;
 }
 
 /** Header the egress proxy sets on its own 403 (bounded U8 reason). */
@@ -223,6 +267,8 @@ interface Response {
   location: string | null;
   contentType: string;
   body: Buffer | null;
+  /** A non-HTML 2xx body read for a download (SA10). */
+  download?: { bytes: Buffer; truncated: boolean } | null;
 }
 
 interface RequestPlan {
@@ -232,6 +278,8 @@ interface RequestPlan {
   accept: string;
   /** Read the body (2xx with an accepted content type)? */
   wantBody: (status: number, contentType: string) => boolean;
+  /** SA10: read a 2xx body that `wantBody` refused as a download of at most `maxBytes`. */
+  download?: DownloadOption | null;
   signal: AbortSignal;
 }
 
@@ -273,15 +321,25 @@ export class GuardedFetcher {
     return this.proxy !== null;
   }
 
-  /** Follows the redirect chain of `url` (scan time and click time). */
+  /**
+   * Follows the redirect chain of `url` (scan time and click time). With `download` (scan time,
+   * step ATP-3 SA10) the decoded bytes of a non-HTML final 2xx response are returned in memory,
+   * at most `download.maxBytes` (`truncated` when more existed).
+   */
   async fetchChain(
     input: string,
-    options: { signal?: AbortSignal; landing?: boolean } = {},
+    options: { signal?: AbortSignal; landing?: boolean; download?: DownloadOption } = {},
   ): Promise<FetchResult> {
     const started = Date.now();
     const signal = this.deadline(options.signal);
+    const download =
+      options.download &&
+      Number.isInteger(options.download.maxBytes) &&
+      options.download.maxBytes > 0
+        ? options.download
+        : null;
     const result = await untraced(() =>
-      this.limiter.run(() => this.chain(input, signal, options.landing ?? true), signal),
+      this.limiter.run(() => this.chain(input, signal, options.landing ?? true, download), signal),
     ).catch((): Omit<FetchResult, 'durationMs'> => this.failure('timeout', [], null));
     const final = { ...result, durationMs: Date.now() - started };
     this.options.hooks?.onResult?.(final, 'chain');
@@ -430,6 +488,7 @@ export class GuardedFetcher {
     input: string,
     signal: AbortSignal,
     wantLanding: boolean,
+    download: DownloadOption | null = null,
   ): Promise<Omit<FetchResult, 'durationMs'>> {
     const hops: FetchHop[] = [];
     const seen = new Set<string>();
@@ -476,6 +535,7 @@ export class GuardedFetcher {
             accept: 'text/html,*/*;q=0.5',
             wantBody: (status, contentType) =>
               status >= 200 && status < 300 && /^text\/html\b/i.test(contentType),
+            download,
             signal,
           },
           Math.max(this.options.maxBodyBytes, wantLanding ? 0 : META_REFRESH_SCAN_BYTES),
@@ -511,6 +571,10 @@ export class GuardedFetcher {
         wantLanding && html !== null && this.options.landing
           ? this.options.landing(html, target.redirect)
           : null;
+      const finalContentType =
+        response.status >= 200 && response.status < 300
+          ? contentTypeToken(response.contentType)
+          : null;
       return {
         status: 'completed',
         error: null,
@@ -519,6 +583,14 @@ export class GuardedFetcher {
         finalUrl: target.redirect,
         finalStatus: response.status,
         landing,
+        finalContentType,
+        ...(download
+          ? {
+              download: response.download
+                ? { ...response.download, contentType: finalContentType }
+                : null,
+            }
+          : {}),
       };
     }
   }
@@ -732,6 +804,27 @@ export class GuardedFetcher {
           return;
         }
         if (!plan.wantBody(status, contentType)) {
+          if (
+            plan.download &&
+            status >= 200 &&
+            status < 300 &&
+            !REDIRECT_STATUSES.has(status) &&
+            (plan.download.admit?.() ?? true)
+          ) {
+            this.readDownload(res, plan.download.maxBytes).then(
+              (download) =>
+                finish(null, {
+                  status,
+                  headers: res.headers,
+                  location,
+                  contentType,
+                  body: null,
+                  download,
+                }),
+              (error: Error) => finish(error),
+            );
+            return;
+          }
           finish(null, { status, headers: res.headers, location, contentType, body: null });
           return;
         }
@@ -741,6 +834,82 @@ export class GuardedFetcher {
         );
       });
       request.end();
+    });
+  }
+
+  /**
+   * A download body (step ATP-3 SA10): decodes gzip/deflate/br and keeps at most `maxBytes`
+   * decoded bytes; more decoded bytes (or more than 4 × `maxBytes` raw bytes) end the read with
+   * `truncated` — a download never turns the chain into an error by its size. A decoder error of a
+   * complete (not truncated) body is an error (`http_error`), as for HTML.
+   */
+  private readDownload(
+    res: IncomingMessage,
+    maxBytes: number,
+  ): Promise<{ bytes: Buffer; truncated: boolean }> {
+    const encoding = String(res.headers['content-encoding'] ?? 'identity')
+      .trim()
+      .toLowerCase();
+    const rawCap = maxBytes * 4;
+    let decoder: zlib.Gunzip | zlib.Inflate | zlib.BrotliDecompress | null = null;
+    if (encoding === 'gzip' || encoding === 'x-gzip') decoder = zlib.createGunzip();
+    else if (encoding === 'deflate') decoder = zlib.createInflate();
+    else if (encoding === 'br') decoder = zlib.createBrotliDecompress();
+
+    return new Promise((resolve, reject) => {
+      const kept: Buffer[] = [];
+      let keptBytes = 0;
+      let rawBytes = 0;
+      let truncated = false;
+      let done = false;
+      const complete = (error: Error | null): void => {
+        if (done) return;
+        done = true;
+        res.destroy();
+        decoder?.destroy();
+        if (error) reject(error);
+        else resolve({ bytes: Buffer.concat(kept, keptBytes), truncated });
+      };
+      const keep = (chunk: Buffer): void => {
+        if (done) return;
+        const room = maxBytes - keptBytes;
+        if (chunk.length > room) {
+          if (room > 0) {
+            kept.push(chunk.subarray(0, room));
+            keptBytes += room;
+          }
+          truncated = true;
+          complete(null);
+          return;
+        }
+        kept.push(chunk);
+        keptBytes += chunk.length;
+      };
+      if (decoder) {
+        decoder.on('data', keep);
+        decoder.once('end', () => complete(null));
+        decoder.on('error', (error) => complete(truncated ? null : error));
+      }
+      res.on('data', (chunk: Buffer) => {
+        if (done) return;
+        rawBytes += chunk.length;
+        if (decoder) decoder.write(chunk);
+        else keep(chunk);
+        if (!done && rawBytes > rawCap) {
+          truncated = true;
+          complete(null);
+        }
+      });
+      res.once('end', () => {
+        if (decoder) decoder.end();
+        else complete(null);
+      });
+      res.on('error', (error) => {
+        if (!truncated) complete(error);
+      });
+      res.once('aborted', () => {
+        if (!truncated) complete(new FetchFailure('connection_error', 'aborted'));
+      });
     });
   }
 

@@ -744,6 +744,9 @@ importers:
       '@email-gateway/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@email-gateway/static-analysis':
+        specifier: workspace:*
+        version: link:../../packages/static-analysis
       '@email-gateway/threat-intel':
         specifier: workspace:*
         version: link:../../packages/threat-intel
@@ -1334,6 +1337,9 @@ importers:
       '@email-gateway/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@email-gateway/static-analysis':
+        specifier: workspace:*
+        version: link:../../packages/static-analysis
       '@nestjs/common':
         specifier: ^11.1.6
         version: 11.2.8(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -2143,6 +2149,12 @@ importers:
         version: 4.6.7
 
   packages/shared-types: {}
+
+  packages/static-analysis:
+    devDependencies:
+      '@email-gateway/security-contracts':
+        specifier: workspace:*
+        version: link:../security-contracts
 
   packages/threat-intel:
     dependencies:

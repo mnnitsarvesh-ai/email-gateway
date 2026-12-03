@@ -110,6 +110,8 @@ describe('inspector limits with real child processes (A4)', () => {
     ...ATTACHMENT_ONLY,
     EG_INSPECTOR_SELFTEST: '1',
     ATTACHMENT_INSPECT_CPU_SECONDS: '2',
+    // ATP-3: the static-analysis soft budget must end before the CPU kill.
+    ATTACHMENT_STATIC_BUDGET_MS: '1500',
     ATTACHMENT_INSPECT_TIMEOUT_MS: '6000',
     ATTACHMENT_YARA_TIMEOUT_MS: '5000',
     ATTACHMENT_INSPECT_MAX_RSS_MB: '320',

@@ -1,6 +1,7 @@
 import { parse as parseDomain } from 'tldts';
 import { normalizeUrl, type NormalizedUrl } from '../normalize/url';
 import { extractFromHtml } from './html';
+import { addHtmlStructure, type HtmlStructure } from './html-structure';
 import { extractFromText } from './text';
 import {
   DEFAULT_EXTRACTION_LIMITS,
@@ -14,10 +15,12 @@ import {
 
 /**
  * One input part of a message (U4 sources: stored bodies and small text/html attachments; ATP-2
- * QR7: `qr` parts carry the URL candidates decoded from one QR symbol, newline separated).
+ * QR7: `qr` parts carry the URL candidates decoded from one QR symbol, newline separated; ATP-3
+ * SA6: `document` parts carry the text and links of a PDF/Office attachment, newline separated,
+ * origin `attachment`, never rewritten, flag `url.from_document`).
  */
 export interface ExtractionPart {
-  kind: 'text' | 'html' | 'qr';
+  kind: 'text' | 'html' | 'qr' | 'document';
   /**
    * `body` (stored text/html body; for `qr`: an inline image or an HTML `data:` image) or
    * `attachment` (never rewritten, `url.in_attachment`; for `qr`: an attachment-disposition image).
@@ -52,6 +55,8 @@ export interface MessageExtraction {
   limitHit: boolean;
   /** Occurrences per source (the `scan_url_extracted_total` increments). */
   sourceCounts: Partial<Record<UrlSource, number>>;
+  /** Step ATP-3 SA9: summed structure of the body HTML parts; null without one. */
+  htmlStructure: HtmlStructure | null;
 }
 
 export interface CollectLimits extends ExtractionLimits {
@@ -94,12 +99,13 @@ export function anchorTextMismatch(anchorText: string | null, href: NormalizedUr
 
 function extractPart(part: ExtractionPart, limits: ExtractionLimits): PartExtraction {
   return part.kind === 'html'
-    ? extractFromHtml(part.content, limits)
+    ? extractFromHtml(part.content, limits, { structure: part.origin === 'body' })
     : extractFromText(part.content, limits);
 }
 
 function occurrenceSource(part: ExtractionPart, occurrence: UrlOccurrence): UrlSource {
   if (part.kind === 'qr') return 'qr';
+  if (part.kind === 'document') return 'document';
   return part.origin === 'attachment' ? 'attachment' : occurrence.source;
 }
 
@@ -116,6 +122,7 @@ export function extractMessageUrls(
   const messageCodes: Partial<Record<MessageCode, number>> = {};
   const sourceCounts: Partial<Record<UrlSource, number>> = {};
   let limitHit = false;
+  let htmlStructure: HtmlStructure | null = null;
   let remaining = limits.maxOccurrences;
   const addCode = (code: MessageCode, n: number): void => {
     messageCodes[code] = (messageCodes[code] ?? 0) + n;
@@ -129,6 +136,11 @@ export function extractMessageUrls(
     const extraction = extractPart(part, { ...limits, maxOccurrences: remaining });
     remaining -= extraction.occurrences.length;
     if (extraction.limitHit) limitHit = true;
+    if (extraction.htmlStructure) {
+      htmlStructure = htmlStructure
+        ? addHtmlStructure(htmlStructure, extraction.htmlStructure)
+        : extraction.htmlStructure;
+    }
     for (const [code, n] of Object.entries(extraction.messageCodes) as [MessageCode, number][]) {
       if (code !== 'limit.url_count') addCode(code, n);
     }
@@ -143,6 +155,7 @@ export function extractMessageUrls(
       const flags = new Set<string>([...occurrence.flags, ...result.url.flags]);
       if (part.charsetGuess) flags.add('url.charset_guess' satisfies ExtractionFlag);
       if (part.kind === 'qr') flags.add('url.from_qr' satisfies ExtractionFlag);
+      if (part.kind === 'document') flags.add('url.from_document' satisfies ExtractionFlag);
       if (anchorTextMismatch(occurrence.anchorText, result.url)) flags.add('url.text_mismatch');
       let entry = byHash.get(result.url.sha256);
       if (!entry) {
@@ -163,8 +176,9 @@ export function extractMessageUrls(
       }
       entry.sources[source] = (entry.sources[source] ?? 0) + 1;
       entry.occurrences += 1;
-      // A QR part never counts as a body occurrence: its URL is not in the text, never rewritten.
-      if (part.origin === 'body' && part.kind !== 'qr') entry.inBody = true;
+      // A QR or document part never counts as a body occurrence: never rewritten.
+      if (part.origin === 'body' && part.kind !== 'qr' && part.kind !== 'document')
+        entry.inBody = true;
       if (part.origin === 'attachment') entry.inAttachment = true;
       entry.flags = [...new Set([...entry.flags, ...flags])].sort();
     }
@@ -179,7 +193,7 @@ export function extractMessageUrls(
         : entry.flags;
     return { ...entry, attachmentOnly, flags };
   });
-  return { urls, messageCodes, limitHit, sourceCounts };
+  return { urls, messageCodes, limitHit, sourceCounts, htmlStructure };
 }
 
 /** Occurrences of one rewritable body part (the rewriter's view; no normalization). */

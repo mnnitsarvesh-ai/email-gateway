@@ -14,7 +14,7 @@ import { AttachmentMetrics } from './attachment-metrics';
 import { PrismaAttachmentStore } from './attachment-store';
 import { ByteBudget } from './byte-budget';
 import { ClamavVersionProvider, type ClamdVersionSource } from './clamav-versions';
-import type { InspectLimits } from './content';
+import type { InspectLimits, StaticLimits } from './content';
 import { ContentCache } from './content-cache';
 import { BUNDLED_RULES_DIR, bundleIdOf } from './inspector/bundle';
 import { InspectorPool, type InspectorPoolOptions } from './inspector/pool';
@@ -32,9 +32,25 @@ export const rulesDirOf = (config: Readonly<WorkerConfig>): string =>
     ? config.ATTACHMENT_YARA_RULES_DIR
     : BUNDLED_RULES_DIR;
 
-/** The platform limits the inspector applies (A4; part of the content version, A9). */
+/** The static analysis budgets (step ATP-3 SA4), or null when it is switched off. */
+export function staticLimitsFromConfig(config: Readonly<WorkerConfig>): StaticLimits | null {
+  if (!config.ATTACHMENT_STATIC_ENABLED) return null;
+  return {
+    maxBytes: config.ATTACHMENT_STATIC_MAX_BYTES,
+    maxEntries: config.ATTACHMENT_STATIC_MAX_ENTRIES,
+    maxTotalBytes: config.ATTACHMENT_STATIC_MAX_TOTAL_BYTES,
+    budgetMs: config.ATTACHMENT_STATIC_BUDGET_MS,
+    inflateBytes: config.ATTACHMENT_STATIC_INFLATE_BYTES,
+  };
+}
+
+/**
+ * The platform limits the inspector applies (A4; part of the content version, A9), with the
+ * static analysis budgets (step ATP-3 SA4; `null` when switched off).
+ */
 export function inspectLimitsFromConfig(config: Readonly<WorkerConfig>): InspectLimits {
   return {
+    static: staticLimitsFromConfig(config),
     archiveMaxDepth: config.ATTACHMENT_ARCHIVE_MAX_DEPTH,
     archiveMaxEntries: config.ATTACHMENT_ARCHIVE_MAX_ENTRIES,
     maxEntryBytes: config.ATTACHMENT_MAX_ENTRY_BYTES,
@@ -173,6 +189,10 @@ export function createAttachmentEngine(
       maxPerMessage: config.ATTACHMENT_SANDBOX_MAX_PER_MESSAGE,
     },
     poolSize: config.ATTACHMENT_INSPECTOR_POOL_SIZE,
+    firstSeen: {
+      enabled: config.ATTACHMENT_FIRST_SEEN_ENABLED,
+      lookbackDays: config.ATTACHMENT_FIRST_SEEN_LOOKBACK_DAYS,
+    },
   });
 }
 

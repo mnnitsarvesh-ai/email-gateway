@@ -30,6 +30,9 @@ import {
   qrEvidenceSchema,
   qrFindingViewSchema,
   urlResultSchema,
+  htmlStructureEvidenceSchema,
+  urlDocumentsEvidenceSchema,
+  urlDownloadsEvidenceSchema,
 } from '@email-gateway/security-contracts';
 import { policyEvaluationViewSchema } from '@email-gateway/policy-dsl';
 import { riskScoreViewSchema } from '@email-gateway/risk-scoring';
@@ -489,6 +492,28 @@ export const ScanEngineResultSchema = z.object({
     .describe(
       'Engine url only (step ATP-2): QR codes decoded from images; null for rounds without QR ' +
         'evidence',
+    ),
+  documents: urlDocumentsEvidenceSchema
+    .nullable()
+    .optional()
+    .describe(
+      'Engine url only (step ATP-3 SA6): URLs from PDF/Office attachments (attachments ' +
+        'considered, extracted, incomplete, URLs taken, links read); null for rounds without it',
+    ),
+  downloads: urlDownloadsEvidenceSchema
+    .nullable()
+    .optional()
+    .describe(
+      'Engine url only (step ATP-3 SA10): downloads of fetched URLs that were hashed and ' +
+        'scanned (counts); null for rounds without it',
+    ),
+  html: htmlStructureEvidenceSchema
+    .nullable()
+    .optional()
+    .describe(
+      'Engine url only (step ATP-3 SA9): HTML-body structure counts (forms, password inputs, ' +
+        'external forms, hidden text, scripts, remote images, visible characters); null when the ' +
+        'round has none',
     ),
   bec: BecScanViewSchema.nullable()
     .optional()

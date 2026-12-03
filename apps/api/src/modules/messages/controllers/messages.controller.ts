@@ -70,10 +70,12 @@ export class MessagesController {
       'hours, at most API_MESSAGES_MAX_RANGE_DAYS days, default 31), newest first ' +
       '(`sort=-receivedAt`) or oldest first (`sort=receivedAt`), from the read replica (a few ' +
       'seconds behind the writer). **Search drivers (step 7.2).** The first present filter of ' +
-      '`internetMessageId` > `sender` > `headerFrom` > `recipient` > `subject` > ' +
-      '`senderDomain` > `recipientDomain` > `subjectPrefix` > `quarantineStatus` > ' +
-      '`deliveryStatus` > `verdict` (exactly one value) drives the search: its index is read ' +
-      'in time order, so a page with no other filter is exact (no short pages). Every other ' +
+      '`internetMessageId` > `sender` > `headerFrom` > `recipient` > `subject` > `url` > ' +
+      '`senderDomain` > `recipientDomain` > `urlDomain` > `subjectPrefix` > ' +
+      '`quarantineStatus` > `deliveryStatus` > `verdict` (exactly one value) drives the ' +
+      'search: its index is read in time order, so a page with no other filter is exact (no ' +
+      'short pages; `url` and `urlDomain` (step ATP-3) sort the matches of their key in the ' +
+      'range). Every other ' +
       'filter is a residual: with residuals each request examines at most ' +
       'API_LIST_SCAN_BUDGET_ROWS (default 5 000) entries of the driver’s index and may return a ' +
       'short or empty page with a `nextCursor`; with residuals only (no driver) the whole range ' +

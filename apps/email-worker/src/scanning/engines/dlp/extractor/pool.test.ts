@@ -221,6 +221,7 @@ describe('extraction contract helpers', () => {
     archive: null,
     limits: [],
     codes: [],
+    static: null,
     ...over,
   });
 

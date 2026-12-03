@@ -264,6 +264,47 @@ describe('guarded fetcher against url-test', () => {
   });
 });
 
+describe('download fetches against url-test (step ATP-3 SA10)', () => {
+  const download = { maxBytes: 8_388_608 };
+
+  it('returns the bytes of non-HTML finals: EICAR, a PE stub, a PDF; never of an HTML page', async () => {
+    const eicar = await fetcher().fetchChain('http://clean-site.test/download/eicar.bin', {
+      download,
+    });
+    expect(eicar).toMatchObject({
+      status: 'completed',
+      finalStatus: 200,
+      finalContentType: 'application/octet-stream',
+      download: { truncated: false, contentType: 'application/octet-stream' },
+    });
+    expect(eicar.download?.bytes.length).toBe(68);
+    const exe = await fetcher().fetchChain('http://clean-site.test/download/setup.exe', {
+      download,
+    });
+    expect(exe.download?.bytes.subarray(0, 2).toString('latin1')).toBe('MZ');
+    const pdf = await fetcher().fetchChain('https://clean-site.test/download/report.pdf', {
+      download,
+    });
+    expect(pdf).toMatchObject({ finalContentType: 'application/pdf' });
+    expect(pdf.download?.bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const page = await fetcher().fetchChain('http://clean-site.test/landing', { download });
+    expect(page).toMatchObject({
+      status: 'completed',
+      download: null,
+      finalContentType: 'text/html',
+    });
+  });
+
+  it('truncates a 9 MiB download at the byte cap (prefix kept, never an error)', async () => {
+    const big = await fetcher({ totalTimeoutMs: 20_000 }).fetchChain(
+      'http://clean-site.test/download/big.bin',
+      { download },
+    );
+    expect(big).toMatchObject({ status: 'completed', download: { truncated: true } });
+    expect(big.download?.bytes.length).toBe(8_388_608);
+  });
+});
+
 describe('reputation providers against dns-sink and url-test', () => {
   const signal = new AbortController().signal;
   it('dnsbl: test DBL phishing/malware, test RBL IP, NXDOMAIN clear', async () => {

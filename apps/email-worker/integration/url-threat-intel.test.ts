@@ -103,7 +103,7 @@ describe('url engine: confidence and source-trust gate (TI5, TI6)', () => {
     expect(codesOf(state, urls.weak).codes).toContain('url.intel_low_confidence');
     expect(codesOf(state, urls.weak).codes).not.toContain('url.feed_suspicious');
     expect(state.finals[0]).toMatchObject({ outcome: 'malicious' });
-    expect(state.finals[0]!.settingsVersion).toMatch(/^url-map\/2;/);
+    expect(state.finals[0]!.settingsVersion).toMatch(/^url-map\/3;/);
     expect(
       await counter(
         pipeline,

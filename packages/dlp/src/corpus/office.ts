@@ -57,6 +57,11 @@ export interface DocxInput {
   footnote?: readonly string[];
   /** Adds `word/media/image1.png` (an embedded image). */
   image?: Buffer;
+  /**
+   * Step ATP-3 SA6: external hyperlink relationships in `word/_rels/document.xml.rels` (plus one
+   * internal relationship that must not be reported).
+   */
+  hyperlinks?: readonly string[];
 }
 
 export function buildDocx(input: DocxInput): Promise<Buffer> {
@@ -98,6 +103,20 @@ export function buildDocx(input: DocxInput): Promise<Buffer> {
     });
   }
   if (input.image) entries.push({ name: 'word/media/image1.png', data: input.image });
+  if (input.hyperlinks) {
+    const xmlAttr = (value: string): string =>
+      value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const rels = input.hyperlinks
+      .map(
+        (target, i) =>
+          `<Relationship Id="rId${i + 10}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlAttr(target)}" TargetMode="External"/>`,
+      )
+      .join('');
+    entries.push({
+      name: 'word/_rels/document.xml.rels',
+      data: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="#bookmark"/>${rels}</Relationships>`,
+    });
+  }
   return buildZip(entries);
 }
 

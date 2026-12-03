@@ -6,6 +6,7 @@ import type {
 } from '@email-gateway/database';
 import { DELIVERY_STATUSES, MESSAGE_STATES } from '@email-gateway/event-contracts';
 import { QUARANTINE_STATES } from '@email-gateway/quarantine';
+import { normalizeDomainInput, normalizeUrl } from '@email-gateway/url-security';
 import { z } from 'zod';
 import { defineListQuery } from '../../../http/listing/list-query';
 import {
@@ -62,6 +63,9 @@ export const MESSAGE_RECIPIENTS_RESOURCE = 'message_recipients';
 /** `email_messages.risk_score` is 0–1000 (step 5.1 R3). */
 export const RISK_SCORE_MAX = 1000;
 
+/** Longest `url` filter value (step ATP-3 SA13: the URL engine's maximum URL length). */
+export const URL_FILTER_MAX_LENGTH = 2048;
+
 /** Bounds of the normalized `subjectPrefix` (§2 E2): 3–128 code points. */
 export const SUBJECT_PREFIX_MIN = 3;
 export const SUBJECT_PREFIX_MAX = SUBJECT_KEY_LENGTH;
@@ -72,6 +76,8 @@ export const SUBJECT_PREFIX_MAX = SUBJECT_KEY_LENGTH;
  * `deliveryStatus` and `quarantineStatus`, and matches `internetMessageId` on its key (angle
  * brackets optional). The refinement checks the normalized search values (a subject of reply
  * markers only, a prefix outside 3–128 characters, a bracket-only Message-ID are `400`).
+ * Step ATP-3 SA13 adds `url` (an absolute http(s) URL, else `400`) and `urlDomain` (a
+ * registrable domain; an IP literal or a public suffix alone is `400`).
  */
 export const MessageListQuerySchema = defineListQuery({
   filters: {
@@ -92,6 +98,9 @@ export const MessageListQuerySchema = defineListQuery({
     recipientDomain: { type: 'domain' },
     deliveryStatus: { type: 'enum', values: DELIVERY_STATUSES },
     quarantineStatus: { type: 'enum', values: QUARANTINE_STATES },
+    // Step ATP-3 SA13 (B18.14): exact URL and URL registrable domain (`message_urls`).
+    url: { type: 'string', maxLength: URL_FILTER_MAX_LENGTH },
+    urlDomain: { type: 'string', maxLength: 253 },
   },
   sorts: ['-receivedAt', 'receivedAt'],
   defaultSort: '-receivedAt',
@@ -125,6 +134,30 @@ export const MessageListQuerySchema = defineListQuery({
       path: ['internetMessageId'],
       message: 'must contain more than angle brackets and spaces',
     });
+  }
+  const url = query.filters.url?.values?.[0];
+  if (url !== undefined && !normalizeUrl(url.trim()).ok) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['url'],
+      message: 'must be an absolute http(s) URL',
+    });
+  }
+  const urlDomain = query.filters.urlDomain?.values?.[0];
+  if (urlDomain !== undefined) {
+    const domain = normalizeDomainInput(urlDomain);
+    if (!domain.ok) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['urlDomain'],
+        message:
+          domain.code === 'ip_literal'
+            ? 'must be a domain name, not an IP address'
+            : domain.code === 'public_suffix'
+              ? 'must be a registrable domain, not a public suffix alone (e.g. co.uk)'
+              : 'must be a domain name such as example.com',
+      });
+    }
   }
 });
 export type MessageListQuery = z.output<typeof MessageListQuerySchema>;
@@ -184,6 +217,15 @@ export const MESSAGE_LIST_PARAMETERS: Record<string, string> = {
   quarantineStatus:
     'One quarantine entry state: at least one entry of the message (any recipient and round) ' +
     'is currently in it. Requires `quarantine:read`',
+  url:
+    'Exact URL found in the message (body, attachment, QR code or document; at most 2048 ' +
+    'characters): normalized like the URL engine does (scheme and host case, default port, ' +
+    'IDN, no fragment or userinfo) and matched on its SHA-256 (index driver). A value that is ' +
+    'not an absolute http(s) URL is `400`. Audited (SHA-256 of the normalized URL)',
+  urlDomain:
+    'Registrable domain of any URL found in the message (`login.example.co.uk` searches ' +
+    '`example.co.uk`; IDNs in U- or A-label form; index driver). An IP address or a public ' +
+    'suffix alone is `400`',
 };
 
 const IsoDate = z.iso.datetime();

@@ -238,9 +238,19 @@ function foreignEntries(
         ? world.deliveries
             .filter((d) => d.organizationId === org && d.status === key)
             .map((d) => ({ receivedAt: receivedAtOf(d.messageId), id: d.messageId }))
-        : world.quarantine
-            .filter((q) => q.organizationId === org && q.status === key)
-            .map((q) => ({ receivedAt: receivedAtOf(q.messageId), id: q.messageId }));
+        : driver === 'url' || driver === 'urlDomain'
+          ? world.urls
+              .filter(
+                (u) =>
+                  u.organizationId === org &&
+                  (driver === 'url'
+                    ? u.urlSha256 === key
+                    : u.registrableDomain !== null && ci(u.registrableDomain, key)),
+              )
+              .map((u) => ({ receivedAt: receivedAtOf(u.messageId), id: u.messageId }))
+          : world.quarantine
+              .filter((q) => q.organizationId === org && q.status === key)
+              .map((q) => ({ receivedAt: receivedAtOf(q.messageId), id: q.messageId }));
   return entries.flatMap((e) => (e.receivedAt ? [{ receivedAt: e.receivedAt, id: e.id }] : []));
 }
 
@@ -288,6 +298,18 @@ function matchesResiduals(world: MessagesWorld, m: WorldMessage, r: ResolvedResi
     (r.quarantineStatus === undefined ||
       world.quarantine.some(
         (q) => q.organizationId === org && q.messageId === m.id && q.status === r.quarantineStatus,
+      )) &&
+    (r.url === undefined ||
+      world.urls.some(
+        (u) => u.organizationId === org && u.messageId === m.id && u.urlSha256 === r.url,
+      )) &&
+    (r.urlDomain === undefined ||
+      world.urls.some(
+        (u) =>
+          u.organizationId === org &&
+          u.messageId === m.id &&
+          u.registrableDomain !== null &&
+          ci(u.registrableDomain, r.urlDomain!),
       ))
   );
 }

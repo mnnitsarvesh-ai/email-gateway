@@ -695,6 +695,35 @@ describe('UrlCache', () => {
       result: 'hit',
       value: chain,
     });
+    // url-fetch/2 (ATP-3 SA10): the media type and the download scan summary are cached, the
+    // downloaded bytes never are.
+    const download = {
+      ...chain,
+      finalContentType: 'application/octet-stream',
+      download: { bytes: Buffer.from('MZ secret bytes'), truncated: false, contentType: null },
+      downloadScan: {
+        v: 1 as const,
+        sha256: 'c'.repeat(64),
+        sizeBytes: 15,
+        truncated: false,
+        contentType: 'application/octet-stream',
+        detectedType: 'pe_executable' as const,
+        typeFamily: 'executable' as const,
+        clamavSignature: null,
+        yaraRules: [],
+        staticCodes: ['static.pe_packed' as const],
+        contentVerdict: 'suspicious' as const,
+      },
+    };
+    await cache.setChain('url-fetch/2', 'http://b.test/', download);
+    const sealed = redis.store.get(`eg:url:chain:v1:url-fetch/2:${sha256Hex('http://b.test/')}`);
+    expect(JSON.stringify(sealed)).not.toContain('secret');
+    expect(JSON.stringify(sealed)).not.toContain(Buffer.from('MZ secret bytes').toString('base64'));
+    const { download: _bytes, ...cached } = download;
+    await expect(cache.getChain('url-fetch/2', 'http://b.test/')).resolves.toEqual({
+      result: 'hit',
+      value: cached,
+    });
     const dynamic = {
       inspectionId: '42',
       status: 'completed' as const,

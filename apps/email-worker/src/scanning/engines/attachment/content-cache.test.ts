@@ -35,6 +35,7 @@ const CONTENT: ContentResult = {
   archive: null,
   limits: [],
   codes: [],
+  static: null,
 };
 const TTLS = { cleanSeconds: 21_600, maliciousSeconds: 604_800, otherSeconds: 3_600 };
 const KEY = 'unit-test-content-cache-mac-key-0123456789';

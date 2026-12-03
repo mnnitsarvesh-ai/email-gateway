@@ -73,6 +73,7 @@ const queries: Array<{ query: string; params: string }> = [];
 const run = randomUUID().slice(0, 8);
 const hot = `hot-${run}@acme.example`;
 const hash = createHash('sha256').update(run).digest('hex');
+const urlHash = createHash('sha256').update(`url-${run}`).digest('hex');
 const now = Date.now();
 const range = { from: new Date(now - 4 * DAY), to: new Date(now + 60_000) };
 let partitionCount = 0;
@@ -228,13 +229,40 @@ beforeAll(async () => {
       })),
     });
   }
+  // Step ATP-3 SA13: one URL per attachment message (one in three with the hot URL hash, every
+  // message under one of seven registrable domains) for the url / urlDomain drivers.
+  for (let i = 0; i < withAttachment.length; i += 2_000) {
+    await ctx.prisma.messageUrl.createMany({
+      data: withAttachment.slice(i, i + 2_000).map((m, j) => {
+        const k = i + j;
+        const domain = `url${k % 7}-${run}.example`;
+        return {
+          receivedAt: m.receivedAt,
+          messageId: m.id,
+          organizationId: org.id,
+          urlSeq: 0,
+          url: `https://${domain}/p/${k}`,
+          urlSha256:
+            k % 3 === 0 ? urlHash : createHash('sha256').update(`${run}-u-${k}`).digest('hex'),
+          scheme: 'https',
+          host: domain,
+          registrableDomain: domain,
+          hostKind: 'domain' as const,
+          sources: { html_href: 1 },
+          occurrences: 1,
+          firstLifecycleRound: 0,
+          extractorVersion: 'url-extract/3',
+        };
+      }),
+    });
+  }
   // Fresh optimizer statistics of the driver tables (step 7.2 WP2 fix, §13): InnoDB recalculates
   // persistent statistics in the background after bulk changes, so a run that follows other
   // suites could EXPLAIN with stale estimates (5 rows of quarantine_messages → a loose index scan
   // with a temporary table and a filesort). ANALYZE TABLE is replicated; the click rows written
   // after it (awaited on the replica below) prove that the replica applied it.
   await ctx.prisma.$queryRawUnsafe(
-    'ANALYZE TABLE `email_messages`, `email_recipients`, `email_deliveries`, `quarantine_messages`',
+    'ANALYZE TABLE `email_messages`, `email_recipients`, `email_deliveries`, `quarantine_messages`, `message_urls`',
   );
   const clickTargets = withAttachment.slice(0, 4_000);
   for (let i = 0; i < clickTargets.length; i += 2_000) {
@@ -486,6 +514,50 @@ describe('EXPLAIN on the replica (step 6.1 D5, D6; step 7.2 §2 E1, §9)', () =>
     },
   );
 
+  it.each([
+    ['url', () => urlHash],
+    ['urlDomain', () => `url3-${run}.example`],
+  ] as const)(
+    'step ATP-3 url driver %s: the message_urls index, organization first, pruned; reads bounded by the matches',
+    async (driver, keyOf) => {
+      const key = keyOf();
+      const matches = Number(
+        (
+          await replica.$queryRaw<Array<{ n: bigint }>>`
+            SELECT COUNT(*) AS n FROM message_urls
+            WHERE organization_id = ${org.id}
+              AND ${Prisma.raw(driver === 'url' ? 'url_sha256' : 'registrable_domain')} = ${key}`
+        )[0]!.n,
+      );
+      expect(matches).toBeGreaterThan(100);
+      const sql = foreignKeysSql({ ...window(), driver, key, take: 26, after: deepAfter() });
+      const plan = await explain(sql);
+      const t = plan.tables.find((x) => x.table_name === 't')!;
+      expect(t.key, plan.text).toBe(FOREIGN_DRIVERS[driver].index);
+      expect(t.partitions?.length ?? 0).toBeLessThanOrEqual(partitionCount);
+      // The index has no time column: the key's matches in the window are sorted (no new index,
+      // SA13), so the statement reads at most the matches (plus their row lookups).
+      const reads = await handlerReads(sql);
+      expect(reads).toBeLessThanOrEqual(2 * matches + 10);
+      const keys = await replica.$queryRaw<Array<{ id: bigint }>>(sql);
+      expect(keys).toHaveLength(26);
+      const pageSql = foreignPageSql({
+        ...window(),
+        driver,
+        key,
+        take: 26,
+        boundary: null,
+        residuals: residualSql(org.id, { direction: ['outbound'] }),
+      });
+      const page = await explain(pageSql);
+      expect(page.tables.find((x) => x.table_name === 't')!.key).toBe(
+        FOREIGN_DRIVERS[driver].index,
+      );
+      expect(page.tables.find((x) => x.table_name === 'm')!.key).toBe('PRIMARY');
+      timings.push(`driver ${driver}: ${matches} matches, exact reads=${reads}`);
+    },
+  );
+
   it('subject prefix driver: index-only probe bounded by the cap, sorted page within the cap', async () => {
     const pattern = subjectPrefixPattern(`Bulk subject ${run} 4`);
     // "… 4" matches subjects 4 and 40-49: 11 × 1 000 = 11 000 messages, above the default cap.
@@ -621,6 +693,10 @@ describe('EXPLAIN on the replica (step 6.1 D5, D6; step 7.2 §2 E1, §9)', () =>
     await timed(
       'GET /messages?recipientDomain=',
       `/messages?from=${from}&recipientDomain=acme.example`,
+    );
+    await timed(
+      'GET /messages?urlDomain= (step ATP-3)',
+      `/messages?from=${from}&urlDomain=url3-${run}.example`,
     );
     await timed(
       'GET /messages?subjectPrefix= (1 000 matches)',

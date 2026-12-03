@@ -10,6 +10,7 @@ import {
   parseTokenKey,
   SCAN_TIME_FETCH_MODES,
   testSeamsAllowed,
+  URL_TLD_LIST,
   validateTestAllowCidrs,
   validateTokenKeys,
 } from '@email-gateway/url-security';
@@ -199,6 +200,8 @@ export function urlPlatformFromConfig(cfg: UrlShapeConfig): UrlPlatformSettings 
       dkimSignedPolicy: cfg.URL_REWRITE_DKIM_SIGNED,
     },
     dynamicInspection: cfg.URL_DYNAMIC_INSPECTION,
+    // Step ATP-3 SA7: the platform suspicious-TLD list (`url-tld/1`, part of the settings version).
+    tldList: URL_TLD_LIST,
   };
 }
 

@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { type UrlDownloadResult, urlDownloadResultSchema } from '@email-gateway/security-contracts';
 import { API_CONFIG } from '../../api-config.token';
 import type { Principal } from '../../auth-contracts/principal';
 import type { TenantScope } from '../../auth-contracts/tenant-scope';
@@ -70,6 +71,13 @@ export function clickSummaries(
   return out;
 }
 
+/** A stored download summary (step ATP-3 SA13), validated; null when absent or invalid. */
+function downloadOf(value: unknown): UrlDownloadResult | null {
+  if (value === null || value === undefined) return null;
+  const parsed = urlDownloadResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /**
  * One URL of a message: the `message_urls` fields of the tenant URL view (sources and flags
  * through the scans view mappers), the newest result (a result whose hash names another URL is
@@ -99,6 +107,7 @@ export function toUrlItem(
           verdict: result.verdict as NonNullable<MessageUrlItem['latest']>['verdict'],
           reasonCodes: urlCodes(result.reasonCodes, 32),
           rewritten: result.rewritten,
+          download: downloadOf(result.download),
         }
       : null,
     rewrite,

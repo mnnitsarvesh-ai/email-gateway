@@ -18,6 +18,7 @@ import {
   type QrScan,
 } from '../qr';
 import { ATTACHMENT_COLUMNS, URL_COLUMNS } from '../scan-details';
+import { DocumentSourceBadge, hasDocumentSource, StaticFindings, urlDepthItems } from '../depth';
 import { SCAN_VERDICT_TONE } from '../semantic';
 import { Block, DataGrid, NoData } from './parts';
 import { RoundPanel, engineOf, type Engine, type ScanRound } from './rounds';
@@ -130,6 +131,11 @@ function UrlRound({ round }: { round: ScanRound }) {
                       <QrSourceBadge />
                     </span>
                   ) : null}
+                  {hasDocumentSource(url.sources) ? (
+                    <span>
+                      <DocumentSourceBadge />
+                    </span>
+                  ) : null}
                 </span>
               ),
             },
@@ -163,7 +169,22 @@ function UrlRound({ round }: { round: ScanRound }) {
         <NoData>No per-URL results in this round.</NoData>
       )}
       {engine.qr ? <QrCodes qr={engine.qr} round={round.round} /> : null}
+      <UrlDepth engine={engine} />
     </div>
+  );
+}
+
+/** Step ATP-3: URLs from documents, scanned downloads and the HTML-body structure (counts). */
+function UrlDepth({ engine }: { engine: Engine }) {
+  const items = urlDepthItems(engine);
+  if (items.length === 0) return null;
+  return (
+    <Block
+      title="Documents, downloads and HTML structure"
+      description="URLs taken from PDF and Office attachments, files downloaded from fetched links (hashed and scanned, never stored) and the structure of the HTML body. Counts only."
+    >
+      <DetailList items={items} />
+    </Block>
   );
 }
 
@@ -356,6 +377,7 @@ function AttachmentResults({ rows, round }: { rows: readonly AttachmentResult[];
           cell: (row) => (
             <span className="grid gap-1">
               <CodeList codes={row.reasonCodes} />
+              <StaticFindings analysis={row.staticAnalysis} />
               {row.clamav?.signature ? (
                 <span>
                   ClamAV <span className="font-mono">{row.clamav.signature}</span>

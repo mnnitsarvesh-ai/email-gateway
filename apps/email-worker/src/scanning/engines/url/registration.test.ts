@@ -72,7 +72,7 @@ describe('url engine registration (step 4.3 U1, U13)', () => {
   it('resolves tenant settings and falls back to the platform for an invalid row', () => {
     const none = urlSettingsFor(config, null);
     expect(none).toMatchObject({ invalidRow: false, violations: [] });
-    expect(none.settingsVersion).toMatch(/^url-map\/2;p=[0-9a-f]{12};t=none$/);
+    expect(none.settingsVersion).toMatch(/^url-map\/3;p=[0-9a-f]{12};t=none$/);
     const tuned = urlSettingsFor(config, {
       settings: { blockedDomains: ['evil.example'], rewrite: { expiryDays: 7 } },
       version: 3,
@@ -133,7 +133,7 @@ describe('url engine registration (step 4.3 U1, U13)', () => {
     expect(engine.cache).not.toBeNull();
     const version = (engine as unknown as { options: { engineVersion: string } }).options
       .engineVersion;
-    expect(version).toMatch(/^url\/2;url-fetch\/1;[0-9a-f]{8};[0-9a-f]{8}$/);
+    expect(version).toMatch(/^url\/2;url-fetch\/2;[0-9a-f]{8};[0-9a-f]{8}$/);
     expect(version.length).toBeLessThanOrEqual(64);
     // The same inputs give the same version (part of the result rows).
     expect(

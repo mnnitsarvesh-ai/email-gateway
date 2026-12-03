@@ -313,6 +313,7 @@ describe('GET /api/v1/messages search drivers and filters (step 7.2, e2e)', () =
     world.recipients = [];
     world.deliveries = [];
     world.quarantine = [];
+    world.urls = [];
     world.prefixFailure = null;
     audit.entries.length = 0;
     api.kv.entries.clear();
@@ -395,6 +396,66 @@ describe('GET /api/v1/messages search drivers and filters (step 7.2, e2e)', () =
     ['?internetMessageId=%3C%3E', 'internetMessageId'],
     ['?senderDomain=a.example&senderDomain=b.example', 'senderDomain'],
   ])('refuses %s with 400 validation_failed', async (query, text) => {
+    const res = await list(query);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('validation_failed');
+    expect(JSON.stringify(res.body.message)).toContain(text);
+  });
+
+  it('step ATP-3 SA13: url and urlDomain find the messages holding the URL, own organization only', async () => {
+    const org = api.principals.organizationId;
+    const sha = (identity: string) => createHash('sha256').update(identity).digest('hex');
+    const urlRow = (organizationId: bigint, messageId: bigint, identity: string, domain: string) =>
+      ({
+        urlSeq: 0,
+        url: identity,
+        urlSha256: sha(identity),
+        host: new URL(identity).hostname,
+        unicodeHost: null,
+        registrableDomain: domain,
+        hostKind: 'domain',
+        flags: [],
+        sources: { html_href: 1 },
+        organizationId,
+        messageId,
+      }) as never;
+    const invoice = world.messages.find((m) => m.publicId === ids.invoice)!;
+    const held = world.messages.find((m) => m.publicId === ids.held)!;
+    world.urls.push(
+      urlRow(org, invoice.id, 'https://login.phish.example/pay?x=1', 'phish.example'),
+    );
+    world.urls.push(urlRow(org, held.id, 'https://cdn.phish.example/a', 'phish.example'));
+    // Another organization's message with the same URL: never listed (organization first).
+    const foreign = world.addMessage(OTHER_ORG, { receivedAt: new Date(Date.now() - HOUR) });
+    world.urls.push(
+      urlRow(OTHER_ORG, foreign.id, 'https://login.phish.example/pay?x=1', 'phish.example'),
+    );
+    // Normalized like the engine: scheme/host case, default port, fragment dropped.
+    expect(
+      await listed(`?url=${encodeURIComponent('HTTPS://Login.Phish.example:443/pay?x=1#top')}`),
+    ).toEqual([ids.invoice]);
+    expect(await listed('?urlDomain=Phish.Example')).toEqual([ids.invoice, ids.held]);
+    // A host below the registrable domain searches the registrable domain.
+    expect(await listed('?urlDomain=cdn.phish.example')).toEqual([ids.invoice, ids.held]);
+    // As a residual of a higher driver.
+    expect(await listed('?senderDomain=evil.example&urlDomain=phish.example')).toEqual([ids.held]);
+    expect(await listed('?urlDomain=phish.example&quarantineStatus=held')).toEqual([ids.held]);
+    // Audited with the SHA-256 of the identity form, never the URL in clear.
+    const audited = audit.entries.find((e) => (e.metadata as { plan?: string }).plan === 'url');
+    expect(audited?.metadata).toMatchObject({
+      filters: ['url'],
+      valueSha256: { url: sha('https://login.phish.example/pay?x=1') },
+    });
+    expect(JSON.stringify(audited?.metadata)).not.toContain('phish');
+  });
+
+  it.each([
+    ['?url=not%20a%20url', 'url: must be an absolute http(s) URL'],
+    ['?url=javascript:alert(1)', 'url: must be an absolute http(s) URL'],
+    [`?url=https://a.example/${'x'.repeat(2048)}`, 'url'],
+    ['?urlDomain=10.0.0.1', 'urlDomain: must be a domain name, not an IP address'],
+    ['?urlDomain=co.uk', 'urlDomain: must be a registrable domain'],
+  ])('step ATP-3: refuses %s with 400 validation_failed', async (query, text) => {
     const res = await list(query);
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('validation_failed');
@@ -539,6 +600,8 @@ describe('GET /api/v1/messages search drivers and filters (step 7.2, e2e)', () =
       'deliveryStatus',
       'quarantineStatus',
       'internetMessageId',
+      'url',
+      'urlDomain',
     ]) {
       expect(names).toContain(name);
     }

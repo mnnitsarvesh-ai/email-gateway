@@ -253,3 +253,54 @@ describe('PrismaAttachmentStore known hashes by gate (step ATP-1 TI5, TI7)', () 
     });
   });
 });
+
+describe('first-seen query (step ATP-3 SA5)', () => {
+  const seenStore = (rows: unknown[] | Error) => {
+    const queries: Prisma.Sql[] = [];
+    const prisma = {
+      $queryRaw: (sql: Prisma.Sql) => {
+        queries.push(sql);
+        return rows instanceof Error ? Promise.reject(rows) : Promise.resolve(rows);
+      },
+    } as unknown as PrismaClient;
+    const intel = {
+      hashRows: () => Promise.resolve([]),
+      thresholds: DEFAULT_INTEL_THRESHOLDS,
+    };
+    return { store: new PrismaAttachmentStore(prisma, intel), queries };
+  };
+  const query = {
+    organizationId: ORG,
+    messageId: MESSAGE,
+    sha256s: [SHA_A, SHA_B, SHA_A],
+    since: new Date('2026-10-06T10:00:00Z'),
+    timeoutMs: 2_000,
+  };
+
+  it('runs one bounded, tenant-scoped DISTINCT query and returns the seen hashes', async () => {
+    const { store: s, queries } = seenStore([{ sha256: SHA_B }]);
+    expect(await s.seenHashes(query)).toEqual(new Set([SHA_B]));
+    expect(queries).toHaveLength(1);
+    const sql = queries[0]!;
+    expect(sql.sql.replace(/\s+/g, ' ')).toMatch(
+      /^ SELECT \/\*\+ MAX_EXECUTION_TIME\(2000\) \*\/ DISTINCT sha256 FROM attachment_scan_results WHERE organization_id = \? AND sha256 IN \(\?,\?\) AND received_at >= \? AND message_id <> \?$/,
+    );
+    expect(sql.values).toEqual([ORG, SHA_A, SHA_B, query.since, MESSAGE]);
+  });
+
+  it('asks nothing for no hash, refuses foreign rows and too many hashes, rethrows errors', async () => {
+    const empty = seenStore([]);
+    expect(await empty.store.seenHashes({ ...query, sha256s: ['not-a-hash'] })).toEqual(new Set());
+    expect(empty.queries).toHaveLength(0);
+    await expect(
+      seenStore([{ sha256: 'c'.repeat(64) }]).store.seenHashes(query),
+    ).rejects.toBeInstanceOf(InconsistentAttachmentReadError);
+    const many = Array.from({ length: 1_001 }, (_, i) => i.toString(16).padStart(64, '0'));
+    await expect(seenStore([]).store.seenHashes({ ...query, sha256s: many })).rejects.toThrow(
+      RangeError,
+    );
+    await expect(seenStore(new Error('timeout')).store.seenHashes(query)).rejects.toThrow(
+      'timeout',
+    );
+  });
+});

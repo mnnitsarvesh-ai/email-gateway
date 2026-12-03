@@ -14,6 +14,9 @@ const DLP_SRC = resolve(__dirname, '../../../../../../../packages/dlp/src');
 const ALLOWED_PACKAGES = new Set([
   '@email-gateway/dlp/extract',
   '@email-gateway/security-contracts',
+  // Step ATP-3: the shared walker (inspect.ts) imports the pure static analyzers (unused here:
+  // the extractor's walk limits carry no static budgets).
+  '@email-gateway/static-analysis',
   'pdfjs-dist',
   'tar-stream',
   'yauzl',

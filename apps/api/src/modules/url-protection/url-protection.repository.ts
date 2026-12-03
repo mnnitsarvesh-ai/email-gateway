@@ -142,6 +142,8 @@ export interface UrlLatestRow {
   verdict: string;
   reasonCodes: unknown;
   rewritten: boolean;
+  /** Step ATP-3: `url_scan_results.download` (null for older rows). */
+  download?: unknown;
 }
 
 export interface ClickCountRow {
@@ -204,6 +206,8 @@ export class UrlProtectionRepository {
         verdict: true,
         reasonCodes: true,
         rewritten: true,
+        // Step ATP-3 SA13: the scanned download summary (never cache data).
+        download: true,
         organizationId: true,
         messageId: true,
       },

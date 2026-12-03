@@ -100,6 +100,47 @@ function routes(req: IncomingMessage, res: ServerResponse): void {
     res.end('x');
     return;
   }
+  // Step ATP-3 SA10 downloads (synthetic bytes generated here).
+  if (path === '/dl/small') {
+    res.writeHead(200, { 'content-type': 'Application/Octet-Stream; name="x"' });
+    res.end(Buffer.from('MZ synthetic download'));
+    return;
+  }
+  if (path === '/dl/exact') {
+    res.writeHead(200, { 'content-type': 'application/pdf' });
+    res.end(Buffer.alloc(1024, 0x41));
+    return;
+  }
+  if (path === '/dl/big') {
+    res.writeHead(200, { 'content-type': 'application/zip' });
+    const chunk = Buffer.alloc(16384, 0x42);
+    const pump = (): void => {
+      while (!res.destroyed && res.write(chunk));
+      if (!res.destroyed) res.once('drain', pump);
+    };
+    pump();
+    return;
+  }
+  if (path === '/dl/gzip') {
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip' });
+    res.end(gzipSync(Buffer.from('gzip payload of a download')));
+    return;
+  }
+  if (path === '/dl/bomb') {
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip' });
+    res.end(bomb);
+    return;
+  }
+  if (path === '/dl/redirect') {
+    res.writeHead(302, { location: '/dl/small' });
+    res.end();
+    return;
+  }
+  if (path === '/dl/missing') {
+    res.writeHead(404, { 'content-type': 'application/octet-stream' });
+    res.end('nope');
+    return;
+  }
   if (path === '/500') return html('err', 503);
   if (path === '/404') return html('nope', 404);
   if (path === '/cookie') {
@@ -318,6 +359,86 @@ describe('GuardedFetcher (direct mode)', () => {
     expect(await fetcher().fetchChain('http://site.test/plain')).toMatchObject({
       status: 'completed',
       landing: null,
+    });
+  });
+
+  it('downloads a non-HTML final 2xx response in memory only when asked (ATP-3 SA10)', async () => {
+    const download = { maxBytes: 1024 };
+    const small = await fetcher().fetchChain('http://site.test/dl/redirect', { download });
+    expect(small).toMatchObject({
+      status: 'completed',
+      finalStatus: 200,
+      finalContentType: 'application/octet-stream',
+      download: { truncated: false, contentType: 'application/octet-stream' },
+    });
+    expect(small.download?.bytes.toString()).toBe('MZ synthetic download');
+    expect(small.hops).toHaveLength(2);
+    // Without the option: no bytes, the media type is still recorded.
+    const plainFetch = await fetcher().fetchChain('http://site.test/dl/small');
+    expect(plainFetch.download).toBeUndefined();
+    expect(plainFetch.finalContentType).toBe('application/octet-stream');
+    // Exactly maxBytes is complete; more is truncated (prefix kept), never an error.
+    const exact = await fetcher().fetchChain('http://site.test/dl/exact', { download });
+    expect(exact.download).toMatchObject({ truncated: false, contentType: 'application/pdf' });
+    expect(exact.download?.bytes.length).toBe(1024);
+    const big = await fetcher().fetchChain('http://site.test/dl/big', { download });
+    expect(big).toMatchObject({ status: 'completed', download: { truncated: true } });
+    expect(big.download?.bytes.length).toBe(1024);
+    expect(big.download?.bytes.every((b) => b === 0x42)).toBe(true);
+  });
+
+  it('decodes gzip downloads and truncates a decompression bomb', async () => {
+    const gz = await fetcher().fetchChain('http://site.test/dl/gzip', {
+      download: { maxBytes: 4096 },
+    });
+    expect(gz.download).toMatchObject({ truncated: false });
+    expect(gz.download?.bytes.toString()).toBe('gzip payload of a download');
+    const bomb = await fetcher().fetchChain('http://site.test/dl/bomb', {
+      download: { maxBytes: 8192 },
+    });
+    expect(bomb).toMatchObject({ status: 'completed', download: { truncated: true } });
+    expect(bomb.download?.bytes.length).toBe(8192);
+  });
+
+  it('never downloads an HTML final, a non-2xx final or with an invalid option', async () => {
+    const page = await fetcher().fetchChain('http://site.test/ok', {
+      download: { maxBytes: 1024 },
+    });
+    expect(page).toMatchObject({
+      status: 'completed',
+      download: null,
+      finalContentType: 'text/html',
+    });
+    expect(page.landing?.passwordFields).toBe(1);
+    const missing = await fetcher().fetchChain('http://site.test/dl/missing', {
+      download: { maxBytes: 1024 },
+    });
+    expect(missing).toMatchObject({
+      status: 'completed',
+      finalStatus: 404,
+      download: null,
+      finalContentType: null,
+    });
+    const invalid = await fetcher().fetchChain('http://site.test/dl/small', {
+      download: { maxBytes: 0 },
+    });
+    expect(invalid.download).toBeUndefined();
+    // Not admitted (the per-message download cap): the body is not read.
+    let asked = 0;
+    const refused = await fetcher().fetchChain('http://site.test/dl/small', {
+      download: {
+        maxBytes: 1024,
+        admit: () => {
+          asked += 1;
+          return false;
+        },
+      },
+    });
+    expect(asked).toBe(1);
+    expect(refused).toMatchObject({
+      status: 'completed',
+      download: null,
+      finalContentType: 'application/octet-stream',
     });
   });
 

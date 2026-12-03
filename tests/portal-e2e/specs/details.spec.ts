@@ -153,6 +153,53 @@ test('QR codes (step ATP-2): the QR URL carries a badge and the round lists the 
   await expectNoSeriousA11yViolations(page, 'details urls (QR codes)');
 });
 
+test('step ATP-3: static findings, first seen, document badge, download block and round summaries', async ({
+  page,
+}) => {
+  // seed/details.ts: the phish message's HTML attachment has static findings and
+  // `hash.first_seen`; its QR URL has a scanned download, the help URL a `document` source; the
+  // url round holds the documents / downloads / HTML summaries.
+  const phish = messageOf('alpha-detail-phish');
+  await signIn(page, 'alphaAdmin', { next: `/messages/${phish}?section=attachments` });
+  await expect(
+    main(page).getByRole('heading', { level: 2, name: 'Attachment analysis' }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expectSettled(page, 'details attachments (static)');
+  const attachments = main(page).getByRole('table', { name: 'Attachments' });
+  const html = attachments.getByRole('row').filter({ hasText: 'password-reset.html' });
+  const findings = html.getByRole('list', { name: 'Static analysis findings' });
+  await expect(findings.getByRole('listitem')).toHaveCount(2);
+  await expect(findings.getByRole('listitem').nth(0)).toContainText('static.html_smuggling');
+  await expect(findings.getByRole('listitem').nth(0)).toContainText('High');
+  await expect(findings.getByRole('listitem').nth(1)).toContainText('Medium');
+  await expect(findings.getByRole('listitem').nth(1)).toContainText('Attachment · 2×');
+  await expect(html.getByText('First seen in your organization')).toBeVisible();
+  await expectNoSeriousA11yViolations(page, 'details attachments (static findings)');
+
+  await page.goto(`/messages/${phish}?section=urls`);
+  await expect(main(page).getByRole('heading', { level: 2, name: 'URL analysis' })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expectSettled(page, 'details urls (ATP-3)');
+  const urls = main(page).getByRole('table', { name: 'URLs' });
+  const help = urls.getByRole('row').filter({ hasText: 'www.alpha.e2e-portal.test' });
+  await expect(help.getByText('Document', { exact: true })).toBeVisible();
+  const qrRow = urls.getByRole('row').filter({ hasText: 'login.lookalike-alpha.e2e-portal.test' });
+  const download = qrRow.getByTestId('url-download');
+  await expect(download).toContainText('pe_executable');
+  await expect(download).toContainText('a1b2c3d4e5f6…');
+  await expect(download).toContainText('YARA EG_Test_Marker_High');
+  await expect(download).toContainText('static.pe_packed');
+  await expect(download).not.toContainText('a1b2c3d4e5f67777');
+  const depth = main(page)
+    .getByRole('heading', { level: 3, name: 'Documents, downloads and HTML structure' })
+    .locator('xpath=ancestor::div[contains(@class, "rounded-md")][1]');
+  await expect(depth).toContainText('1 of 1 documents read, 1 URLs');
+  await expect(depth).toContainText('1 scanned, 1 malicious');
+  await expect(depth).toContainText('1 password inputs');
+  await expectNoSeriousA11yViolations(page, 'details urls (download and summaries)');
+});
+
 const ROLE_CASES: Array<{ key: UserKey; role: string }> = [
   { key: 'alphaAdmin', role: 'organization_admin' },
   { key: 'alphaAnalyst', role: 'security_analyst' },

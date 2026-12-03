@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLICK_DECISIONS,
+  effectiveSuspiciousTlds,
+  htmlStructureEvidenceSchema,
   isUrlReasonCode,
   REASON_CODE_MAX_LENGTH,
   REASON_CODE_PATTERN,
@@ -19,6 +21,9 @@ import {
   type UrlResult,
   urlPlatformSettingsFromEnv,
   urlPlatformSettingsSchema,
+  urlDocumentsEvidenceSchema,
+  urlDownloadResultSchema,
+  urlDownloadsEvidenceSchema,
   urlResultSchema,
   urlSettingsBounds,
   urlTenantSettingsSchema,
@@ -36,7 +41,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
     expect([...URL_VERDICTS]).toEqual(['clean', 'suspicious', 'malicious', 'unknown']);
     const sorted = [...URL_VERDICTS].sort((a, b) => urlVerdictRank(a) - urlVerdictRank(b));
     expect(sorted).toEqual(['clean', 'unknown', 'suspicious', 'malicious']);
-    expect(URL_MAPPING_VERSION).toBe('url-map/2');
+    expect(URL_MAPPING_VERSION).toBe('url-map/3');
   });
 
   it('lists every U10 code in the order of the design table, then the engine-level codes', () => {
@@ -49,6 +54,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.tenant_blocked',
       'url.dynamic_phishing',
       'url.tenant_indicator_malicious',
+      'url.download_malicious',
       'url.lookalike_homoglyph',
       'url.lookalike_edit_distance',
       'url.lookalike_combosquat',
@@ -74,6 +80,11 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.dynamic_download',
       'url.dynamic_cross_origin_form',
       'url.tenant_indicator_suspicious',
+      'url.tld_high_risk',
+      'url.path_executable_file',
+      'url.heuristics_combined',
+      'url.download_suspicious',
+      'url.download_executable',
       'url.fetch_timeout',
       'url.fetch_dns_error',
       'url.fetch_tls_error',
@@ -84,6 +95,7 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.fetch_not_performed',
       'url.reputation_unavailable',
       'url.dynamic_failed',
+      'url.download_not_scanned',
       'url.shortened',
       'url.redirected',
       'url.meta_refresh',
@@ -97,6 +109,13 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.fetch_skipped_limit',
       'url.intel_low_confidence',
       'url.from_qr',
+      'url.tld_elevated_risk',
+      'url.path_credential_keywords',
+      'url.query_redirect_param',
+      'url.query_recipient_address',
+      'url.encoded_payload',
+      'url.from_document',
+      'url.download_incomplete',
       'clean.no_findings',
       'url.none',
       'url.content_incomplete',
@@ -107,6 +126,12 @@ describe('URL vocabularies (U10, U11, U14, U6)', () => {
       'url.invalid',
       'qr.decode_incomplete',
       'qr.url_threat',
+      'html.password_form',
+      'html.external_form',
+      'html.hidden_text',
+      'html.image_only',
+      'html.script',
+      'url.document_incomplete',
     ]);
     expect(new Set(URL_REASON_CODES).size).toBe(URL_REASON_CODES.length);
     for (const code of URL_REASON_CODES) {
@@ -380,6 +405,7 @@ describe('resolveUrlSettings (U13)', () => {
           },
           click: { suspicious: 'warn', unknown: 'warn', allowContinue: true },
           dynamicInspection: true,
+          suspiciousTlds: { high: [], elevated: [] },
         },
       });
     }
@@ -407,6 +433,7 @@ describe('resolveUrlSettings (U13)', () => {
       },
       click: { suspicious: 'block', unknown: 'allow', allowContinue: false },
       dynamicInspection: false,
+      suspiciousTlds: { add: ['top', 'co.uk'], remove: ['zip'] },
     });
     expect(result).toEqual({
       ok: true,
@@ -426,6 +453,7 @@ describe('resolveUrlSettings (U13)', () => {
         },
         click: { suspicious: 'block', unknown: 'allow', allowContinue: false },
         dynamicInspection: false,
+        suspiciousTlds: { high: ['co.uk', 'top'], elevated: [] },
       },
     });
     // A partial nested override keeps the other nested defaults.
@@ -525,12 +553,94 @@ describe('resolveUrlSettings (U13)', () => {
     expect(result.violations.map((v) => v.path)).toEqual(['scanTimeFetch', 'rewrite.expiryDays']);
   });
 
-  it('versions the settings with url-map/2', () => {
+  it('versions the settings with url-map/3', () => {
     expect(settingsVersion(URL_MAPPING_VERSION, platform(), null)).toMatch(
-      /^url-map\/2;p=[0-9a-f]{12};t=none$/,
+      /^url-map\/3;p=[0-9a-f]{12};t=none$/,
     );
     expect(settingsVersion(URL_MAPPING_VERSION, platform(), 3)).not.toBe(
       settingsVersion(URL_MAPPING_VERSION, platform({ scanTimeFetch: 'all' }), 3),
+    );
+  });
+});
+
+describe('suspicious TLD settings (ATP-3 SA7)', () => {
+  const list = {
+    version: 'url-tld/1',
+    high: ['zip', 'mov', 'tk'],
+    elevated: ['top', 'xyz', 'click'],
+  } as const;
+  const withList = (): UrlPlatformSettings => ({ ...platform(), tldList: list });
+
+  it('resolves the effective tiers from the platform list and the tenant overrides', () => {
+    expect(resolveUrlSettings(withList(), null)).toMatchObject({
+      ok: true,
+      settings: {
+        suspiciousTlds: { high: ['mov', 'tk', 'zip'], elevated: ['click', 'top', 'xyz'] },
+      },
+    });
+    // add raises an elevated suffix to high; remove drops it from both tiers.
+    expect(
+      resolveUrlSettings(withList(), {
+        suspiciousTlds: { add: ['top', 'xn--p1ai'], remove: ['zip', 'xyz'] },
+      }),
+    ).toMatchObject({
+      ok: true,
+      overridden: true,
+      settings: {
+        suspiciousTlds: { high: ['mov', 'tk', 'top', 'xn--p1ai'], elevated: ['click'] },
+      },
+    });
+    expect(effectiveSuspiciousTlds(undefined, { add: ['zip'] })).toEqual({
+      high: ['zip'],
+      elevated: [],
+    });
+    expect(urlPlatformSettingsSchema.parse(withList())).toEqual(withList());
+  });
+
+  it('refuses invalid, duplicate, overlapping and too many suffixes', () => {
+    for (const bad of ['ZIP', '.zip', 'zip.', 'z', 'a.b', 'x'.repeat(64), 'a.b.c.d', 'zi p']) {
+      expect(resolveUrlSettings(withList(), { suspiciousTlds: { add: [bad] } }), bad).toMatchObject(
+        {
+          ok: false,
+          violations: [{ path: 'suspiciousTlds.add.0', code: 'invalid' }],
+        },
+      );
+    }
+    expect(
+      resolveUrlSettings(withList(), { suspiciousTlds: { remove: ['zip', 'zip'] } }),
+    ).toMatchObject({
+      ok: false,
+      violations: [{ path: 'suspiciousTlds.remove', code: 'invalid' }],
+    });
+    expect(
+      resolveUrlSettings(withList(), { suspiciousTlds: { add: ['zip'], remove: ['zip'] } }),
+    ).toMatchObject({
+      ok: false,
+      violations: [{ path: 'suspiciousTlds.remove', code: 'invalid' }],
+    });
+    const many = Array.from({ length: 51 }, (_, i) => `t${String(i).padStart(2, '0')}`);
+    expect(resolveUrlSettings(withList(), { suspiciousTlds: { add: many } }).ok).toBe(false);
+    expect(resolveUrlSettings(withList(), { suspiciousTlds: { add: many.slice(0, 50) } }).ok).toBe(
+      true,
+    );
+    expect(resolveUrlSettings(withList(), { suspiciousTlds: { other: [] } })).toMatchObject({
+      ok: false,
+      violations: [{ path: 'suspiciousTlds.other', code: 'unknown_key' }],
+    });
+    expect(() =>
+      urlPlatformSettingsSchema.parse({
+        ...platform(),
+        tldList: { version: 'url-tld/1', high: ['zip'], elevated: ['zip'] },
+      }),
+    ).toThrow();
+    expect(() =>
+      urlPlatformSettingsSchema.parse({ ...platform(), tldList: { ...list, version: 'tld-1' } }),
+    ).toThrow();
+  });
+
+  it('changes the settings version with the list', () => {
+    expect(settingsVersion(URL_MAPPING_VERSION, platform(), null)).not.toBe(
+      settingsVersion(URL_MAPPING_VERSION, withList(), null),
     );
   });
 });
@@ -551,6 +661,7 @@ describe('urlSettingsBounds (U13)', () => {
       },
       click: { suspicious: ['warn', 'block'], unknown: ['allow', 'warn', 'block'] },
       dynamicInspection: [false, true],
+      suspiciousTlds: { add: { maxItems: 50 }, remove: { maxItems: 50 } },
     });
     const off = urlSettingsBounds(
       platform({
@@ -660,6 +771,32 @@ describe('urlResultSchema (U16)', () => {
       reasonCodes: ['url.ip_host', 'url.nonstandard_port'],
     };
     expect(urlResultSchema.parse(ip).hostKind).toBe('ipv4');
+    // ATP-3 SA10: the download summary (null or a scanned file) and the document source.
+    expect(urlResultSchema.parse({ ...malicious, download: null }).download).toBeNull();
+    const withDownload = {
+      ...malicious,
+      sources: { document: 1 },
+      flags: ['url.from_document', 'url.in_attachment'],
+      reasonCodes: ['url.download_malicious', 'url.from_document'],
+      download: {
+        v: 1,
+        sha256: 'b'.repeat(64),
+        sizeBytes: 68,
+        truncated: false,
+        contentType: 'application/octet-stream',
+        detectedType: 'unknown',
+        typeFamily: 'other',
+        clamavSignature: 'Win.Test.EICAR_HDB-1',
+        yaraRules: [],
+        knownHash: null,
+        staticCodes: ['static.eicar_test'],
+        verdict: 'malicious',
+      },
+    };
+    expect(urlResultSchema.parse(withDownload)).toEqual(withDownload);
+    expect(
+      urlResultSchema.safeParse({ ...malicious, reasonCodes: ['html.password_form'] }).success,
+    ).toBe(false);
     expect(
       urlResultSchema.parse({
         ...ip,
@@ -803,5 +940,81 @@ describe('urlResultSchema (U16)', () => {
         fetch: { ...fetch, status: 'error', error: 'tls_error', finalUrl: null, finalStatus: null },
       }).fetch?.error,
     ).toBe('tls_error');
+  });
+});
+
+describe('download result and evidence summaries (ATP-3 SA6, SA9, SA10)', () => {
+  const download = {
+    v: 1 as const,
+    sha256: 'a'.repeat(64),
+    sizeBytes: 68,
+    truncated: false,
+    contentType: 'application/octet-stream',
+    detectedType: 'pe_executable' as const,
+    typeFamily: 'executable' as const,
+    clamavSignature: 'Win.Test.EICAR_HDB-1',
+    yaraRules: ['eg_test_marker'],
+    knownHash: { gate: 'malicious' as const, severity: 'high' as const },
+    staticCodes: ['static.pe_packed' as const],
+    verdict: 'malicious' as const,
+  };
+
+  it('accepts a bounded download summary and refuses content-bearing or inconsistent ones', () => {
+    expect(urlDownloadResultSchema.parse(download)).toEqual(download);
+    expect(
+      urlDownloadResultSchema.safeParse({ ...download, sha256: null, truncated: true }).success,
+    ).toBe(true);
+    for (const bad of [
+      { ...download, truncated: true },
+      { ...download, typeFamily: null },
+      { ...download, contentType: 'text/html; charset=utf-8' },
+      { ...download, contentType: 'x'.repeat(65) },
+      { ...download, yaraRules: Array.from({ length: 9 }, (_, i) => `rule_${String(i)}`) },
+      { ...download, staticCodes: ['static.office_macro'] },
+      { ...download, bytes: 'TVqQ' },
+      { ...download, filename: 'setup.exe' },
+    ]) {
+      expect(urlDownloadResultSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('validates the evidence summaries (counts only, strict)', () => {
+    const documents = {
+      v: 1,
+      enabled: true,
+      attachments: 2,
+      extracted: 1,
+      incomplete: 1,
+      urls: 3,
+      links: 2,
+    };
+    expect(urlDocumentsEvidenceSchema.parse(documents)).toEqual(documents);
+    expect(urlDocumentsEvidenceSchema.safeParse({ ...documents, text: 'x' }).success).toBe(false);
+    const downloads = {
+      v: 1,
+      enabled: true,
+      scanned: 1,
+      malicious: 1,
+      suspicious: 0,
+      incomplete: 0,
+      notScanned: 0,
+      skipped: 0,
+    };
+    expect(urlDownloadsEvidenceSchema.parse(downloads)).toEqual(downloads);
+    expect(urlDownloadsEvidenceSchema.safeParse({ ...downloads, scanned: -1 }).success).toBe(false);
+    const html = {
+      v: 1,
+      forms: 1,
+      passwordInputs: 1,
+      externalForms: 1,
+      hiddenTextBlocks: 0,
+      scripts: 0,
+      remoteImages: 2,
+      textChars: 120,
+    };
+    expect(htmlStructureEvidenceSchema.parse(html)).toEqual(html);
+    expect(htmlStructureEvidenceSchema.safeParse({ ...html, textChars: 1_000_001 }).success).toBe(
+      false,
+    );
   });
 });

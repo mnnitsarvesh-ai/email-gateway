@@ -25,7 +25,7 @@ export interface SearchChipField {
   readonly placeholder?: string;
   /** One sentence under the input while this field is selected. */
   readonly hint?: string;
-  readonly inputMode?: 'text' | 'email';
+  readonly inputMode?: 'text' | 'email' | 'url';
   readonly validate: (raw: string) => SearchValidation;
 }
 

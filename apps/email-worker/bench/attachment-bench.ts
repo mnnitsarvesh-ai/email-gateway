@@ -139,6 +139,9 @@ class MemoryStore implements AttachmentStore {
   knownHashes() {
     return Promise.resolve(new Map());
   }
+  seenHashes() {
+    return Promise.resolve(new Set<string>());
+  }
 }
 
 /** Raw per-stage durations (the engine's histograms keep buckets only). */

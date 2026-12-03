@@ -142,6 +142,18 @@ describe('attachments (step 6.1 WP2)', () => {
       verdict: null,
       latestScan: null,
     });
+    // Step ATP-3 SA13: null for rows before ATP-3; the stored static findings otherwise.
+    expect(item.latestScan?.staticAnalysis).toBeNull();
+    const staticAnalysis = {
+      v: 1,
+      analyzerVersion: 'sandbox-static/1',
+      partial: true,
+      findings: [{ code: 'static.pdf_open_action_js', confidence: 'high', count: 1, scope: '0' }],
+    };
+    expect(
+      toAttachmentItem(part(1, 2), { ...result(1, 30, 'suspicious'), staticAnalysis }, 2).latestScan
+        ?.staticAnalysis,
+    ).toEqual(staticAnalysis);
   });
 
   it('lists the attachments of a message with a part-index cursor bound to the message', async () => {

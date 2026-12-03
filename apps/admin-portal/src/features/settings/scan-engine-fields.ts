@@ -26,6 +26,8 @@ export type FieldKind =
   | { readonly kind: 'select'; readonly options: readonly string[] }
   | { readonly kind: 'boolean'; readonly allowed?: readonly boolean[] }
   | { readonly kind: 'domains'; readonly maxItems?: number }
+  /** Step ATP-3 SA7: public suffixes (`zip`, `co.uk`), one per line. */
+  | { readonly kind: 'tlds'; readonly maxItems?: number }
   | { readonly kind: 'multi'; readonly options: readonly string[] };
 
 export interface EngineField {
@@ -194,6 +196,18 @@ export function engineFields(view: EngineView): EngineField[] {
           label: 'Dynamic (browser) inspection',
           field: { kind: 'boolean', allowed: b.dynamicInspection },
         },
+        {
+          path: 'suspiciousTlds.add',
+          label: 'Suspicious TLDs: add as high risk',
+          help: 'One public suffix per line (e.g. zip or co.uk); links to hosts under it are suspicious.',
+          field: { kind: 'tlds', maxItems: b.suspiciousTlds.add.maxItems },
+        },
+        {
+          path: 'suspiciousTlds.remove',
+          label: 'Suspicious TLDs: never flag',
+          help: 'One public suffix per line; removed from both platform tiers.',
+          field: { kind: 'tlds', maxItems: b.suspiciousTlds.remove.maxItems },
+        },
       ];
     }
     case 'bec': {
@@ -316,6 +330,17 @@ export const fieldKey = (path: string) => path.replace(/\./g, '__');
 
 const DOMAIN = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
 
+/** A public suffix of a tenant TLD override (the API's `URL_SUSPICIOUS_TLD_PATTERN`). */
+const TLD = /^[a-z0-9-]{2,63}(\.[a-z0-9-]{2,63}){0,2}$/;
+
+/** Public suffixes typed one per line (or comma separated), lower-cased, leading dots removed. */
+export function parseTlds(text: string): string[] {
+  return text
+    .split(/[\s,]+/)
+    .map((t) => t.trim().toLowerCase().replace(/^\.+/, ''))
+    .filter(Boolean);
+}
+
 export function parseDomains(text: string): string[] {
   return text
     .split(/[\s,]+/)
@@ -345,6 +370,20 @@ export function valueSchema(def: EngineField): z.ZodType<unknown> {
       });
     case 'multi':
       return z.array(z.enum(f.options as [string, ...string[]]));
+    case 'tlds':
+      return z
+        .string()
+        .transform(parseTlds)
+        .pipe(
+          z
+            .array(
+              z
+                .string()
+                .regex(TLD, 'Each line must be a public suffix such as zip or co.uk (A-labels)'),
+            )
+            .max(f.maxItems ?? 50, `At most ${f.maxItems ?? 50} suffixes`)
+            .refine((list) => new Set(list).size === list.length, 'A suffix is listed twice'),
+        );
     case 'domains':
       return z
         .string()
@@ -373,7 +412,7 @@ export function engineFormDefaults(view: EngineView): EngineFormValues {
     out[fieldKey(def.path)] = {
       on: overridden !== undefined,
       value:
-        def.field.kind === 'domains'
+        def.field.kind === 'domains' || def.field.kind === 'tlds'
           ? Array.isArray(value)
             ? value.join('\n')
             : ''

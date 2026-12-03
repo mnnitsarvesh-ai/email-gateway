@@ -30,6 +30,8 @@ const ONE_VALUE: Record<string, string> = {
   quarantineStatus: 'held',
   deliveryStatus: 'bounced',
   verdict: 'spam',
+  url: 'https://Login.Phish.example/pay?x=1#top',
+  urlDomain: 'phish.example',
   direction: 'inbound',
   status: 'delivered',
   action: 'deliver',
@@ -131,12 +133,14 @@ describe('GET /messages driver selection (step 7.2 §2 E1)', () => {
   });
 
   it('classifies every driver kind', () => {
-    expect(MESSAGE_LIST_DRIVERS).toHaveLength(13);
+    expect(MESSAGE_LIST_DRIVERS).toHaveLength(15);
     expect(Object.keys(DRIVER_KIND).sort()).toEqual([...MESSAGE_LIST_DRIVERS].sort());
     expect(MESSAGE_LIST_DRIVERS.filter((d) => DRIVER_KIND[d] === 'foreign').sort()).toEqual([
       'deliveryStatus',
       'quarantineStatus',
       'recipientDomain',
+      'url',
+      'urlDomain',
     ]);
     expect(DRIVER_KIND.recipient).toBe('recipient');
     expect(DRIVER_KIND.subjectPrefix).toBe('prefix');
@@ -178,6 +182,13 @@ describe('identifying filters, filter permissions and the cursor binding', () =>
     expect(identifyingValue('subjectPrefix', filters)).toBe('Inv');
     expect(identifyingValue('sender', filters)).toBe('a@b.example');
     expect(identifyingValue('internetMessageId', filters)).toBe('<i@d>');
+    // Step ATP-3: a URL is audited as its normalized identity form (no fragment).
+    const url = MessageListQuerySchema.parse({ url: ' HTTPS://Login.Example:443/a#frag ' }).filters;
+    expect(identifyingFilters(url)).toEqual(['url']);
+    expect(identifyingValue('url', url)).toBe('https://login.example/a');
+    expect(
+      identifyingFilters(MessageListQuerySchema.parse({ urlDomain: 'example.com' }).filters),
+    ).toEqual([]);
   });
 
   it('gates recipient and subject searches on message:reveal and the state filters on their modules', () => {
@@ -295,6 +306,12 @@ describe('GET /messages query schema (step 7.2 §2 E2)', () => {
     [{ deliveryStatus: 'bounced,failed' }, 'deliveryStatus'],
     [{ deliveryStatus: 'lost' }, 'deliveryStatus'],
     [{ quarantineStatus: 'quarantined' }, 'quarantineStatus'],
+    [{ url: 'not a url' }, 'url: must be an absolute http(s) URL'],
+    [{ url: 'ftp://files.example/a' }, 'url: must be an absolute http(s) URL'],
+    [{ url: `https://a.example/${'x'.repeat(2048)}` }, 'url'],
+    [{ urlDomain: '10.0.0.1' }, 'urlDomain: must be a domain name, not an IP address'],
+    [{ urlDomain: 'co.uk' }, 'urlDomain: must be a registrable domain'],
+    [{ urlDomain: 'intranet' }, 'urlDomain: must be a domain name'],
   ])('refuses %o naming %s', (query, text) => {
     expect(issues(query).join(' | ')).toContain(text);
   });

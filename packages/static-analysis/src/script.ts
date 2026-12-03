@@ -1,4 +1,4 @@
-import { type Analysis, latin1 } from './analysis';
+import type { Analysis } from './analysis';
 
 /**
  * Script analyzer (step 4.6 X4 `script`: js, vbs, ps1, bat, sh, hta): pattern checks only — the
@@ -83,8 +83,8 @@ export function analyzeScript(bytes: Buffer, analysis: Analysis): void {
   // UTF-16LE scripts (PowerShell, VBS saved as Unicode): decode when the BOM says so.
   const text =
     bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe
-      ? bytes.subarray(2, Math.min(bytes.length, 16 * 1024 * 1024)).toString('utf16le')
-      : latin1(bytes);
+      ? bytes.subarray(2, Math.min(bytes.length, analysis.bounds.textBytes)).toString('utf16le')
+      : analysis.text(bytes);
   analysis.fact('script.lines', Math.min(1_000_000, text.split('\n').length));
   scanScriptText(text, analysis);
 }

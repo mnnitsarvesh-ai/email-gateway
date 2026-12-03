@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@email-gateway/database';
+import { Prisma, type PrismaClient } from '@email-gateway/database';
 import type { IntelThresholds, TiGate, TiScope } from '@email-gateway/security-contracts';
 import {
   aggregateHashRows,
@@ -93,7 +93,25 @@ export interface AttachmentStore {
     limit: number,
   ): Promise<AttachmentRow[]>;
   knownHashes(sha256s: readonly string[], now: Date): Promise<Map<string, KnownHashHit>>;
+  /**
+   * Step ATP-3 SA5: the hashes among `sha256s` that already have an `attachment_scan_results` row
+   * of the organization received since `since`, excluding the message itself (redelivery and
+   * later rounds stay deterministic). One bounded query; it rejects on an error or a timeout.
+   */
+  seenHashes(query: SeenHashesQuery): Promise<Set<string>>;
 }
+
+export interface SeenHashesQuery {
+  organizationId: bigint;
+  messageId: bigint;
+  sha256s: readonly string[];
+  since: Date;
+  /** Server-side bound (`MAX_EXECUTION_TIME`), milliseconds. */
+  timeoutMs: number;
+}
+
+/** The SHA-256 hashes the first-seen query may carry (ATTACHMENT_MAX_PER_MESSAGE ≤ 1 000). */
+export const SEEN_HASHES_MAX = 1_000;
 
 const stringArray = (value: unknown): string[] => {
   const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
@@ -190,43 +208,85 @@ export class PrismaAttachmentStore implements AttachmentStore {
   }
 
   /**
+   * SA5: `SELECT DISTINCT sha256 … WHERE organization_id = ? AND sha256 IN (…) AND received_at >= ?
+   * AND message_id <> ?` over the index `(organization_id, sha256)` with partition pruning on
+   * `received_at`, bounded by `MAX_EXECUTION_TIME`. A returned hash outside the request is an
+   * inconsistent read (rejected: the caller omits the code).
+   */
+  async seenHashes(query: SeenHashesQuery): Promise<Set<string>> {
+    const unique = [...new Set(query.sha256s)].filter((s) => /^[0-9a-f]{64}$/.test(s));
+    if (unique.length === 0) return new Set();
+    if (unique.length > SEEN_HASHES_MAX) throw new RangeError('too many hashes for one query');
+    const timeout = Math.max(1, Math.min(Math.floor(query.timeoutMs), 60_000));
+    const rows = await this.prisma.$queryRaw<Array<{ sha256: string }>>(Prisma.sql`
+      SELECT /*+ MAX_EXECUTION_TIME(${Prisma.raw(String(timeout))}) */ DISTINCT sha256
+      FROM attachment_scan_results
+      WHERE organization_id = ${query.organizationId}
+        AND sha256 IN (${Prisma.join(unique)})
+        AND received_at >= ${query.since}
+        AND message_id <> ${query.messageId}`);
+    const requested = new Set(unique);
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (!requested.has(row.sha256)) {
+        throw new InconsistentAttachmentReadError('known_hashes', 'first-seen echo');
+      }
+      seen.add(row.sha256);
+    }
+    return seen;
+  }
+
+  /**
    * Known hashes of the requested SHA-256 values (TI7): per hash the aggregated best row (gate
    * rank, severity, effective confidence) with its gate, effective confidence and source kind.
    * `now` is the engine's clock; the repository filters expiry with the lookup's clock (the
    * same process time). A row outside the request → `InconsistentAttachmentReadError`.
    */
   async knownHashes(sha256s: readonly string[], _now: Date): Promise<Map<string, KnownHashHit>> {
-    const unique = [...new Set(sha256s)];
-    const rows: IntelHashRow[] = [];
-    try {
-      for (let i = 0; i < unique.length; i += HASH_LOOKUP_CHUNK) {
-        rows.push(...(await this.intel.hashRows(unique.slice(i, i + HASH_LOOKUP_CHUNK))));
-      }
-    } catch (error) {
-      if (error instanceof InconsistentReadError) {
-        throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
-      }
-      throw error;
-    }
-    const requested = new Set(unique);
-    for (const row of rows) {
-      if (!requested.has(row.sha256)) {
-        throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
-      }
-    }
-    const hits = new Map<string, KnownHashHit>();
-    for (const [sha, best] of aggregateHashRows(rows, this.intel.thresholds)) {
-      hits.set(sha, {
-        severity: (KNOWN_SEVERITIES.has(best.severity)
-          ? best.severity
-          : 'medium') as KnownHashHit['severity'],
-        family: best.family,
-        gate: best.gate,
-        confidence: best.confidence,
-        sourceKind: best.sourceKind,
-      });
-      this.intel.metrics?.gate(best.gate, 'platform');
-    }
-    return hits;
+    return lookupKnownHashes(this.intel, sha256s);
   }
+}
+
+/**
+ * Known hashes of the requested SHA-256 values (TI7) through the threat-intelligence lookup: per
+ * hash the aggregated best row with its gate. Shared by the attachment engine and the url engine's
+ * download scanning (step ATP-3 SA10). A row outside the request → `InconsistentAttachmentReadError`.
+ */
+export async function lookupKnownHashes(
+  intel: HashIntel,
+  sha256s: readonly string[],
+  signal?: AbortSignal,
+): Promise<Map<string, KnownHashHit>> {
+  const unique = [...new Set(sha256s)];
+  const rows: IntelHashRow[] = [];
+  try {
+    for (let i = 0; i < unique.length; i += HASH_LOOKUP_CHUNK) {
+      rows.push(...(await intel.hashRows(unique.slice(i, i + HASH_LOOKUP_CHUNK), signal)));
+    }
+  } catch (error) {
+    if (error instanceof InconsistentReadError) {
+      throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
+    }
+    throw error;
+  }
+  const requested = new Set(unique);
+  for (const row of rows) {
+    if (!requested.has(row.sha256)) {
+      throw new InconsistentAttachmentReadError('known_hashes', 'hash echo');
+    }
+  }
+  const hits = new Map<string, KnownHashHit>();
+  for (const [sha, best] of aggregateHashRows(rows, intel.thresholds)) {
+    hits.set(sha, {
+      severity: (KNOWN_SEVERITIES.has(best.severity)
+        ? best.severity
+        : 'medium') as KnownHashHit['severity'],
+      family: best.family,
+      gate: best.gate,
+      confidence: best.confidence,
+      sourceKind: best.sourceKind,
+    });
+    intel.metrics?.gate(best.gate, 'platform');
+  }
+  return hits;
 }

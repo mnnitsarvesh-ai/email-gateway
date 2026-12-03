@@ -1,7 +1,9 @@
 import { domainToASCII } from 'node:url';
+import { buildDocx as buildDlpDocx, buildPdf as buildDlpPdf } from '@email-gateway/dlp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ScanFixtures, type ScanMessage } from './support/scan';
 import {
+  emlWithAttachments,
   emlWithBodies,
   emlWithHtml,
   linksHtml,
@@ -455,5 +457,185 @@ describe('content rules (U0, E1) and extra parts (U4)', () => {
     expect(state.finals[0]!.reasonCodes).toEqual(['engine.part_unavailable']);
     expect(state.results).toHaveLength(0);
     expect(state.scans[0]).toMatchObject({ status: 'failed' });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Step ATP-3: TLD/path/query heuristics, HTML-body structure, document URLs, downloads
+// ---------------------------------------------------------------------------------------------
+
+describe('heuristics and HTML-body structure (ATP-3 SA7–SA9)', () => {
+  it('a .zip host is suspicious (url.tld_high_risk); a tenant can remove the TLD', async () => {
+    const zip = `http://invoice.zip/view?${run()}`;
+    const { state } = await scan(pipeline, 'tld-zip', [zip]);
+    const row = state.messageUrls.find((u) => u.url === zip)!;
+    expect(row.flags as string[]).toContain('url.tld_high_risk');
+    expect(resultOf(state, zip)).toMatchObject({ verdict: 'suspicious' });
+    expect(resultOf(state, zip).reasonCodes).toContain('url.tld_high_risk');
+    expect(state.finals[0]!.engineVersion).toMatch(/url-fetch\/2/);
+    expect(state.finals[0]!.settingsVersion).toMatch(/^url-map\/3;/);
+
+    const org = await fx.organization('tld-removed');
+    await ufx.settings(org, { suspiciousTlds: { remove: ['zip'] } });
+    ufx.track(zip);
+    const message = await ufx.message(org, emlWithHtml(linksHtml(zip)));
+    expect(await pipeline.deliver(fx.parsed(message))).toBe('handled');
+    const removed = await ufx.state(message);
+    expect(removed.messageUrls[0]!.flags as string[]).not.toContain('url.tld_high_risk');
+    expect(resultOf(removed, zip).reasonCodes).not.toContain('url.tld_high_risk');
+  });
+
+  it('credential keywords with the recipient address in the query combine to suspicious', async () => {
+    const lure = `http://clean-site.test/secure/login?e=bob@customer.scan.test&${run()}`;
+    const exe = `http://clean-site.test/files/setup.exe?${run()}`;
+    const { state } = await scan(pipeline, 'heuristics', [lure, exe]);
+    expect(state.messageUrls.find((u) => u.url === lure)!.flags as string[]).toEqual([
+      'url.heuristics_combined',
+      'url.path_credential_keywords',
+      'url.query_recipient_address',
+    ]);
+    expect(resultOf(state, lure).verdict).toBe('suspicious');
+    expect(resultOf(state, exe).reasonCodes).toContain('url.path_executable_file');
+    expect(resultOf(state, exe).verdict).toBe('suspicious');
+  });
+
+  it('a password form in the HTML body raises html.password_form with the structure evidence', async () => {
+    const org = await fx.organization('html-form');
+    const html = `<html><body><p>Your mailbox is full</p><form action="https://collector-site.test/p"><input type="password" name="pw"></form><script>var a=1;</script></body></html>`;
+    const message = await ufx.message(org, emlWithHtml(html));
+    expect(await pipeline.deliver(fx.parsed(message))).toBe('handled');
+    const state = await ufx.state(message);
+    expect(state.finals[0]).toMatchObject({ outcome: 'suspicious' });
+    expect(state.finals[0]!.reasonCodes as string[]).toEqual(
+      expect.arrayContaining(['html.password_form', 'html.external_form', 'html.script']),
+    );
+    expect((state.finals[0]!.evidence as { html?: unknown }).html).toEqual({
+      v: 1,
+      forms: 1,
+      passwordInputs: 1,
+      externalForms: 1,
+      hiddenTextBlocks: 0,
+      scripts: 1,
+      remoteImages: 0,
+      textChars: 'Yourmailboxisfull'.length,
+    });
+  });
+});
+
+describe('document URLs and download scanning (ATP-3 SA6, SA10)', () => {
+  let depth: UrlPipeline;
+
+  beforeAll(async () => {
+    depth = UrlPipeline.start(fx, ca.path, {
+      overrides: {
+        URL_SCAN_TIME_FETCH: 'all',
+        URL_FETCH_MAX_PER_MESSAGE: '50',
+        URL_DOCUMENT_URLS_ENABLED: 'true',
+        URL_DOCUMENT_EXTRACTOR_RLIMITS: 'best_effort',
+        URL_DOWNLOAD_SCAN_ENABLED: 'true',
+        URL_DOWNLOAD_INSPECTOR_RLIMITS: 'best_effort',
+        URL_FETCH_TOTAL_TIMEOUT_MS: '20000',
+      },
+    });
+    await depth.engine.start();
+  });
+
+  afterAll(async () => {
+    await depth?.engine.stop();
+    await depth?.close();
+  });
+
+  it('extracts the URLs of a PDF (text and link annotation) and a DOCX (external hyperlink)', async () => {
+    const pdfText = `http://clean-site.test/pdf-text?${run()}`;
+    const pdfLink = `http://clean-site.test/pdf-link?${run()}`;
+    const docxLink = `http://clean-site.test/docx-link?${run()}`;
+    ufx.track(pdfText, pdfLink, docxLink);
+    const org = await fx.organization('documents');
+    const pdf = buildDlpPdf([[`Please pay at ${pdfText} before Friday`]], { links: [pdfLink] });
+    const docx = await buildDlpDocx({ body: ['Invoice attached'], hyperlinks: [docxLink] });
+    const message = await ufx.message(
+      org,
+      emlWithAttachments('<html><body><p>See the attached invoice</p></body></html>', [
+        { bytes: pdf, type: 'application/pdf', filename: 'invoice.pdf' },
+        {
+          bytes: docx,
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          filename: 'order.docx',
+        },
+      ]),
+    );
+    expect(await depth.deliver(fx.parsed(message))).toBe('handled');
+    const state = await ufx.state(message);
+    for (const url of [pdfText, pdfLink, docxLink]) {
+      const row = state.messageUrls.find((u) => u.url === url);
+      expect(row, url).toBeDefined();
+      expect(row!.sources).toEqual({ document: 1 });
+      expect(row!.flags as string[]).toEqual(['url.from_document', 'url.in_attachment']);
+      expect(resultOf(state, url)).toMatchObject({ rewritten: false });
+    }
+    expect((state.finals[0]!.evidence as { documents?: unknown }).documents).toMatchObject({
+      v: 1,
+      enabled: true,
+      attachments: 2,
+      extracted: 2,
+      incomplete: 0,
+      urls: 3,
+      links: 2,
+    });
+    expect(state.finals[0]!.reasonCodes as string[]).not.toContain('url.document_incomplete');
+  });
+
+  it('scans downloads: EICAR malicious, a PE executable, a 9 MiB file incomplete; redelivery is idempotent', async () => {
+    const eicar = `http://clean-site.test/download/eicar.bin?${run()}`;
+    const exe = `http://clean-site.test/download/setup.exe?${run()}`;
+    const big = `http://clean-site.test/download/big.bin?${run()}`;
+    const { message, state } = await scan(depth, 'downloads', [eicar, exe, big]);
+    expect(resultOf(state, eicar)).toMatchObject({ verdict: 'malicious' });
+    expect(resultOf(state, eicar).reasonCodes).toContain('url.download_malicious');
+    expect(resultOf(state, eicar).download).toMatchObject({
+      v: 1,
+      sizeBytes: 68,
+      truncated: false,
+      verdict: 'malicious',
+      clamavSignature: expect.stringMatching(/eicar/i),
+    });
+    expect(resultOf(state, exe).reasonCodes).toContain('url.download_executable');
+    expect(resultOf(state, exe).download).toMatchObject({
+      detectedType: 'pe_executable',
+      typeFamily: 'executable',
+    });
+    expect(resultOf(state, big).reasonCodes).toContain('url.download_incomplete');
+    expect(resultOf(state, big).download).toMatchObject({
+      sha256: null,
+      truncated: true,
+      sizeBytes: 8_388_608,
+    });
+    expect((state.finals[0]!.evidence as { downloads?: unknown }).downloads).toEqual({
+      v: 1,
+      enabled: true,
+      scanned: 3,
+      malicious: 1,
+      suspicious: 1,
+      incomplete: 1,
+      notScanned: 0,
+      skipped: 0,
+    });
+    expect(state.finals[0]).toMatchObject({ outcome: 'malicious' });
+    // Redelivery of the same trigger: no duplicate row, the same download JSON.
+    expect(await depth.deliver(fx.parsed(message))).toBe('duplicate');
+    const again = await ufx.state(message);
+    expect(again.results).toHaveLength(state.results.length);
+    expect(again.results.map((r) => r.download)).toEqual(state.results.map((r) => r.download));
+  });
+
+  it('a PDF download with an OpenAction script is scanned statically (suspicious)', async () => {
+    const pdf = `http://clean-site.test/download/report.pdf?${run()}`;
+    const { state } = await scan(depth, 'download-pdf', [pdf]);
+    expect(resultOf(state, pdf).download).toMatchObject({
+      detectedType: 'pdf',
+      staticCodes: expect.arrayContaining(['static.pdf_open_action_js']),
+      verdict: 'suspicious',
+    });
+    expect(resultOf(state, pdf).reasonCodes).toContain('url.download_suspicious');
   });
 });

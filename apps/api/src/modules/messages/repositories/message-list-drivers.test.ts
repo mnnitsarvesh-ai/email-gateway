@@ -132,6 +132,8 @@ describe('residual predicates (step 7.2 §3.2)', () => {
       recipientDomain: hostile,
       deliveryStatus: 'bounced',
       quarantineStatus: 'held',
+      url: hostile,
+      urlDomain: hostile,
     });
     const text = parts.map(flat).join(' AND ');
     for (const fragment of [
@@ -156,6 +158,8 @@ describe('residual predicates (step 7.2 §3.2)', () => {
       'EXISTS (SELECT 1 FROM email_recipients r WHERE r.organization_id = ? AND r.message_id = m.id AND r.received_at = m.received_at AND r.address_domain = ?)',
       'EXISTS (SELECT 1 FROM email_deliveries d WHERE d.organization_id = ? AND d.message_id = m.id AND d.received_at = m.received_at AND d.status = ?)',
       'EXISTS (SELECT 1 FROM quarantine_messages q WHERE q.organization_id = ? AND q.message_id = m.id AND q.message_received_at = m.received_at AND q.status = ?)',
+      'EXISTS (SELECT 1 FROM message_urls u WHERE u.organization_id = ? AND u.message_id = m.id AND u.received_at = m.received_at AND u.url_sha256 = ?)',
+      'EXISTS (SELECT 1 FROM message_urls u WHERE u.organization_id = ? AND u.message_id = m.id AND u.received_at = m.received_at AND u.registrable_domain = ?)',
     ]) {
       expect(text).toContain(fragment);
     }
@@ -232,6 +236,14 @@ describe('foreign drivers (step 7.2 §3.2)', () => {
       MESSAGE_INDEXES.quarantineStatus,
       't.status',
       't.message_received_at',
+    ],
+    ['url', 'message_urls', MESSAGE_INDEXES.urlSha256, 't.url_sha256', 't.received_at'],
+    [
+      'urlDomain',
+      'message_urls',
+      MESSAGE_INDEXES.urlDomain,
+      't.registrable_domain',
+      't.received_at',
     ],
   ] as const)(
     '%s: grouped (time, message_id) keys in index order',

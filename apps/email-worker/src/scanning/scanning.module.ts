@@ -271,6 +271,32 @@ export class QrDecoderHealth implements HealthIndicator {
   }
 }
 
+/** Readiness `url-document-extractor` (step ATP-3 SA6: the url engine's extractor children). */
+@Injectable()
+export class UrlDocumentExtractorHealth implements HealthIndicator {
+  readonly healthName = 'url-document-extractor';
+  constructor(@Inject(SCAN_ENGINES) private readonly engines: EngineRuntime[]) {}
+
+  async checkHealth(): Promise<void | HealthDetails> {
+    const check = engineHealthCheck(this.engines, this.healthName);
+    if (!check) throw new Error('document URL extraction does not run in this worker');
+    return (await check.check()) as void | HealthDetails;
+  }
+}
+
+/** Readiness `url-download-inspector` (step ATP-3 SA10: the url engine's inspector children). */
+@Injectable()
+export class UrlDownloadInspectorHealth implements HealthIndicator {
+  readonly healthName = 'url-download-inspector';
+  constructor(@Inject(SCAN_ENGINES) private readonly engines: EngineRuntime[]) {}
+
+  async checkHealth(): Promise<void | HealthDetails> {
+    const check = engineHealthCheck(this.engines, this.healthName);
+    if (!check) throw new Error('download scanning does not run in this worker');
+    return (await check.check()) as void | HealthDetails;
+  }
+}
+
 /** Readiness `bec-engine` (model manifest and lexicons loaded; the LLM is not required; B16). */
 @Injectable()
 export class BecEngineHealth implements HealthIndicator {
@@ -960,6 +986,8 @@ export class ScanningModule {
         InspectorHealth,
         UrlEngineHealth,
         QrDecoderHealth,
+        UrlDocumentExtractorHealth,
+        UrlDownloadInspectorHealth,
         BecEngineHealth,
         DlpEngineHealth,
         DlpExtractorHealth,
@@ -974,6 +1002,8 @@ export class ScanningModule {
         InspectorHealth,
         UrlEngineHealth,
         QrDecoderHealth,
+        UrlDocumentExtractorHealth,
+        UrlDownloadInspectorHealth,
         BecEngineHealth,
         DlpEngineHealth,
         DlpExtractorHealth,

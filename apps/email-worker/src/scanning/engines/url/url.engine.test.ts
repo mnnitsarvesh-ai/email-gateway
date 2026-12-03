@@ -2,8 +2,14 @@ import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { MetricsService } from '@email-gateway/common';
 import { createLogger } from '@email-gateway/logger';
+import type { DlpExtraction } from '@email-gateway/dlp/extract';
+import { eicarTestString } from '@email-gateway/static-analysis';
+import { buildPe } from '@email-gateway/static-analysis/test-support';
 import {
+  DEFAULT_INTEL_THRESHOLDS,
+  effectiveSuspiciousTlds,
   resolveUrlSettings,
+  urlDownloadResultSchema,
   URL_MAPPING_VERSION,
   URL_PLATFORM_DEFAULTS,
   type UrlEffectiveSettings,
@@ -20,6 +26,7 @@ import {
   type ReputationProvider,
   ReputationService,
   type RewriteResult,
+  URL_TLD_LIST,
   verifyToken,
 } from '@email-gateway/url-security';
 import { describe, expect, it } from 'vitest';
@@ -36,6 +43,18 @@ import { QrMetrics } from './qr/qr-metrics';
 import { QrScanner } from './qr/qr-scanner';
 import type { RewriteStore } from './rewrite-store';
 import { UrlMetrics } from './url-metrics';
+import type { InspectLimits } from '../attachment/content';
+import { BUNDLED_RULES_DIR } from '../attachment/inspector/bundle';
+import { inspectBytes } from '../attachment/inspector/inspect';
+import type { InspectOutcome, PoolOutcome } from '../attachment/inspector/pool';
+import { YaraXScanner } from '../attachment/inspector/yara-scanner';
+import { UrlDepthMetrics } from './depth/depth-metrics';
+import { type DocumentExtractor, DocumentUrlScanner } from './depth/document-scanner';
+import {
+  type DownloadClamd,
+  type DownloadInspector,
+  DownloadScanner,
+} from './depth/download-scanner';
 import { FeedErrorScope, UrlEngine, type UrlEngineLimits } from './url.engine';
 import {
   InconsistentUrlReadError,
@@ -186,10 +205,21 @@ class TableProvider implements ReputationProvider {
 
 class FakeFetcher {
   calls: string[] = [];
+  /** Step ATP-3 SA10: whether each call asked for downloads. */
+  downloadAsked: boolean[] = [];
   results = new Map<string, FetchResult>();
-  fetchChain(input: string): Promise<FetchResult> {
+  fetchChain(
+    input: string,
+    options?: { download?: { maxBytes: number; admit?: () => boolean } },
+  ): Promise<FetchResult> {
     this.calls.push(input);
+    this.downloadAsked.push(options?.download !== undefined);
     const result = this.results.get(input);
+    if (result?.download) {
+      // As the real fetcher: a download body is read only when asked and admitted.
+      const admitted = options?.download !== undefined && (options.download.admit?.() ?? true);
+      return Promise.resolve({ ...result, download: admitted ? result.download : null });
+    }
     return Promise.resolve(
       result ?? {
         status: 'completed',
@@ -269,6 +299,10 @@ interface Setup {
   tokenKey?: typeof KEY | null;
   listed?: Record<string, ProviderAnswer['category']>;
   addresses?: Record<string, string[]>;
+  /** Step ATP-3: heuristics switch, document scanner and download scanner (default off). */
+  heuristics?: boolean;
+  documents?: (parts: PartSource, registry: MetricsService) => DocumentUrlScanner;
+  downloads?: (registry: MetricsService) => DownloadScanner;
 }
 
 function setup(options: Setup = {}) {
@@ -315,6 +349,9 @@ function setup(options: Setup = {}) {
     metrics,
     intelMetrics: new IntelMetrics(registry, 'url'),
     qr: options.qr ? options.qr(parts, registry) : null,
+    heuristics: options.heuristics ?? false,
+    documents: options.documents ? options.documents(parts, registry) : null,
+    downloads: options.downloads ? options.downloads(registry) : null,
     logger,
     now: () => NOW,
   });
@@ -397,9 +434,9 @@ describe('url engine (step 4.3 U3)', () => {
     expect(
       rows.messageUrls.map((u) => [u.urlSeq, u.url, u.firstLifecycleRound, u.extractorVersion]),
     ).toEqual([
-      [0, 'http://clean-site.test/a', 0, 'url-extract/2'],
-      [1, 'http://examplebank-login.test/verify', 0, 'url-extract/2'],
-      [2, 'http://evil-dbl.test/x', 0, 'url-extract/2'],
+      [0, 'http://clean-site.test/a', 0, 'url-extract/3'],
+      [1, 'http://examplebank-login.test/verify', 0, 'url-extract/3'],
+      [2, 'http://evil-dbl.test/x', 0, 'url-extract/3'],
     ]);
     expect(rows.results.map((r) => [r.urlSeq, r.verdict])).toEqual([
       [0, 'clean'],
@@ -834,7 +871,7 @@ describe('url engine threat intelligence (step ATP-1 TI6, url-map/2)', () => {
     const high = await run([feedRow('evil-site.test', { trust: 'high', confidence: 90 })]);
     expect(high.row.verdict).toBe('malicious');
     expect(high.row.reasonCodes).toContain('url.feed_malicious');
-    expect(high.result.result.mappingVersion).toBe('url-map/2');
+    expect(high.result.result.mappingVersion).toBe('url-map/3');
     expect(await high.s.registry.metrics()).toMatch(
       /ti_gate_total\{[^}]*consumer="url"[^}]*gate="malicious"[^}]*scope="platform"[^}]*\} 1/,
     );
@@ -1015,7 +1052,7 @@ describe('url engine QR decoding (step ATP-2)', () => {
     const qrUrl = rows.messageUrls.find((u) => u.host === 'qr-landing.test')!;
     expect(qrUrl.sources).toEqual({ qr: 1 });
     expect(qrUrl.flags).toEqual(['url.from_qr']);
-    expect(qrUrl.extractorVersion).toBe('url-extract/2');
+    expect(qrUrl.extractorVersion).toBe('url-extract/3');
     const qrResult = rows.results.find((r) => r.urlSeq === qrUrl.urlSeq)!;
     expect(qrResult.reasonCodes).toContain('url.from_qr');
     // Fetched at scan time in the default mode (no click-time check for a phone scan).
@@ -1158,3 +1195,472 @@ describe('url engine QR decoding (step ATP-2)', () => {
     await expect(check.check()).rejects.toThrow(/no QR decoder child/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Step ATP-3: heuristics, HTML-body structure, document URLs and download scanning
+// ---------------------------------------------------------------------------------------------
+
+const withTlds = (c: EngineScanContext): EngineScanContext => ({
+  ...c,
+  settings: {
+    ...(c.settings as UrlEffectiveSettings),
+    suspiciousTlds: effectiveSuspiciousTlds(URL_TLD_LIST),
+  },
+});
+
+describe('url engine heuristics and HTML structure (step ATP-3 SA7–SA9)', () => {
+  const html = `<html><body><a href="http://invoice.zip/view">a</a> <a href="http://cdn-site.test/files/setup.exe">b</a>
+    <a href="http://portal-site.test/secure/login?e=c@d.test">c</a> <a href="http://clean-site.test/a">d</a>
+    <form action="https://collector-site.test/p"><input type="password" name="p"></form>
+    <div style="display:none">hidden text that the reader never sees at all</div></body></html>`;
+
+  it('appends the heuristic flags (stored, re-mapped with url-map/3) and the structure codes', async () => {
+    const s = setup({ html, heuristics: true });
+    const result = definite(await s.engine.scan(withTlds(ctx(html)), signal()));
+    expect(result.result.mappingVersion).toBe('url-map/3');
+    const rows = result.childRows!.urls!;
+    const byHost = (host: string) => rows.messageUrls.find((u) => u.host === host)!;
+    const verdictOf = (host: string) => rows.results.find((r) => r.urlSeq === byHost(host).urlSeq)!;
+    expect(byHost('invoice.zip').flags).toEqual(['url.tld_high_risk']);
+    expect(verdictOf('invoice.zip')).toMatchObject({
+      verdict: 'suspicious',
+      reasonCodes: expect.arrayContaining(['url.tld_high_risk']),
+    });
+    expect(byHost('cdn-site.test').flags).toEqual(['url.path_executable_file']);
+    expect(verdictOf('cdn-site.test').verdict).toBe('suspicious');
+    // Credential keywords + the recipient address in the query: the combination raises.
+    expect(byHost('portal-site.test').flags).toEqual([
+      'url.heuristics_combined',
+      'url.path_credential_keywords',
+      'url.query_recipient_address',
+    ]);
+    expect(verdictOf('portal-site.test').verdict).toBe('suspicious');
+    expect(byHost('clean-site.test').flags).toEqual([]);
+    // SA9: engine-level codes; a password form in the body raises the round.
+    expect(result.result.reasonCodes).toEqual(
+      expect.arrayContaining(['html.password_form', 'html.external_form', 'html.hidden_text']),
+    );
+    expect(result.evidence?.html).toEqual({
+      v: 1,
+      forms: 1,
+      passwordInputs: 1,
+      externalForms: 1,
+      hiddenTextBlocks: 1,
+      scripts: 0,
+      remoteImages: 0,
+      textChars: 4,
+    });
+    expect(result.evidence?.documents).toMatchObject({ enabled: false });
+    expect(result.evidence?.downloads).toMatchObject({ enabled: false });
+  });
+
+  it('adds no heuristic flag when switched off, and no structure without an HTML body', async () => {
+    const off = setup({ html, heuristics: false });
+    const rows = definite(await off.engine.scan(withTlds(ctx(html)), signal())).childRows!.urls!;
+    expect(rows.messageUrls.every((u) => !u.flags.some((f) => f.startsWith('url.tld')))).toBe(true);
+    const none = setup({ html: null, heuristics: true });
+    const result = definite(await none.engine.scan(ctx(null), signal()));
+    expect(result.evidence?.html).toBeUndefined();
+  });
+});
+
+class FakeDocumentExtractor implements DocumentExtractor {
+  readonly readyCount = 1;
+  readonly rlimitMode = 'none' as const;
+  readonly permissionModel = false;
+  calls: Array<{ hint: unknown }> = [];
+  next: Array<PoolOutcome<DlpExtraction>> = [];
+  start() {
+    return Promise.resolve();
+  }
+  stop() {
+    return Promise.resolve();
+  }
+  extract(_bytes: Buffer, _limits: unknown, hint: unknown): Promise<PoolOutcome<DlpExtraction>> {
+    this.calls.push({ hint });
+    return Promise.resolve(this.next.shift() ?? { kind: 'failure', reason: 'crash' as const });
+  }
+}
+
+/** An extractor whose jobs never finish until their signal aborts (a slow document). */
+class HangingDocumentExtractor extends FakeDocumentExtractor {
+  override extract(
+    _bytes: Buffer,
+    _limits: unknown,
+    hint: unknown,
+    jobSignal?: AbortSignal,
+  ): Promise<PoolOutcome<DlpExtraction>> {
+    this.calls.push({ hint });
+    return new Promise((resolve) => {
+      const done = () => resolve({ kind: 'failure', reason: 'aborted' });
+      if (jobSignal?.aborted) done();
+      else jobSignal?.addEventListener('abort', done, { once: true });
+    });
+  }
+}
+
+const extraction = (text: string, links: string[], over: Partial<DlpExtraction> = {}) => ({
+  kind: 'result' as const,
+  result: {
+    extractorVersion: 'dlp-extract/1' as const,
+    status: 'extracted' as const,
+    format: 'pdf' as const,
+    reasons: [],
+    segments: [
+      { path: 'attachment', format: 'pdf' as const, kind: 'text' as const, text, truncated: false },
+    ],
+    entriesVisited: 0,
+    links,
+    ...over,
+  },
+});
+
+describe('url engine document URLs (step ATP-3 SA6)', () => {
+  const docRow = (
+    partIndex: number,
+    bytes: Buffer,
+    contentType = 'application/pdf',
+  ): UrlAttachmentRow => ({
+    partIndex,
+    filename: `invoice-${String(partIndex)}.pdf`,
+    declaredContentType: 'application/octet-stream',
+    detectedContentType: contentType,
+    sizeBytes: bytes.length,
+    sha256: sha(bytes),
+    objectKey: `org/7/part/2026/11/05/55/${String(partIndex)}.att`,
+    disposition: 'attachment',
+  });
+  const documents =
+    (extractor: FakeDocumentExtractor, maxAttachments = 5, budgetMs = 30_000) =>
+    (parts: PartSource, registry: MetricsService) =>
+      new DocumentUrlScanner({
+        extractor,
+        parts,
+        limits: {
+          maxAttachments,
+          maxBytes: 1024,
+          budgetMs,
+          job: { walk: {} as never, extract: {} as never },
+        },
+        metrics: UrlDepthMetrics.for(registry),
+        logger: createLogger({ service: 'doc-test', level: 'silent' }),
+      });
+
+  it('extracts the text and links of PDF/Office attachments as source document', async () => {
+    const extractor = new FakeDocumentExtractor();
+    extractor.next.push(
+      extraction('Pay here: http://doc-text.test/pay and again', ['http://doc-link.test/annot']),
+    );
+    const s = setup({ documents: documents(extractor) });
+    const pdf = Buffer.from('%PDF-1.7 synthetic');
+    s.store.attachments = [docRow(1, pdf)];
+    s.store.parse = { ...(s.store.parse as UrlParseRow), attachmentCount: 1 };
+    s.parts.objects.set(docRow(1, pdf).objectKey!, { kind: 'ok', bytes: pdf });
+    const result = definite(await s.engine.scan(ctx(s.html), signal()));
+    expect(extractor.calls[0]?.hint).toMatchObject({ links: true, filenameExt: 'pdf' });
+    const rows = result.childRows!.urls!;
+    const doc = rows.messageUrls.filter((u) => u.sources.document);
+    expect(doc.map((u) => u.host).sort()).toEqual(['doc-link.test', 'doc-text.test']);
+    for (const u of doc) expect(u.flags).toEqual(['url.from_document', 'url.in_attachment']);
+    expect(result.evidence?.documents).toEqual({
+      v: 1,
+      enabled: true,
+      attachments: 1,
+      extracted: 1,
+      incomplete: 0,
+      urls: 2,
+      links: 1,
+    });
+    expect(result.result.reasonCodes).not.toContain('url.document_incomplete');
+    // Never rewritten: only the body link counts for the rewrite.
+    expect(rows.results.filter((r) => r.rewritten)).toHaveLength(1);
+  });
+
+  it('marks incomplete extractions (encrypted, crash, caps) with url.document_incomplete', async () => {
+    const extractor = new FakeDocumentExtractor();
+    extractor.next.push(
+      extraction('', [], { status: 'not_extracted', reasons: ['encrypted'], segments: [] }),
+    );
+    // The second document crashes the child (no queued outcome); the third is beyond the cap.
+    const s = setup({ documents: documents(extractor, 2) });
+    const bytes = [1, 2, 3].map((i) => Buffer.from(`%PDF-1.7 doc ${String(i)}`));
+    s.store.attachments = bytes.map((b, i) => docRow(i + 1, b));
+    s.store.parse = { ...(s.store.parse as UrlParseRow), attachmentCount: 3 };
+    bytes.forEach((b, i) =>
+      s.parts.objects.set(docRow(i + 1, b).objectKey!, { kind: 'ok', bytes: b }),
+    );
+    const result = definite(await s.engine.scan(ctx(s.html), signal()));
+    expect(result.evidence?.documents).toMatchObject({
+      attachments: 3,
+      extracted: 0,
+      incomplete: 3,
+    });
+    expect(result.result.reasonCodes).toContain('url.document_incomplete');
+    // Coverage only: the round stays clean.
+    expect(result.result.outcome).toBe('clean');
+  });
+
+  it('documents not extracted within the stage budget are incomplete, never an engine timeout', async () => {
+    const extractor = new HangingDocumentExtractor();
+    const s = setup({ documents: documents(extractor, 5, 50) });
+    const bytes = [1, 2, 3].map((i) => Buffer.from(`%PDF-1.7 slow ${String(i)}`));
+    s.store.attachments = bytes.map((b, i) => docRow(i + 1, b));
+    s.store.parse = { ...(s.store.parse as UrlParseRow), attachmentCount: 3 };
+    bytes.forEach((b, i) =>
+      s.parts.objects.set(docRow(i + 1, b).objectKey!, { kind: 'ok', bytes: b }),
+    );
+    const result = definite(await s.engine.scan(ctx(s.html), signal()));
+    // The first extraction is aborted by the budget; the other two are never started.
+    expect(extractor.calls).toHaveLength(1);
+    expect(result.evidence?.documents).toMatchObject({
+      attachments: 3,
+      extracted: 0,
+      incomplete: 3,
+    });
+    expect(result.result.reasonCodes).toContain('url.document_incomplete');
+    expect(result.result.outcome).toBe('clean');
+    expect(await s.registry.metrics()).toMatch(
+      /scan_url_documents_total\{result="budget"[^}]*\} 3/,
+    );
+  });
+
+  it('the engine timeout during an extraction is still the engine timeout', async () => {
+    const s = setup({ documents: documents(new HangingDocumentExtractor(), 5, 30_000) });
+    const pdf = Buffer.from('%PDF-1.7 slow');
+    s.store.attachments = [docRow(1, pdf)];
+    s.store.parse = { ...(s.store.parse as UrlParseRow), attachmentCount: 1 };
+    s.parts.objects.set(docRow(1, pdf).objectKey!, { kind: 'ok', bytes: pdf });
+    expect(failure(await s.engine.scan(ctx(s.html), AbortSignal.timeout(50)))).toMatchObject({
+      errorCode: 'timeout',
+    });
+  });
+
+  it('a missing document part is an attempt failure, as for the extra parts', async () => {
+    const s = setup({ documents: documents(new FakeDocumentExtractor()) });
+    const pdf = Buffer.from('%PDF-1.7 missing');
+    s.store.attachments = [docRow(1, pdf)];
+    s.store.parse = { ...(s.store.parse as UrlParseRow), attachmentCount: 1 };
+    expect(failure(await s.engine.scan(ctx(s.html), signal()))).toMatchObject({
+      errorCode: 'part_unavailable',
+      retryable: false,
+    });
+  });
+});
+
+class FakeClamd implements DownloadClamd {
+  fail = false;
+  scan(input: Uint8Array) {
+    if (this.fail) return Promise.reject(new Error('clamd down'));
+    const found = Buffer.from(input).includes(Buffer.from(eicarTestString()));
+    return Promise.resolve({
+      ...(found
+        ? { status: 'found' as const, signature: 'Win.Test.EICAR_HDB-1' }
+        : { status: 'clean' as const }),
+      engine: '1.4.6',
+      dbVersion: 28174,
+      dbTime: new Date('2026-11-05T00:00:00Z'),
+      bytes: input.length,
+      durationMs: 1,
+    });
+  }
+}
+
+class InProcessInspector implements DownloadInspector {
+  readonly readyCount = 1;
+  readonly rlimitMode = 'none' as const;
+  private readonly yara = new YaraXScanner(BUNDLED_RULES_DIR, 10_000);
+  start() {
+    return Promise.resolve();
+  }
+  stop() {
+    return Promise.resolve();
+  }
+  async inspect(bytes: Buffer, limits: InspectLimits): Promise<InspectOutcome> {
+    return { kind: 'result', result: await inspectBytes(bytes, limits, this.yara) };
+  }
+}
+
+/** An inspector whose jobs never finish until their signal aborts (a slow download). */
+class HangingInspector extends InProcessInspector {
+  override inspect(_bytes: Buffer, _limits: InspectLimits, jobSignal?: AbortSignal) {
+    return new Promise<InspectOutcome>((resolve) => {
+      const done = () => resolve({ kind: 'failure', reason: 'aborted' });
+      if (jobSignal?.aborted) done();
+      else jobSignal?.addEventListener('abort', done, { once: true });
+    });
+  }
+}
+
+describe('url engine download scanning (step ATP-3 SA10)', () => {
+  const INSPECT: InspectLimits = {
+    archiveMaxDepth: 3,
+    archiveMaxEntries: 1000,
+    maxEntryBytes: 26_214_400,
+    maxDecompressedBytes: 104_857_600,
+    maxCompressionRatio: 100,
+    maxEntryFindings: 20,
+    yaraTimeoutMs: 10_000,
+    cpuSeconds: 10,
+    maxRssMb: 384,
+    static: {
+      maxBytes: 16_777_216,
+      maxEntries: 20,
+      maxTotalBytes: 67_108_864,
+      budgetMs: 5_000,
+      inflateBytes: 33_554_432,
+    },
+  };
+  const scanner =
+    (
+      clamd: FakeClamd,
+      maxPerMessage = 3,
+      hashRows: unknown[] = [],
+      budgetMs = 30_000,
+      inspector: DownloadInspector = new InProcessInspector(),
+    ) =>
+    (registry: MetricsService) =>
+      new DownloadScanner({
+        inspector,
+        clamd,
+        intel: {
+          hashRows: () => Promise.resolve(hashRows as never[]),
+          thresholds: DEFAULT_INTEL_THRESHOLDS,
+        },
+        limits: { maxPerMessage, maxBytes: 1_048_576, budgetMs, inspect: INSPECT },
+        metrics: UrlDepthMetrics.for(registry),
+        logger: createLogger({ service: 'dl-test', level: 'silent' }),
+      });
+  const downloaded = (input: string, bytes: Buffer, truncated = false): FetchResult => ({
+    status: 'completed',
+    error: null,
+    blockedReason: null,
+    hops: [
+      { host: new URL(input).hostname, port: null, status: 200, kind: 'initial', blocked: null },
+    ],
+    finalUrl: input,
+    finalStatus: 200,
+    landing: null,
+    durationMs: 2,
+    finalContentType: 'application/octet-stream',
+    download: { bytes, truncated, contentType: 'application/octet-stream' },
+  });
+  // Shorteners are always fetched (required), whatever the tenant's fetch mode.
+  const links = [
+    'http://short-link.test/e',
+    'http://short-link.test/x',
+    'http://short-link.test/t',
+  ];
+  const html = htmlOf(...links);
+
+  it('maps EICAR to url.download_malicious, a PE to url.download_executable, a truncated file to incomplete', async () => {
+    const clamd = new FakeClamd();
+    const s = setup({ html, downloads: scanner(clamd) });
+    const eicar = Buffer.from(eicarTestString());
+    const pe = buildPe();
+    s.fetcher.results.set(links[0]!, downloaded(links[0]!, eicar));
+    s.fetcher.results.set(links[1]!, downloaded(links[1]!, pe));
+    s.fetcher.results.set(links[2]!, downloaded(links[2]!, Buffer.alloc(512, 0x41), true));
+    const result = definite(await s.engine.scan(ctx(html), signal()));
+    expect(s.fetcher.downloadAsked.every(Boolean)).toBe(true);
+    const rows = result.childRows!.urls!;
+    const bySeq = (url: string) => {
+      const seq = rows.messageUrls.find((u) => u.url === url)!.urlSeq;
+      return rows.results.find((r) => r.urlSeq === seq)!;
+    };
+    expect(bySeq(links[0]!)).toMatchObject({
+      verdict: 'malicious',
+      reasonCodes: expect.arrayContaining(['url.download_malicious']),
+      download: {
+        v: 1,
+        sha256: sha(eicar),
+        sizeBytes: 68,
+        truncated: false,
+        clamavSignature: 'Win.Test.EICAR_HDB-1',
+        verdict: 'malicious',
+        knownHash: null,
+      },
+    });
+    expect(bySeq(links[1]!)).toMatchObject({
+      verdict: 'suspicious',
+      reasonCodes: expect.arrayContaining(['url.download_executable']),
+      download: { detectedType: 'pe_executable', typeFamily: 'executable' },
+    });
+    expect(bySeq(links[2]!).reasonCodes).toContain('url.download_incomplete');
+    expect(bySeq(links[2]!).download).toMatchObject({ sha256: null, truncated: true });
+    expect(urlResultSchemaOk(bySeq(links[0]!).download)).toBe(true);
+    expect(result.evidence?.downloads).toEqual({
+      v: 1,
+      enabled: true,
+      scanned: 3,
+      malicious: 1,
+      suspicious: 1,
+      incomplete: 1,
+      notScanned: 0,
+      skipped: 0,
+    });
+    expect(result.result.outcome).toBe('malicious');
+  });
+
+  it('a scan failure is url.download_not_scanned (unknown, never clean); downloads beyond the cap are skipped', async () => {
+    const clamd = new FakeClamd();
+    clamd.fail = true;
+    const s = setup({ html, downloads: scanner(clamd, 2) });
+    for (const link of links)
+      s.fetcher.results.set(link, downloaded(link, Buffer.from('plain data')));
+    const result = definite(await s.engine.scan(ctx(html), signal()));
+    const rows = result.childRows!.urls!;
+    const scanned = rows.results.filter((r) => r.download);
+    expect(scanned).toHaveLength(2);
+    for (const r of scanned) {
+      expect(r.verdict).toBe('unknown');
+      expect(r.reasonCodes).toContain('url.download_not_scanned');
+      expect(r.download).toMatchObject({ verdict: 'unknown', sha256: null });
+    }
+    expect(result.evidence?.downloads).toMatchObject({ scanned: 0, notScanned: 2, skipped: 1 });
+  });
+
+  it('downloads not scanned within the stage budget are url.download_not_scanned, never an engine timeout', async () => {
+    const s = setup({
+      html,
+      downloads: scanner(new FakeClamd(), 3, [], 50, new HangingInspector()),
+    });
+    for (const link of links)
+      s.fetcher.results.set(link, downloaded(link, Buffer.from('slow synthetic data')));
+    const result = definite(await s.engine.scan(ctx(html), signal()));
+    const scanned = result.childRows!.urls!.results.filter((r) => r.download);
+    expect(scanned).toHaveLength(3);
+    for (const r of scanned) {
+      expect(r.verdict).toBe('unknown');
+      expect(r.reasonCodes).toContain('url.download_not_scanned');
+    }
+    expect(result.evidence?.downloads).toMatchObject({ scanned: 0, notScanned: 3 });
+  });
+
+  it('a known hash with gate malicious makes the download malicious', async () => {
+    const data = Buffer.from('benign looking synthetic payload');
+    const s = setup({
+      html,
+      downloads: scanner(new FakeClamd(), 3, [
+        {
+          id: 1n,
+          sha256: sha(data),
+          source: 'analyst',
+          sourceId: null,
+          severity: 'high',
+          confidence: 100,
+          family: 'Synthetic',
+          trust: 'authoritative',
+          sourceKind: 'analyst',
+        },
+      ]),
+    });
+    s.fetcher.results.set(links[0]!, downloaded(links[0]!, data));
+    const rows = definite(await s.engine.scan(ctx(html), signal())).childRows!.urls!;
+    const first = rows.results.find((r) => r.download)!;
+    expect(first.download).toMatchObject({ knownHash: { gate: 'malicious', severity: 'high' } });
+    expect(first.reasonCodes).toContain('url.download_malicious');
+  });
+});
+
+const urlResultSchemaOk = (download: unknown): boolean =>
+  urlDownloadResultSchema.safeParse(download).success;

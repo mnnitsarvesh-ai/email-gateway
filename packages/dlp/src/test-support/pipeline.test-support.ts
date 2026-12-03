@@ -30,10 +30,12 @@ export function platformSettings(): DlpEffectiveSettings {
 export async function extractFixture(
   fixture: Pick<AttachmentFixture, 'bytes' | 'filenameExt' | 'declaredContentType'>,
   limits = { maxDepth: 3, maxEntries: 1000 },
+  options: { links?: boolean } = {},
 ): Promise<DlpExtraction> {
   const session = new ExtractionSession({
     declaredContentType: fixture.declaredContentType,
     filenameExt: fixture.filenameExt,
+    ...(options.links ? { links: true } : {}),
   });
   const { detected, walk } = await testWalk(fixture.bytes, session.visitor, limits);
   return session.finish(fixture.bytes, detected, walk);

@@ -16,6 +16,8 @@ export interface ExtractHint {
   declaredContentType: string | null;
   /** The extension of the attachment's filename (lower case, no dot), never the name. */
   filenameExt: string | null;
+  /** Step ATP-3 SA6: also collect the links (the url engine's document extractor only). */
+  links?: boolean;
 }
 
 /**

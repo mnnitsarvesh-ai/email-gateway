@@ -144,6 +144,8 @@ export const EXPLORER_URL_SHAPE = {
   messageId: searchValue('messageId'),
   senderDomain: searchValue('senderDomain'),
   recipientDomain: searchValue('recipientDomain'),
+  url: searchValue('url'),
+  urlDomain: searchValue('urlDomain'),
   sort: z.enum(MESSAGE_SORTS).default('-receivedAt').catch('-receivedAt'),
   view: z.uuid().optional().catch(undefined),
 };
@@ -187,6 +189,8 @@ export const SEARCH_PARAMETER: Readonly<Record<SearchFieldId, string>> = {
   messageId: 'internetMessageId',
   senderDomain: 'senderDomain',
   recipientDomain: 'recipientDomain',
+  url: 'url',
+  urlDomain: 'urlDomain',
 };
 
 export type MessageListFilters = Omit<
@@ -256,6 +260,8 @@ export const CLEARED_EXPLORER_FILTERS: ExplorerPatch = {
   messageId: undefined,
   senderDomain: undefined,
   recipientDomain: undefined,
+  url: undefined,
+  urlDomain: undefined,
 };
 
 /**

@@ -65,6 +65,10 @@ export function walkSummaryOf(inspection: InspectionResult): WalkSummary {
   };
 }
 
+/** Links per extraction and their length (step ATP-3 SA6). */
+export const DLP_MAX_LINKS = 200;
+export const DLP_MAX_LINK_CHARS = 2_048;
+
 /** Segments per attachment (D4: ≤ 200). */
 export const DLP_MAX_SEGMENTS = 200;
 /** Table header cells kept (D4: ≤ 64). */
@@ -92,6 +96,8 @@ export function extractionSchema(maxTextChars: number) {
       reasons: z.array(z.enum(DLP_NOT_EXTRACTED_REASONS)).max(DLP_NOT_EXTRACTED_REASONS.length),
       segments: z.array(segmentSchema).max(DLP_MAX_SEGMENTS),
       entriesVisited: z.number().int().min(0).max(1_000_000),
+      // Step ATP-3 SA6: only with `hint.links` (the url engine's document extractor).
+      links: z.array(z.string().min(1).max(DLP_MAX_LINK_CHARS)).max(DLP_MAX_LINKS).optional(),
     })
     .refine((e) => e.segments.reduce((sum, s) => sum + s.text.length, 0) <= maxTextChars, {
       message: 'More text than the per-attachment limit',

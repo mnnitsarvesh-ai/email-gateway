@@ -1,8 +1,9 @@
 /**
  * The accumulator every static analyzer writes into (step 4.6 X4), and the bounded result the
- * analyzer child returns over IPC. Child-side module: imports nothing but node built-ins and
- * relative files (enforced by a unit test), so the analyzer child loads only code of this
- * directory under Node's permission model.
+ * analyzer returns. Shared by the sandbox's analyzer child and the email-worker's attachment
+ * inspector child (`@email-gateway/static-analysis`, step ATP-3 SA1): imports nothing but node
+ * built-ins and relative files (enforced by a unit test), so a child under Node's permission
+ * model loads only code of this package.
  *
  * Only codes, counts, short facts, host names / canonical IPs of indicators and tokens of the
  * analyzers' own fixed dictionaries (matched import names, keywords) leave the child — never
@@ -67,6 +68,33 @@ export const ANALYSIS_BOUNDS = Object.freeze({
   textBytes: 16 * 1024 * 1024,
 });
 
+/** The bounds a caller may tighten per analysis (step ATP-3 SA1; defaults = `ANALYSIS_BOUNDS`). */
+export type AnalysisBounds = Pick<
+  typeof ANALYSIS_BOUNDS,
+  'inflateTotalBytes' | 'inflateEntryBytes' | 'textBytes'
+>;
+
+/** Options of `analyzeSample` (step ATP-3 SA1). */
+export interface AnalyzeOptions {
+  /** Tighter inflate/text bounds; omitted fields keep the `ANALYSIS_BOUNDS` defaults. */
+  bounds?: Partial<AnalysisBounds>;
+}
+
+/** Effective bounds: positive integers of `bounds`, else the defaults (never above them). */
+export function resolveBounds(bounds?: Partial<AnalysisBounds>): AnalysisBounds {
+  const pick = (key: keyof AnalysisBounds): number => {
+    const value = bounds?.[key];
+    return typeof value === 'number' && Number.isInteger(value) && value > 0
+      ? Math.min(value, ANALYSIS_BOUNDS[key])
+      : ANALYSIS_BOUNDS[key];
+  };
+  return Object.freeze({
+    inflateTotalBytes: pick('inflateTotalBytes'),
+    inflateEntryBytes: pick('inflateEntryBytes'),
+    textBytes: pick('textBytes'),
+  });
+}
+
 export type FactValue = number | string | boolean;
 
 export interface AnalysisResult {
@@ -99,8 +127,15 @@ export class Analysis {
   ipTotal = 0;
   format = 'generic';
   supported = false;
-  /** Inflate output consumed so far (bounded by `ANALYSIS_BOUNDS.inflateTotalBytes`). */
+  /** Inflate output consumed so far (bounded by `bounds.inflateTotalBytes`). */
   inflated = 0;
+
+  constructor(readonly bounds: AnalysisBounds = resolveBounds()) {}
+
+  /** Bounded latin1 view of the sample for the regex-based analyzers (`bounds.textBytes`). */
+  text(bytes: Buffer): string {
+    return latin1(bytes, this.bounds.textBytes);
+  }
 
   add(code: StaticFindingCode, count = 1): void {
     if (count <= 0) return;
@@ -140,7 +175,7 @@ export class Analysis {
 
   /** Reserves `bytes` of the inflate budget; false when it would be exceeded. */
   reserveInflate(bytes: number): boolean {
-    if (this.inflated + bytes > ANALYSIS_BOUNDS.inflateTotalBytes) return false;
+    if (this.inflated + bytes > this.bounds.inflateTotalBytes) return false;
     this.inflated += bytes;
     return true;
   }

@@ -1,6 +1,8 @@
 /**
- * The reason codes of the verdict map `url-map/2` (docs/plan/steps/11-url-protection.md U10;
- * step ATP-1 docs/plan/steps/39-atp-threat-intelligence.md TI6 adds M6, S10 and R-TI),
+ * The reason codes of the verdict map `url-map/3` (docs/plan/steps/11-url-protection.md U10;
+ * step ATP-1 docs/plan/steps/39-atp-threat-intelligence.md TI6 adds M6, S10 and R-TI; step ATP-3
+ * docs/plan/steps/43-atp-static-analysis-depth.md SA7–SA10, SA12 adds M7, S11, S12, U4, the
+ * heuristic/document/download R codes and the HTML-structure engine codes),
  * in table order (M1 … C1; S1 lookalike codes, then mixed script, then the tenant TLD swap), then
  * the engine-level codes and U5's informational `url.invalid` — the same order as
  * security-contracts `URL_REASON_CODES`. `@email-gateway/security-contracts`
@@ -8,7 +10,7 @@
  * Also the label set of `scan_url_findings_total{code}`.
  */
 
-export const URL_MAP_VERSION = 'url-map/2';
+export const URL_MAP_VERSION = 'url-map/3';
 
 export type UrlVerdict = 'clean' | 'unknown' | 'suspicious' | 'malicious';
 export const URL_VERDICT_SEVERITY: Readonly<Record<UrlVerdict, number>> = {
@@ -34,6 +36,8 @@ export const URL_CODE_EFFECTS = {
   'url.dynamic_phishing': 'malicious',
   // M6 (url-map/2): tenant indicator, severity high/critical
   'url.tenant_indicator_malicious': 'malicious',
+  // M7 (url-map/3, ATP-3 SA10): the downloaded file is malicious
+  'url.download_malicious': 'malicious',
   // S1
   'url.lookalike_homoglyph': 'suspicious',
   'url.lookalike_edit_distance': 'suspicious',
@@ -69,6 +73,13 @@ export const URL_CODE_EFFECTS = {
   'url.dynamic_cross_origin_form': 'suspicious',
   // S10 (url-map/2): tenant indicator, severity low/medium
   'url.tenant_indicator_suspicious': 'suspicious',
+  // S11 (url-map/3, ATP-3 SA7/SA8): high-risk TLD, link to an executable, combined heuristics
+  'url.tld_high_risk': 'suspicious',
+  'url.path_executable_file': 'suspicious',
+  'url.heuristics_combined': 'suspicious',
+  // S12 (url-map/3, ATP-3 SA10): suspicious or executable download
+  'url.download_suspicious': 'suspicious',
+  'url.download_executable': 'suspicious',
   // U1
   'url.fetch_timeout': 'unknown',
   'url.fetch_dns_error': 'unknown',
@@ -82,6 +93,8 @@ export const URL_CODE_EFFECTS = {
   'url.reputation_unavailable': 'unknown',
   // U3
   'url.dynamic_failed': 'unknown',
+  // U4 (url-map/3, ATP-3 SA10): the download could not be scanned (never clean by error)
+  'url.download_not_scanned': 'unknown',
   // R (informational)
   'url.shortened': 'none',
   'url.redirected': 'none',
@@ -98,6 +111,14 @@ export const URL_CODE_EFFECTS = {
   'url.intel_low_confidence': 'none',
   // R-QR (ATP-2 QR8, additive): the URL was decoded from a QR code.
   'url.from_qr': 'none',
+  // R (url-map/3, ATP-3 SA6–SA10)
+  'url.tld_elevated_risk': 'none',
+  'url.path_credential_keywords': 'none',
+  'url.query_redirect_param': 'none',
+  'url.query_recipient_address': 'none',
+  'url.encoded_payload': 'none',
+  'url.from_document': 'none',
+  'url.download_incomplete': 'none',
   // C1
   'clean.no_findings': 'clean',
   // Engine level (U0, E1, message codes)
@@ -113,6 +134,14 @@ export const URL_CODE_EFFECTS = {
   // skip); a QR-sourced URL ended suspicious/malicious (the URL's own codes already raise it).
   'qr.decode_incomplete': 'unknown',
   'qr.url_threat': 'none',
+  // ATP-3 SA9 (url-map/3): HTML-body structure; a password form in a body raises suspicious.
+  'html.password_form': 'suspicious',
+  'html.external_form': 'none',
+  'html.hidden_text': 'none',
+  'html.image_only': 'none',
+  'html.script': 'none',
+  // ATP-3 SA6: a document's URL extraction was not complete (coverage, informational).
+  'url.document_incomplete': 'none',
 } as const satisfies Record<string, UrlVerdict | 'none'>;
 
 export type UrlReasonCode = keyof typeof URL_CODE_EFFECTS;

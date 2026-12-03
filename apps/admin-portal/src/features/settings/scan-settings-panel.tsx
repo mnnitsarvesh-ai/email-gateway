@@ -126,7 +126,15 @@ export function EngineSummary({ view }: { view: EngineView }) {
         <div key={def.path} className="contents">
           <dt className="text-muted-foreground">{def.label}</dt>
           <dd className="flex flex-wrap items-center gap-2 break-words">
-            <span>{formatSetting(def, getPath(view.effective, def.path))}</span>
+            <span>
+              {formatSetting(
+                def,
+                // A TLD override has no effective value of its own (the tiers are shown below).
+                def.field.kind === 'tlds'
+                  ? (getPath(view.override, def.path) ?? [])
+                  : getPath(view.effective, def.path),
+              )}
+            </span>
             {getPath(view.override, def.path) !== undefined ? (
               <ToneBadge tone="purple">Override</ToneBadge>
             ) : null}
@@ -134,6 +142,45 @@ export function EngineSummary({ view }: { view: EngineView }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * Step ATP-3 SA7: the platform suspicious-TLD list (read-only, by tier) and the tiers that apply
+ * to the organization after its own additions and removals.
+ */
+export function SuspiciousTlds({ view }: { view: Extract<EngineView, { engine: 'url' }> }) {
+  const list = view.platform.tldList;
+  const effective = view.effective.suspiciousTlds;
+  const items: { label: string; values: readonly string[] }[] = [
+    { label: 'Platform high risk (suspicious)', values: list.high },
+    { label: 'Platform elevated risk (informational unless combined)', values: list.elevated },
+    { label: 'Applied to your organization: high risk', values: effective.high },
+    { label: 'Applied to your organization: elevated risk', values: effective.elevated },
+  ];
+  return (
+    <section
+      aria-label="Suspicious TLDs"
+      className="grid gap-1.5 rounded-md border p-3 text-sm"
+      data-testid="suspicious-tlds"
+    >
+      <h3 className="font-semibold">Suspicious TLDs</h3>
+      <p className="text-xs text-muted-foreground">
+        Platform list {list.version} (read-only). Links to hosts under a high-risk suffix are
+        suspicious; an elevated-risk suffix counts only together with another URL heuristic. Add or
+        remove suffixes for your organization with the two settings below.
+      </p>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-[minmax(12rem,auto)_1fr]">
+        {items.map((item) => (
+          <div key={item.label} className="contents">
+            <dt className="text-muted-foreground">{item.label}</dt>
+            <dd className="font-mono text-xs break-words">
+              {item.values.length > 0 ? item.values.join(', ') : 'None'}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -177,6 +224,7 @@ function EngineCard({
       }
     >
       <Violations view={view} />
+      {view.engine === 'url' ? <SuspiciousTlds view={view} /> : null}
       {editing ? (
         <EngineForm view={view} onDone={() => setEditing(false)} onConflict={onConflict} />
       ) : (
@@ -404,7 +452,7 @@ function EngineFieldRow({
         className="w-44"
       />
     );
-  } else if (f.kind === 'domains') {
+  } else if (f.kind === 'domains' || f.kind === 'tlds') {
     control = (
       <Textarea
         id={id}

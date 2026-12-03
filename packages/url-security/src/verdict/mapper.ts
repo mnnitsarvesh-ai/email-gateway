@@ -14,7 +14,9 @@ import {
 } from './codes';
 
 /**
- * The verdict map `url-map/2` (U10; step ATP-1 TI6, ADR-0109), pure, shared by the URL engine
+ * The verdict map `url-map/3` (U10; step ATP-1 TI6, ADR-0109; step ATP-3 SA12, ADR-0114: the
+ * heuristic flags of SA7/SA8 arrive as extraction flags, the download codes of SA10 through
+ * `download`), pure, shared by the URL engine
  * (scan time) and the click-service (click time, with M5/S9/U3). Every applicable rule adds its
  * code; the verdict is the most severe (`malicious > suspicious > unknown > clean`); `clean` only
  * by C1. Tenant `allowedDomains` suppresses lookalike, new-domain, structure and landing rules
@@ -59,6 +61,12 @@ export interface UrlMapInput {
       'status' | 'error' | 'blockedReason' | 'hops' | 'finalUrl' | 'landing'
     > | null;
   };
+  /**
+   * The codes of the URL's scanned download (`url.download_*`, ATP-3 SA10; other codes are
+   * ignored): at scan time from the download scanner, at click time the stored reason codes of
+   * the latest scan result. Null/absent when nothing was downloaded.
+   */
+  download?: { codes: readonly string[] } | null;
   /** Click time only: the latest dynamic inspection of the URL. */
   dynamic?: { status: 'completed' | 'failed'; signals: DynamicSignals | null } | null;
   tenant: { allowedDomains: readonly string[]; blockedDomains: readonly string[] };
@@ -96,6 +104,16 @@ const ALLOWLIST_SUPPRESSED = new Set<UrlReasonCode>([
   'url.credential_form_cross_origin',
   'url.dynamic_download',
   'url.dynamic_cross_origin_form',
+  // url-map/3 (ATP-3 SA7/SA8): TLD and path/query heuristics. Download findings (SA10) are
+  // content-based and stay, like feed answers.
+  'url.tld_high_risk',
+  'url.tld_elevated_risk',
+  'url.path_executable_file',
+  'url.path_credential_keywords',
+  'url.query_redirect_param',
+  'url.query_recipient_address',
+  'url.encoded_payload',
+  'url.heuristics_combined',
 ]);
 
 const FETCH_ERROR_CODES: Readonly<Record<string, UrlReasonCode>> = {
@@ -124,6 +142,26 @@ const R_FLAGS: readonly UrlReasonCode[] = [
   'url.in_attachment',
   'url.charset_guess',
   'url.from_qr',
+  'url.from_document',
+];
+/** Heuristic flags of SA7/SA8 (computed by the url engine, stored in `message_urls.flags`). */
+const HEURISTIC_FLAGS: readonly UrlReasonCode[] = [
+  'url.tld_high_risk',
+  'url.tld_elevated_risk',
+  'url.path_executable_file',
+  'url.path_credential_keywords',
+  'url.query_redirect_param',
+  'url.query_recipient_address',
+  'url.encoded_payload',
+  'url.heuristics_combined',
+];
+/** Codes of a scanned download (SA10). */
+const DOWNLOAD_CODES: readonly UrlReasonCode[] = [
+  'url.download_malicious',
+  'url.download_suspicious',
+  'url.download_executable',
+  'url.download_incomplete',
+  'url.download_not_scanned',
 ];
 
 const isMaliciousCategory = (category: string | null): boolean =>
@@ -274,7 +312,12 @@ export function mapUrlVerdict(input: UrlMapInput): UrlMapResult {
   // S7 + R flags from extraction/normalization.
   for (const flag of input.flags) {
     if (!isUrlReasonCode(flag)) continue;
-    if (S7_FLAGS.includes(flag) || R_FLAGS.includes(flag)) codes.add(flag);
+    if (S7_FLAGS.includes(flag) || R_FLAGS.includes(flag) || HEURISTIC_FLAGS.includes(flag))
+      codes.add(flag);
+  }
+  // M7 / S12 / U4 / R: the scanned download (scan time).
+  for (const code of input.download?.codes ?? []) {
+    if (isUrlReasonCode(code) && DOWNLOAD_CODES.includes(code)) codes.add(code);
   }
   if (input.url.truncated) codes.add('url.too_long');
 

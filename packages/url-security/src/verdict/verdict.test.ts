@@ -107,13 +107,13 @@ const signals = (extra: Partial<DynamicSignals> = {}): DynamicSignals => ({
   ...extra,
 });
 
-describe('url-map/2 codes', () => {
+describe('url-map/3 codes', () => {
   it('lists the U10 table and engine codes once, in table order', () => {
-    expect(URL_MAP_VERSION).toBe('url-map/2');
+    expect(URL_MAP_VERSION).toBe('url-map/3');
     expect(new Set(URL_MAPPER_CODES).size).toBe(URL_MAPPER_CODES.length);
     expect(URL_MAPPER_CODES[0]).toBe('url.feed_malicious');
     expect(URL_MAPPER_CODES).toContain('clean.no_findings');
-    expect(URL_MAPPER_CODES.slice(-9, -2)).toEqual([
+    expect(URL_MAPPER_CODES.slice(-15, -8)).toEqual([
       'url.none',
       'url.content_incomplete',
       'url.script_scheme',
@@ -122,9 +122,18 @@ describe('url-map/2 codes', () => {
       'limit.url_count',
       'url.invalid',
     ]);
-    // ATP-2 QR8: additive engine-level codes after the url-map/2 list.
-    expect(URL_MAPPER_CODES.slice(-2)).toEqual(['qr.decode_incomplete', 'qr.url_threat']);
-    expect(URL_MAPPER_CODES).toHaveLength(66);
+    // ATP-2 QR8: additive engine-level codes after the url-map/2 list; then ATP-3 SA6/SA9.
+    expect(URL_MAPPER_CODES.slice(-8)).toEqual([
+      'qr.decode_incomplete',
+      'qr.url_threat',
+      'html.password_form',
+      'html.external_form',
+      'html.hidden_text',
+      'html.image_only',
+      'html.script',
+      'url.document_incomplete',
+    ]);
+    expect(URL_MAPPER_CODES).toHaveLength(86);
     for (const code of URL_MAPPER_CODES) expect(code).toMatch(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/);
   });
 
@@ -854,6 +863,121 @@ describe('aggregateUrlEngine with the QR codes (ATP-2 QR8)', () => {
       aggregateUrlEngine({ contentComplete: true, urls: [], messageCodes: { 'qr.url_threat': 0 } })
         .outcome,
     ).toBe('skipped');
+  });
+});
+
+describe('url-map/3 heuristic, document and download codes (ATP-3 SA7–SA10)', () => {
+  it('maps the heuristic flags: high TLD, executable path and combinations raise, the rest is R', () => {
+    expect(map({ flags: ['url.tld_high_risk'] })).toEqual({
+      verdict: 'suspicious',
+      reasonCodes: ['url.tld_high_risk'],
+    });
+    expect(map({ flags: ['url.path_executable_file'] }).verdict).toBe('suspicious');
+    expect(
+      map({
+        flags: ['url.heuristics_combined', 'url.path_credential_keywords', 'url.tld_elevated_risk'],
+      }),
+    ).toEqual({
+      verdict: 'suspicious',
+      reasonCodes: [
+        'url.heuristics_combined',
+        'url.path_credential_keywords',
+        'url.tld_elevated_risk',
+      ],
+    });
+    for (const info of [
+      'url.tld_elevated_risk',
+      'url.path_credential_keywords',
+      'url.query_redirect_param',
+      'url.query_recipient_address',
+      'url.encoded_payload',
+      'url.from_document',
+    ]) {
+      expect(map({ flags: [info] }), info).toEqual({
+        verdict: 'clean',
+        reasonCodes: [info, 'clean.no_findings'].sort((a, b) => compareCodes(a, b)),
+      });
+    }
+  });
+
+  it('suppresses the heuristics for an allow-listed domain, never the download codes', () => {
+    const tenant = { allowedDomains: ['site.test'], blockedDomains: [] };
+    expect(map({ tenant, flags: ['url.tld_high_risk', 'url.path_executable_file'] }).verdict).toBe(
+      'clean',
+    );
+    expect(map({ tenant, download: { codes: ['url.download_malicious'] } })).toEqual({
+      verdict: 'malicious',
+      reasonCodes: ['url.download_malicious', 'url.allowlisted'],
+    });
+  });
+
+  it('maps the download codes: M7 malicious, S12 suspicious, U4 unknown, incomplete R', () => {
+    expect(map({ download: { codes: ['url.download_malicious'] } }).verdict).toBe('malicious');
+    expect(map({ download: { codes: ['url.download_suspicious'] } }).verdict).toBe('suspicious');
+    expect(map({ download: { codes: ['url.download_executable'] } }).verdict).toBe('suspicious');
+    expect(map({ download: { codes: ['url.download_not_scanned'] } })).toEqual({
+      verdict: 'unknown',
+      reasonCodes: ['url.download_not_scanned'],
+    });
+    expect(map({ download: { codes: ['url.download_incomplete'] } })).toEqual({
+      verdict: 'clean',
+      reasonCodes: ['clean.no_findings', 'url.download_incomplete'],
+    });
+    // Only download codes are taken from `download`.
+    expect(map({ download: { codes: ['url.feed_malicious', 'bogus'] } }).verdict).toBe('clean');
+    expect(map({ download: null }).verdict).toBe('clean');
+  });
+});
+
+describe('aggregateUrlEngine with the HTML-structure and document codes (ATP-3 SA6, SA9)', () => {
+  const cleanUrl = { seq: 0, verdict: 'clean' as const, reasonCodes: ['clean.no_findings'] };
+
+  it('raises suspicious on a body password form, even without URLs', () => {
+    expect(
+      aggregateUrlEngine({
+        contentComplete: true,
+        urls: [],
+        messageCodes: { 'html.password_form': 1 },
+      }),
+    ).toMatchObject({ outcome: 'suspicious', reasonCodes: ['html.password_form'] });
+    expect(
+      aggregateUrlEngine({
+        contentComplete: true,
+        urls: [cleanUrl],
+        messageCodes: { 'html.password_form': 1, 'html.external_form': 1 },
+      }),
+    ).toMatchObject({
+      outcome: 'suspicious',
+      reasonCodes: ['html.password_form', 'html.external_form'],
+    });
+  });
+
+  it('adds the informational codes to a decided round without raising, never blocking U0', () => {
+    const result = aggregateUrlEngine({
+      contentComplete: true,
+      urls: [cleanUrl],
+      messageCodes: {
+        'html.hidden_text': 1,
+        'html.image_only': 1,
+        'html.script': 2,
+        'url.document_incomplete': 1,
+      },
+    });
+    expect(result.outcome).toBe('clean');
+    expect(result.reasonCodes).toEqual([
+      'clean.no_findings',
+      'html.hidden_text',
+      'html.image_only',
+      'html.script',
+      'url.document_incomplete',
+    ]);
+    expect(
+      aggregateUrlEngine({
+        contentComplete: true,
+        urls: [],
+        messageCodes: { 'html.script': 1, 'url.document_incomplete': 1 },
+      }),
+    ).toEqual({ outcome: 'skipped', reasonCodes: ['url.none'], signals: [] });
   });
 });
 

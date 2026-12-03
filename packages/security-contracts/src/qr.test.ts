@@ -95,8 +95,8 @@ describe('QR vocabularies (ATP-2 §3.2)', () => {
     expect(QR_DECODER_VERSION.length).toBeLessThanOrEqual(48);
   });
 
-  it('adds the qr source and the QR8 codes additively to url-map/2', () => {
-    expect(URL_MAPPING_VERSION).toBe('url-map/2');
+  it('adds the qr source and the QR8 codes (additive in url-map/2; url-map/3 since ATP-3)', () => {
+    expect(URL_MAPPING_VERSION).toBe('url-map/3');
     expect(URL_SOURCES).toContain('qr');
     expect(URL_INFORMATIONAL_CODES).toContain('url.from_qr');
     expect(URL_ENGINE_LEVEL_CODES).toContain('qr.decode_incomplete');

@@ -75,6 +75,7 @@ export function toAttachmentItem(
       yara: view.yara,
       archive: view.archive,
       knownHash: view.knownHash,
+      staticAnalysis: view.staticAnalysis ?? null,
     };
   }
   return {

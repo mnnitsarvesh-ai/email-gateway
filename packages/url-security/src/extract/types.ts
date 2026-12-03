@@ -1,10 +1,14 @@
+import type { HtmlStructure } from './html-structure';
+
 /** Extraction types (docs/plan/steps/11-url-protection.md U4). */
 
 /**
  * Version of the extractor. `url-extract/2` (step ATP-2 QR7): source `qr` (URLs decoded from QR
  * codes, flag `url.from_qr`) and `url.in_attachment` only for URLs seen in an attachment part.
+ * `url-extract/3` (step ATP-3 SA6, SA9): source `document` (text and links of PDF/Office
+ * attachments, flag `url.from_document`) and the HTML-body structure counts.
  */
-export const EXTRACTOR_VERSION = 'url-extract/2';
+export const EXTRACTOR_VERSION = 'url-extract/3';
 
 /** Where an occurrence was found; also the `source` label of `scan_url_extracted_total`. */
 export const URL_SOURCES = [
@@ -16,6 +20,7 @@ export const URL_SOURCES = [
   'srcset',
   'attachment',
   'qr',
+  'document',
 ] as const;
 export type UrlSource = (typeof URL_SOURCES)[number];
 
@@ -26,7 +31,8 @@ export type ExtractionFlag =
   | 'url.text_mismatch'
   | 'url.in_attachment'
   | 'url.charset_guess'
-  | 'url.from_qr';
+  | 'url.from_qr'
+  | 'url.from_document';
 
 /** Message-level codes (counted per message, no URL rows). */
 export const MESSAGE_CODES = [
@@ -49,7 +55,7 @@ export interface UrlOccurrence {
   raw: string;
   /** The absolute candidate after base resolution and `www.` → `http://` (input of U5). */
   candidate: string;
-  source: Exclude<UrlSource, 'attachment' | 'qr'>;
+  source: Exclude<UrlSource, 'attachment' | 'qr' | 'document'>;
   /** Element and attribute (HTML only). */
   element: string | null;
   attribute: string | null;
@@ -75,6 +81,8 @@ export interface PartExtraction {
   messageCodes: Partial<Record<MessageCode, number>>;
   /** More than `maxOccurrences` candidates in this part. */
   limitHit: boolean;
+  /** Step ATP-3 SA9: structure counts (HTML body parts only, when requested). */
+  htmlStructure?: HtmlStructure;
 }
 
 export const DEFAULT_EXTRACTION_LIMITS: ExtractionLimits = { maxOccurrences: 5000 };

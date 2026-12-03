@@ -454,6 +454,23 @@ function buildAttachments(id: string, count: number, verdict: string, random: Se
           : null,
         archive: null,
         knownHash: malicious ? { severity: 'high', family: null } : null,
+        // Step ATP-3: in-round static analysis findings (codes and confidences only).
+        staticAnalysis: malicious
+          ? {
+              v: 1,
+              analyzerVersion: 'sandbox-static/1',
+              partial: false,
+              findings: [
+                {
+                  code: 'static.pe_injection_imports',
+                  confidence: 'high',
+                  count: 1,
+                  scope: 'attachment',
+                },
+                { code: 'static.pe_packed', confidence: 'medium', count: 1, scope: 'attachment' },
+              ],
+            }
+          : null,
         round: 0,
       },
     };
@@ -479,6 +496,7 @@ function buildUrls(count: number, verdict: string, random: SeededRandom) {
         verdict: bad ? 'malicious' : 'clean',
         reasonCodes: bad ? ['phishing.lookalike'] : ['clean.no_findings'],
         rewritten: true,
+        download: null,
       },
       rewrite: { status: 'rewritten', skipReason: null, round: 0 },
       clicks: bad

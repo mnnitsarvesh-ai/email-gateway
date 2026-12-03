@@ -1,7 +1,9 @@
 import type { Counter, Gauge, Histogram, MetricsService } from '@email-gateway/common';
 import {
   ATTACHMENT_REASON_CODES,
+  ATTACHMENT_STATIC_CODES,
   ATTACHMENT_VERDICTS,
+  type StaticConfidence,
   type AttachmentReasonCode,
   type AttachmentVerdict,
 } from '@email-gateway/security-contracts';
@@ -33,6 +35,9 @@ export type DetectionSource = 'clamav' | 'yara' | 'known_hash';
 export type DetectionSeverity = 'high' | 'medium' | 'low' | 'signature';
 export type ClamavResult = 'ok' | 'found' | 'error' | 'timeout' | 'size_limit';
 export type SignatureComponent = 'clamav_db' | 'clamav_engine' | 'yara_bundle';
+/** Step ATP-3 SA4/SA5 label values. */
+export type StaticPartialLabel = 'bytes' | 'entries' | 'time';
+export type FirstSeenResult = 'first_seen' | 'seen' | 'error' | 'skipped';
 
 const STAGE_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60];
 const CLAMAV_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60];
@@ -57,6 +62,9 @@ export class AttachmentMetrics {
   readonly sandboxSubmissions: Counter<'verdict'>;
   readonly rescanMessages: Counter<'result' | 'trigger'>;
   readonly inconsistentReads: Counter<'read'>;
+  readonly staticFindings: Counter<'code' | 'confidence'>;
+  readonly staticPartial: Counter<'reason'>;
+  readonly firstSeenResults: Counter<'result'>;
   private readonly signatureVersions = new Map<SignatureComponent, string>();
 
   /** One instance per registry (the engine, the watcher and the runner share it). */
@@ -156,6 +164,26 @@ export class AttachmentMetrics {
       'Writer reads of the attachment engine whose rows did not belong to the request (retried), by read (parse, attachments, known_hashes)',
       ['read'],
     );
+    this.staticFindings = registry.counter(
+      'scan_attachment_static_findings_total',
+      'In-round static analysis findings of mapped attachments (step ATP-3 SA3), by code and confidence (high, medium, low)',
+      ['code', 'confidence'],
+    );
+    this.staticPartial = registry.counter(
+      'scan_attachment_static_partial_total',
+      'Attachments whose static analysis was partial (SA4), by budget reason (bytes, entries, time)',
+      ['reason'],
+    );
+    this.firstSeenResults = registry.counter(
+      'scan_attachment_first_seen_total',
+      'First-seen hash answers (SA5), by result: first_seen and seen per asked attachment, error and skipped per message',
+      ['result'],
+    );
+    for (const reason of ['bytes', 'entries', 'time'] as const)
+      this.staticPartial.inc({ reason }, 0);
+    for (const result of ['first_seen', 'seen', 'error', 'skipped'] as const) {
+      this.firstSeenResults.inc({ result }, 0);
+    }
     // Zero series so the alert rules see them before the first event.
     for (const reason of ['cpu', 'memory', 'wall', 'crash'] as const) {
       this.inspectorKills.inc({ reason }, 0);
@@ -215,6 +243,21 @@ export class AttachmentMetrics {
 
   sandbox(verdict: 'suspicious' | 'unknown'): void {
     this.sandboxSubmissions.inc({ verdict });
+  }
+
+  /** One static finding of a mapped attachment (bounded labels: the contract codes only). */
+  staticFinding(code: string, confidence: StaticConfidence): void {
+    if ((ATTACHMENT_STATIC_CODES as readonly string[]).includes(code)) {
+      this.staticFindings.inc({ code, confidence });
+    }
+  }
+
+  staticPartialReason(reason: StaticPartialLabel): void {
+    this.staticPartial.inc({ reason });
+  }
+
+  firstSeen(result: FirstSeenResult, count = 1): void {
+    if (count > 0) this.firstSeenResults.inc({ result }, count);
   }
 }
 

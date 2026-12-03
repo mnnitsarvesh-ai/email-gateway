@@ -351,9 +351,11 @@ export class MessageDataRepository {
     }));
     assertEcho(read, rows, {
       organizationId: scope.organizationId,
-      // Delivery and quarantine states are exact enum values; a recipient domain is compared
-      // under the column collation (the nonce binds the rows to this statement).
-      ...(input.driver !== 'recipientDomain' && { driverKey: input.key }),
+      // Delivery and quarantine states are exact enum values and a URL hash is lower-case hex; a
+      // recipient or URL domain is compared under the column collation (the nonce binds the
+      // rows to this statement).
+      ...(input.driver !== 'recipientDomain' &&
+        input.driver !== 'urlDomain' && { driverKey: input.key }),
     });
     this.assertInRange(read, rows, input.range);
     return rows.map((r) => ({ receivedAt: r.receivedAt, id: r.id }));

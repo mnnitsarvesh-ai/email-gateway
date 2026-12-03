@@ -15,6 +15,11 @@ export interface PdfOptions {
   imageOnly?: boolean;
   /** Encrypt with this user password (RC4 40-bit, R2). */
   userPassword?: string;
+  /**
+   * Step ATP-3 SA6: link annotations (`/Subtype /Link` with a `/URI` action) on the first page,
+   * one per URI. Not combinable with `userPassword`.
+   */
+  links?: readonly string[];
 }
 
 const escapeString = (text: string): string =>
@@ -79,6 +84,14 @@ const objectKey = (security: Security, num: number): Buffer => {
 /** Builds a PDF with one page per entry of `pages` (each a list of text lines). */
 export function buildPdf(pages: readonly (readonly string[])[], options: PdfOptions = {}): Buffer {
   const security = options.userPassword ? standardSecurity(options.userPassword) : null;
+  if (security && options.links?.length) throw new Error('links are not written encrypted');
+  const links = options.links ?? [];
+  // Link annotations follow the page/content objects.
+  const annotationObject = (k: number) => 5 + pages.length * 2 + k;
+  const annots =
+    links.length > 0
+      ? ` /Annots [${links.map((_, k) => `${annotationObject(k)} 0 R`).join(' ')}]`
+      : '';
   const objects: Buffer[] = [];
   const pageCount = pages.length;
   // Object numbers: 1 catalog, 2 pages, 3 font, 4 image; then per page: page, content.
@@ -110,7 +123,7 @@ export function buildPdf(pages: readonly (readonly string[])[], options: PdfOpti
   );
   pages.forEach((lines, i) => {
     objects[pageObject(i)] = Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObject(i)} 0 R /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R >> >> >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObject(i)} 0 R /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R >> >>${i === 0 ? annots : ''} >>`,
       'latin1',
     );
     const content = options.imageOnly
@@ -124,6 +137,12 @@ export function buildPdf(pages: readonly (readonly string[])[], options: PdfOpti
           'ET',
         ].join('\n');
     objects[contentObject(i)] = stream(contentObject(i), Buffer.from(content, 'latin1'));
+  });
+  links.forEach((uri, k) => {
+    objects[annotationObject(k)] = Buffer.from(
+      `<< /Type /Annot /Subtype /Link /Rect [72 ${700 - k * 20} 300 ${712 - k * 20}] /Border [0 0 0] /A << /Type /Action /S /URI /URI (${escapeString(uri)}) >> >>`,
+      'latin1',
+    );
   });
   let encryptRef = '';
   if (security) {

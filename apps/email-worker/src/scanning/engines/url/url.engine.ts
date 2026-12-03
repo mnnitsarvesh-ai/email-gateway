@@ -4,9 +4,12 @@ import { assertMetadataOnly, uuidv7 } from '@email-gateway/common';
 import type { Logger } from '@email-gateway/logger';
 import {
   disabledQrEvidence,
+  type HtmlStructureEvidence,
   normalizedEngineResultSchema,
   QR_DECODER_VERSION,
   type QrEvidence,
+  type UrlDocumentsEvidence,
+  type UrlDownloadsEvidence,
   type UrlEffectiveSettings,
   URL_MAPPING_VERSION,
 } from '@email-gateway/security-contracts';
@@ -41,7 +44,10 @@ import {
   checkRewriteEligibility,
   chainHosts,
   decodeText,
+  type DownloadOption,
   type HostAddresses,
+  htmlStructureCodes,
+  urlHeuristicFlags,
 } from '@email-gateway/url-security';
 import { errorFields } from '../../../mime-ingestion/error-fields';
 import {
@@ -60,6 +66,21 @@ import {
 import type { IntelMetrics } from '../../intel/intel-lookup';
 import type { PartSource } from '../../parts/part-reader';
 import { QrScanAborted, QrScanFailure, type QrScanner, type QrScanResult } from './qr/qr-scanner';
+import {
+  disabledDocumentsEvidence,
+  DocumentPartFailure,
+  DocumentScanAborted,
+  type DocumentScanResult,
+  type DocumentUrlScanner,
+} from './depth/document-scanner';
+import {
+  type ContentScan,
+  disabledDownloadsEvidence,
+  type DownloadOutcome,
+  downloadOutcome,
+  type DownloadScanner,
+  notScannedOutcome,
+} from './depth/download-scanner';
 import type { UrlMetrics } from './url-metrics';
 import {
   answersByItem,
@@ -135,7 +156,12 @@ export interface UrlEngineOptions {
   parts: PartSource;
   reputation: ReputationService;
   /** The engine's guarded fetcher (component `engine`). */
-  fetcher: { fetchChain(input: string, options?: { signal?: AbortSignal }): Promise<FetchResult> };
+  fetcher: {
+    fetchChain(
+      input: string,
+      options?: { signal?: AbortSignal; download?: DownloadOption },
+    ): Promise<FetchResult>;
+  };
   /**
    * Addresses of domain hosts for IP reputation (HostAddressResolver over the restricted
    * resolver; public answers only). URL hosts before the first lookup, chain hosts after the
@@ -172,9 +198,21 @@ export interface UrlEngineOptions {
    * when QR_DECODE_ENABLED=false (evidence `enabled: false`, no code).
    */
   qr: QrScanner | null;
+  /**
+   * Step ATP-3 SA7/SA8: append the TLD and path/query heuristic flags to every URL
+   * (URL_HEURISTICS_ENABLED; default off for fakes, on in production wiring).
+   */
+  heuristics?: boolean;
+  /** Step ATP-3 SA6: URLs from PDF/Office attachments; null/absent when switched off. */
+  documents?: DocumentUrlScanner | null;
+  /** Step ATP-3 SA10: download scanning; null/absent when switched off. */
+  downloads?: DownloadScanner | null;
   logger: Logger;
   now?: () => Date;
 }
+
+/** Recipients compared by `url.query_recipient_address` (SA8). */
+const MAX_HEURISTIC_RECIPIENTS = 50;
 
 /** Engine-level failure codes that are not retryable (U10 "Failures"). */
 const NOT_RETRYABLE = new Set([
@@ -248,17 +286,55 @@ export class UrlEngine implements ScanEngineAdapter {
     return this.options.cache;
   }
 
-  /** Starts the QR decoder pool (step ATP-2 QR3) before the consumer. */
+  /**
+   * Starts the QR decoder pool (step ATP-2 QR3) and, when switched on, the document extractor and
+   * download inspector pools (step ATP-3 SA6, SA10) before the consumer.
+   */
   async start(): Promise<void> {
     await this.options.qr?.start();
+    await this.options.documents?.start();
+    await this.options.downloads?.start();
   }
 
   async stop(): Promise<void> {
-    await this.options.qr?.stop();
+    await Promise.all([
+      this.options.qr?.stop(),
+      this.options.documents?.stop(),
+      this.options.downloads?.stop(),
+    ]);
   }
 
   healthChecks(): EngineHealthCheck[] {
-    const { probes, qr } = this.options;
+    const { probes, qr, documents, downloads } = this.options;
+    const depthChecks: EngineHealthCheck[] = [];
+    if (documents) {
+      depthChecks.push({
+        name: 'url-document-extractor',
+        check: () => {
+          const pool = documents.extractor;
+          if (pool.readyCount < 1) {
+            return Promise.reject(new Error('no url document extractor child is ready'));
+          }
+          return Promise.resolve({
+            ready: pool.readyCount,
+            rlimits: pool.rlimitMode,
+            permissionModel: pool.permissionModel,
+          });
+        },
+      });
+    }
+    if (downloads) {
+      depthChecks.push({
+        name: 'url-download-inspector',
+        check: () => {
+          const pool = downloads.inspector;
+          if (pool.readyCount < 1) {
+            return Promise.reject(new Error('no url download inspector child is ready'));
+          }
+          return Promise.resolve({ ready: pool.readyCount, rlimits: pool.rlimitMode });
+        },
+      });
+    }
     const qrChecks: EngineHealthCheck[] = qr
       ? [
           {
@@ -292,6 +368,7 @@ export class UrlEngine implements ScanEngineAdapter {
         },
       },
       ...qrChecks,
+      ...depthChecks,
     ];
   }
 
@@ -435,6 +512,11 @@ export class UrlEngine implements ScanEngineAdapter {
     if (qr) parts.push(...qr.parts);
     this.checkAborted(signal);
 
+    // 2c. URLs from PDF/Office attachments (step ATP-3 SA6): `document` parts.
+    const documents = await this.scanDocuments(ctx, attachments, signal);
+    if (documents) parts.push(...documents.parts);
+    this.checkAborted(signal);
+
     // 3. Extraction and normalization (U4, U5); synchronous and bounded by the part sizes, so
     // its duration is checked after the run (extract_timeout, retryable).
     const extractStarted = performance.now();
@@ -449,7 +531,25 @@ export class UrlEngine implements ScanEngineAdapter {
     for (const [source, count] of Object.entries(extraction.sourceCounts)) {
       metrics.extractedFrom(source, count ?? 0);
     }
+    // Step ATP-3 SA7/SA8: heuristic flags appended to the URL's extraction flags (so they are
+    // stored in message_urls.flags and re-mapped at click time).
+    if (options.heuristics) {
+      const context = {
+        tlds: settings.suspiciousTlds ?? { high: [], elevated: [] },
+        recipients: ctx.envelope.recipients.slice(0, MAX_HEURISTIC_RECIPIENTS),
+      };
+      for (const url of extraction.urls) {
+        const extra = urlHeuristicFlags(url.url, context);
+        if (extra.length > 0) url.flags = [...new Set([...url.flags, ...extra])].sort();
+      }
+    }
     const messageCodes: Partial<Record<string, number>> = { ...extraction.messageCodes };
+    // Step ATP-3 SA9: HTML-body structure codes (engine level).
+    if (extraction.htmlStructure) {
+      for (const code of htmlStructureCodes(extraction.htmlStructure)) messageCodes[code] = 1;
+    }
+    // Step ATP-3 SA6: a document not extracted completely (coverage, informational).
+    if (documents?.incomplete) messageCodes['url.document_incomplete'] = 1;
     const assigned = assignSeqs(
       extraction.urls.map((u) => u.url.sha256),
       existing,
@@ -523,12 +623,28 @@ export class UrlEngine implements ScanEngineAdapter {
       limits.fetchMaxPerMessage,
     );
     const bySeq = new Map(work.map((w) => [w.seq, w]));
+    // SA10: at most URL_DOWNLOAD_MAX_PER_MESSAGE bodies of non-HTML final responses are read.
+    const downloads = options.downloads ?? null;
+    let admitted = 0;
+    const download: DownloadOption | null = downloads
+      ? {
+          maxBytes: downloads.limits.maxBytes,
+          admit: () => {
+            if (admitted >= downloads.limits.maxPerMessage) return false;
+            admitted += 1;
+            return true;
+          },
+        }
+      : null;
     await Promise.all(
       selection.fetch.map(async (seq) => {
         const w = bySeq.get(seq);
-        if (w) await this.fetchOne(w, signal);
+        if (w) await this.fetchOne(w, signal, download);
       }),
     );
+    this.checkAborted(signal);
+    // 6b. Downloads: ClamAV, the inspector child, the known-hash lookup (step ATP-3 SA10).
+    const scannedDownloads = await this.scanDownloads(work, signal);
     this.checkAborted(signal);
 
     // Final URLs and chain hops through reputation too; their lookalikes are merged.
@@ -586,6 +702,7 @@ export class UrlEngine implements ScanEngineAdapter {
           blockedDomains: settings.blockedDomains,
         },
         suspiciousHops: limits.suspiciousHops,
+        download: scannedDownloads.outcomes.get(w.seq) ?? null,
       });
       metrics.url(result.verdict, result.reasonCodes);
       return { w, lookalike, answers, verdict: result.verdict, reasonCodes: result.reasonCodes };
@@ -685,6 +802,7 @@ export class UrlEngine implements ScanEngineAdapter {
       dynamicRequested: inspected.has(m.w.seq),
       fetchCache: m.w.fetchCache,
       durationMs: m.w.fetchMs,
+      download: scannedDownloads.outcomes.get(m.w.seq)?.result ?? null,
     }));
 
     const base = {
@@ -703,7 +821,25 @@ export class UrlEngine implements ScanEngineAdapter {
     const childRows = {
       urls: { messageUrls, results, rewrite: rewrite.row, inspections, qr: qrRows },
     };
-    const evidence: { qr: QrEvidence } = { qr: qr ? qr.evidence : disabledQrEvidence() };
+    const documentsEvidence = documents?.evidence ?? disabledDocumentsEvidence();
+    if (documents) {
+      // The URLs actually taken from documents (after normalization and the URL limits).
+      documentsEvidence.urls = Math.min(
+        1_000_000,
+        mapped.filter((m) => (m.w.url.sources.document ?? 0) > 0).length,
+      );
+    }
+    const evidence: {
+      qr: QrEvidence;
+      documents: UrlDocumentsEvidence;
+      downloads: UrlDownloadsEvidence;
+      html?: HtmlStructureEvidence;
+    } = {
+      qr: qr ? qr.evidence : disabledQrEvidence(),
+      documents: documentsEvidence,
+      downloads: scannedDownloads.evidence,
+      ...(extraction.htmlStructure ? { html: { v: 1, ...extraction.htmlStructure } } : {}),
+    };
     this.logger.debug(
       {
         ...ids,
@@ -714,6 +850,8 @@ export class UrlEngine implements ScanEngineAdapter {
         inspections: inspections.length,
         qrImages: evidence.qr.images,
         qrFindings: qrRows.length,
+        documents: evidence.documents.attachments,
+        downloads: evidence.downloads.scanned,
         reasonCodes: engine.reasonCodes,
       },
       'url engine result',
@@ -813,12 +951,18 @@ export class UrlEngine implements ScanEngineAdapter {
     return value;
   }
 
-  private async fetchOne(w: WorkUrl, signal: AbortSignal): Promise<void> {
+  private async fetchOne(
+    w: WorkUrl,
+    signal: AbortSignal,
+    download: DownloadOption | null = null,
+  ): Promise<void> {
     const { cache, fetcher } = this.options;
     const identity = w.url.url.identity;
     if (cache) {
       const cached = await cache.getChain(FETCHER_VERSION, identity);
-      if (cached.result === 'hit') {
+      // SA10: a cached chain whose final response was not HTML but carries no download scan
+      // (written by the click-service, or a scan that failed) is fetched again.
+      if (cached.result === 'hit' && !(download && needsDownloadScan(cached.value))) {
         w.fetch = cached.value;
         w.fetchCache = 'hit';
         return;
@@ -831,11 +975,152 @@ export class UrlEngine implements ScanEngineAdapter {
       }
     }
     const started = performance.now();
-    const result = await fetcher.fetchChain(identity, { signal });
+    const result = await fetcher.fetchChain(identity, {
+      signal,
+      ...(download ? { download } : {}),
+    });
     w.fetchMs = Math.round(performance.now() - started);
     w.fetch = result;
     w.fetchCache = cache ? 'miss' : 'none';
-    if (cache && !signal.aborted) await cache.setChain(FETCHER_VERSION, identity, result);
+    // A downloaded body is cached with its scan summary after the scan (`scanDownloads`).
+    if (cache && !signal.aborted && !result.download) {
+      await cache.setChain(FETCHER_VERSION, identity, result);
+    }
+  }
+
+  /**
+   * SA6: the document round; null when switched off. A part that cannot be read is an attempt
+   * failure (as the extra parts); the engine's own timeout is rethrown.
+   */
+  private async scanDocuments(
+    ctx: EngineScanContext,
+    attachments: Parameters<DocumentUrlScanner['scan']>[0]['attachments'],
+    signal: AbortSignal,
+  ): Promise<DocumentScanResult | null> {
+    const scanner = this.options.documents;
+    if (!scanner) return null;
+    try {
+      return await scanner.scan({
+        organizationId: ctx.organizationId,
+        messageId: ctx.messageId,
+        attachments,
+        signal,
+      });
+    } catch (error) {
+      if (error instanceof DocumentPartFailure) {
+        throw new AttemptFailure(fail('error', error.code, false));
+      }
+      if (error instanceof DocumentScanAborted || signal.aborted) {
+        throw new AttemptFailure(fail('timeout', 'timeout'));
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * SA10: scans the downloaded bodies of the round (fresh ones through ClamAV and the inspector,
+   * cached ones by their summary), looks their hashes up once, writes fresh chains to the cache
+   * with the summary (never the bytes) and drops the bytes. Not-admitted downloads are `skipped`.
+   */
+  private async scanDownloads(
+    work: readonly WorkUrl[],
+    signal: AbortSignal,
+  ): Promise<{ outcomes: Map<number, DownloadOutcome>; evidence: UrlDownloadsEvidence }> {
+    const scanner = this.options.downloads;
+    const outcomes = new Map<number, DownloadOutcome>();
+    if (!scanner) return { outcomes, evidence: disabledDownloadsEvidence() };
+    const evidence: UrlDownloadsEvidence = { ...disabledDownloadsEvidence(), enabled: true };
+    const scans = new Map<number, { scan: ContentScan; fresh: boolean; w: WorkUrl }>();
+    // The stage budget (URL_DOWNLOAD_MESSAGE_BUDGET_MS): a scan still running when it is spent is
+    // aborted and becomes `not_scanned`; the engine's own signal still ends the whole call.
+    const budget = new AbortController();
+    const budgetTimer = setTimeout(() => budget.abort(), scanner.limits.budgetMs);
+    budgetTimer.unref();
+    try {
+      await this.scanDownloadContents(
+        work,
+        scanner,
+        scans,
+        evidence,
+        AbortSignal.any([signal, budget.signal]),
+      );
+    } finally {
+      clearTimeout(budgetTimer);
+    }
+    if (signal.aborted) return { outcomes, evidence };
+    if (budget.signal.aborted) {
+      this.logger.debug(
+        { downloads: scans.size },
+        'url download stage budget spent; unfinished downloads not scanned',
+      );
+    }
+    const hashes = [...scans.values()]
+      .map(({ scan }) => (scan.kind === 'scanned' ? scan.scan.sha256 : null))
+      .filter((sha): sha is string => sha !== null);
+    const known = await scanner.knownHashes(hashes, signal);
+    const cache = this.options.cache;
+    for (const [seq, { scan, fresh, w }] of scans) {
+      const fetched = w.fetch as FetchResult;
+      const outcome =
+        scan.kind === 'scanned'
+          ? downloadOutcome(scan.scan, known)
+          : notScannedOutcome(fetched.download as NonNullable<FetchResult['download']>);
+      outcomes.set(seq, outcome);
+      scanner.record(outcome);
+      if (scan.kind === 'scanned') evidence.scanned += 1;
+      if (outcome.codes.includes('url.download_malicious')) evidence.malicious += 1;
+      else if (
+        outcome.codes.includes('url.download_suspicious') ||
+        outcome.codes.includes('url.download_executable')
+      ) {
+        evidence.suspicious += 1;
+      }
+      if (outcome.codes.includes('url.download_incomplete')) evidence.incomplete += 1;
+      if (outcome.codes.includes('url.download_not_scanned')) evidence.notScanned += 1;
+      if (fresh) {
+        const { download: _bytes, ...chain } = fetched;
+        w.fetch = chain;
+        if (cache && !signal.aborted) {
+          await cache.setChain(FETCHER_VERSION, w.url.url.identity, {
+            ...chain,
+            ...(scan.kind === 'scanned' ? { downloadScan: scan.scan } : {}),
+          });
+        }
+      }
+    }
+    return { outcomes, evidence };
+  }
+
+  /** The content scans of the round's downloads (fresh ones under the stage signal). */
+  private async scanDownloadContents(
+    work: readonly WorkUrl[],
+    scanner: DownloadScanner,
+    scans: Map<number, { scan: ContentScan; fresh: boolean; w: WorkUrl }>,
+    evidence: UrlDownloadsEvidence,
+    stageSignal: AbortSignal,
+  ): Promise<void> {
+    await Promise.all(
+      work.map(async (w) => {
+        const fetched = w.fetch;
+        if (!fetched) return;
+        if (fetched.downloadScan) {
+          scans.set(w.seq, {
+            scan: { kind: 'scanned', scan: fetched.downloadScan },
+            fresh: false,
+            w,
+          });
+        } else if (fetched.download) {
+          scans.set(w.seq, {
+            scan: await scanner.scanContent(fetched.download, stageSignal),
+            fresh: true,
+            w,
+          });
+        } else if (needsDownloadScan(fetched)) {
+          evidence.skipped += 1;
+          scanner.record('skipped');
+        }
+      }),
+    );
   }
 
   private finalLookalike(
@@ -996,4 +1281,19 @@ export class UrlEngine implements ScanEngineAdapter {
       result,
     };
   }
+}
+
+/**
+ * SA10: a completed chain whose final 2xx response is not an HTML page and that carries no download
+ * scan (a download that was not read, or a cached chain without the summary).
+ */
+export function needsDownloadScan(result: FetchResult): boolean {
+  return (
+    result.status === 'completed' &&
+    result.finalStatus !== null &&
+    result.finalStatus >= 200 &&
+    result.finalStatus < 300 &&
+    result.finalContentType !== 'text/html' &&
+    result.downloadScan === undefined
+  );
 }

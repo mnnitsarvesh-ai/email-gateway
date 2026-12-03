@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import { MetricsService } from '@email-gateway/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -676,6 +676,27 @@ describe('search values and residuals (step 7.2 §3.2)', () => {
       quarantineStatus: 'released',
     });
     expect(driverKeyOf({ driver: 'none', residuals: [], budgeted: false }, values)).toBeUndefined();
+    expect(
+      driverKeyOf({ driver: 'verdict', residuals: [], budgeted: false }, { verdict: ['x'] }),
+    ).toBe('x');
+  });
+
+  it('step ATP-3 SA13: url is the SHA-256 of the identity form, urlDomain the registrable domain', () => {
+    const filters = q({
+      url: 'HTTPS://User:pw@Login.Example.COM:443/Pay?a=1#frag',
+      urlDomain: 'Login.Bücher.example',
+    }).filters;
+    const values = searchValuesOf(filters);
+    expect(values).toEqual({
+      url: createHash('sha256').update('https://login.example.com/Pay?a=1').digest('hex'),
+      urlDomain: 'xn--bcher-kva.example',
+    });
+    const names = Object.keys(filters) as Parameters<typeof residualsOf>[0];
+    expect(residualsOf(names, filters, values, undefined)).toEqual(values);
+    expect(driverKeyOf({ driver: 'url', residuals: [], budgeted: false }, values)).toBe(values.url);
+    expect(driverKeyOf({ driver: 'urlDomain', residuals: [], budgeted: false }, values)).toBe(
+      'xn--bcher-kva.example',
+    );
     expect(
       driverKeyOf({ driver: 'verdict', residuals: [], budgeted: false }, { verdict: ['x'] }),
     ).toBe('x');

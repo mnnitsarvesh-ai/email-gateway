@@ -33,6 +33,8 @@ export interface AttachmentPlan {
   contentType: string;
   sizeBytes: number;
   verdict: 'clean' | 'suspicious' | 'malicious';
+  /** Step ATP-3: static analysis findings and `hash.first_seen` on the attachment result. */
+  staticFindings?: boolean;
 }
 
 /** A URL of a message as the URL engine stores it (`message_urls` + `url_scan_results`). */
@@ -45,6 +47,10 @@ export interface UrlPlan {
    * details writer then adds the round's QR evidence and `qr_code_findings` rows.
    */
   fromQr?: boolean;
+  /** Step ATP-3: the URL was also found in a PDF/Office attachment (`sources.document`). */
+  fromDocument?: boolean;
+  /** Step ATP-3: the URL's final response was downloaded and scanned (`url_scan_results.download`). */
+  download?: boolean;
 }
 
 /**
@@ -380,6 +386,7 @@ export function planExplorerAlpha(now: number, domainName: string): MessagePlan[
           contentType: 'text/html',
           sizeBytes: 12_480,
           verdict: 'suspicious',
+          staticFindings: true,
         },
       ],
       urls: [
@@ -388,11 +395,13 @@ export function planExplorerAlpha(now: number, domainName: string): MessagePlan[
           host: 'login.lookalike-alpha.e2e-portal.test',
           verdict: 'malicious',
           fromQr: true,
+          download: true,
         },
         {
           url: 'https://www.alpha.e2e-portal.test/help',
           host: 'www.alpha.e2e-portal.test',
           verdict: 'clean',
+          fromDocument: true,
         },
       ],
       details: 'phish',

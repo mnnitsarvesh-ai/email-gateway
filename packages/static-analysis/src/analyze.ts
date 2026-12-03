@@ -1,4 +1,4 @@
-import { Analysis, type AnalysisResult, latin1 } from './analysis';
+import { Analysis, type AnalysisResult, type AnalyzeOptions, resolveBounds } from './analysis';
 import { analyzeElf } from './elf';
 import { analyzeGeneric } from './generic';
 import { analyzeHtml, looksLikeMarkup } from './html';
@@ -71,7 +71,7 @@ function safely(analysis: Analysis, name: string, run: () => void): void {
 }
 
 function analyzeRtf(bytes: Buffer, analysis: Analysis): void {
-  const text = latin1(bytes);
+  const text = analysis.text(bytes);
   if (!text.startsWith('{\\rtf')) {
     analysis.fact('rtf.parsed', false);
     return;
@@ -83,8 +83,12 @@ function analyzeRtf(bytes: Buffer, analysis: Analysis): void {
   if (/\\fldinst[^}]{0,512}\bDDE(AUTO)?\b/i.test(text)) analysis.add('static.office_dde');
 }
 
-export function analyzeSample(bytes: Buffer, detectedType: string): AnalysisResult {
-  const analysis = new Analysis();
+export function analyzeSample(
+  bytes: Buffer,
+  detectedType: string,
+  options: AnalyzeOptions = {},
+): AnalysisResult {
+  const analysis = new Analysis(resolveBounds(options.bounds));
   analysis.fact('sizeBytes', bytes.length);
   switch (detectedType) {
     case 'pe_executable':

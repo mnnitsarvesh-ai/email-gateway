@@ -7,8 +7,12 @@ import type {
   DlpEvidenceStatus,
   DlpVerdict,
   EngineName,
+  HtmlStructureEvidence,
   NormalizedEngineResult,
   QrEvidence,
+  UrlDocumentsEvidence,
+  UrlDownloadResult,
+  UrlDownloadsEvidence,
 } from '@email-gateway/security-contracts';
 
 /**
@@ -154,6 +158,8 @@ export interface UrlScanResultInput {
   dynamicRequested: boolean;
   fetchCache: 'hit' | 'miss' | 'none';
   durationMs: number;
+  /** Step ATP-3 SA10: the scanned download of the final response (never the bytes), or null. */
+  download?: UrlDownloadResult | null;
 }
 
 /** The `url_rewrites` row of the round (U11): rewritten (object named) or skipped (reason). */
@@ -369,6 +375,10 @@ export interface EngineDefinite {
     thresholds?: { suspicious: number; malicious: number };
     /** The url engine's QR round summary (step ATP-2 QR11, `qrEvidenceSchema`). */
     qr?: QrEvidence;
+    /** Step ATP-3 SA6, SA10, SA9: document URLs, downloads and the HTML-body structure. */
+    documents?: UrlDocumentsEvidence;
+    downloads?: UrlDownloadsEvidence;
+    html?: HtmlStructureEvidence;
   };
   /**
    * Child rows (step 4.2 A12): inserted after the final row in the same transaction, only when

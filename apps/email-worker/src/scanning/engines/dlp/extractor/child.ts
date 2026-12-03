@@ -88,6 +88,8 @@ async function handle(message: WorkerMessage): Promise<void> {
       typeof message.hint?.filenameExt === 'string'
         ? message.hint.filenameExt.toLowerCase().slice(0, 16)
         : null,
+    // Step ATP-3 SA6: the url engine's document extractor asks for the links too.
+    ...(message.hint?.links === true ? { links: true } : {}),
   };
   try {
     const session = new ExtractionSession(hint, extract);

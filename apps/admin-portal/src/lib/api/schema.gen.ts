@@ -4530,7 +4530,7 @@ export interface paths {
     };
     /**
      * List and search messages
-     * @description Message metadata of your organization received in `[from, to)` (default the last 24 hours, at most API_MESSAGES_MAX_RANGE_DAYS days, default 31), newest first (`sort=-receivedAt`) or oldest first (`sort=receivedAt`), from the read replica (a few seconds behind the writer). **Search drivers (step 7.2).** The first present filter of `internetMessageId` > `sender` > `headerFrom` > `recipient` > `subject` > `senderDomain` > `recipientDomain` > `subjectPrefix` > `quarantineStatus` > `deliveryStatus` > `verdict` (exactly one value) drives the search: its index is read in time order, so a page with no other filter is exact (no short pages). Every other filter is a residual: with residuals each request examines at most API_LIST_SCAN_BUDGET_ROWS (default 5 000) entries of the driver’s index and may return a short or empty page with a `nextCursor`; with residuals only (no driver) the whole range is scanned that way. A message matched by several recipients, deliveries or quarantine entries is listed once. `subjectPrefix` reads at most API_MESSAGES_SEARCH_MAX_MATCHES (default 5 000) matching messages of the range: more is `422 message_search_too_broad` (type more, use the exact `subject` or narrow the range); a prefix search that takes longer than API_MESSAGES_SEARCH_TIMEOUT_MS is `503 message_search_timeout`. **Filter permissions.** `recipient`, `subject` and `subjectPrefix` require `message:reveal`, `deliveryStatus` requires `delivery:read`, `quarantineStatus` requires `quarantine:read` (`403 message_filter_forbidden` naming the filter and permission, before anything is read). Pages follow the v1 list contract: `{ data, nextCursor }`, no totals. When filters need non-indexed columns, each request examines at most API_LIST_SCAN_BUDGET_ROWS index entries (default 5 000), so a page may hold fewer rows than `limit` (even none) while `nextCursor` is set; follow `nextCursor` until it is null. The cursor is signed and bound to the filters, the sort, your organization and the first page’s time window: repeat the same filters (or omit `from`/`to`) with it, anything else is `400 cursor_invalid`. The cursor is also bound to the search driver: after a deploy that changes driver selection an old cursor is `400 cursor_invalid` once; restart the list. A search with `sender`, `headerFrom`, `recipient`, `internetMessageId`, `subject` or `subjectPrefix` is audited (`message.searched`, first page only; values only as SHA-256, subjects normalized first). Subjects and addresses are attacker-controlled text; bodies and attachments are never returned.
+     * @description Message metadata of your organization received in `[from, to)` (default the last 24 hours, at most API_MESSAGES_MAX_RANGE_DAYS days, default 31), newest first (`sort=-receivedAt`) or oldest first (`sort=receivedAt`), from the read replica (a few seconds behind the writer). **Search drivers (step 7.2).** The first present filter of `internetMessageId` > `sender` > `headerFrom` > `recipient` > `subject` > `url` > `senderDomain` > `recipientDomain` > `urlDomain` > `subjectPrefix` > `quarantineStatus` > `deliveryStatus` > `verdict` (exactly one value) drives the search: its index is read in time order, so a page with no other filter is exact (no short pages; `url` and `urlDomain` (step ATP-3) sort the matches of their key in the range). Every other filter is a residual: with residuals each request examines at most API_LIST_SCAN_BUDGET_ROWS (default 5 000) entries of the driver’s index and may return a short or empty page with a `nextCursor`; with residuals only (no driver) the whole range is scanned that way. A message matched by several recipients, deliveries or quarantine entries is listed once. `subjectPrefix` reads at most API_MESSAGES_SEARCH_MAX_MATCHES (default 5 000) matching messages of the range: more is `422 message_search_too_broad` (type more, use the exact `subject` or narrow the range); a prefix search that takes longer than API_MESSAGES_SEARCH_TIMEOUT_MS is `503 message_search_timeout`. **Filter permissions.** `recipient`, `subject` and `subjectPrefix` require `message:reveal`, `deliveryStatus` requires `delivery:read`, `quarantineStatus` requires `quarantine:read` (`403 message_filter_forbidden` naming the filter and permission, before anything is read). Pages follow the v1 list contract: `{ data, nextCursor }`, no totals. When filters need non-indexed columns, each request examines at most API_LIST_SCAN_BUDGET_ROWS index entries (default 5 000), so a page may hold fewer rows than `limit` (even none) while `nextCursor` is set; follow `nextCursor` until it is null. The cursor is signed and bound to the filters, the sort, your organization and the first page’s time window: repeat the same filters (or omit `from`/`to`) with it, anything else is `400 cursor_invalid`. The cursor is also bound to the search driver: after a deploy that changes driver selection an old cursor is `400 cursor_invalid` once; restart the list. A search with `sender`, `headerFrom`, `recipient`, `internetMessageId`, `subject` or `subjectPrefix` is audited (`message.searched`, first page only; values only as SHA-256, subjects normalized first). Subjects and addresses are attacker-controlled text; bodies and attachments are never returned.
      */
     get: operations['MessagesController_list_v1'];
     put?: never;
@@ -74692,6 +74692,10 @@ export interface operations {
         subjectPrefix?: string;
         /** @description End of the range (exclusive); default now. At most API_MESSAGES_MAX_RANGE_DAYS days */
         to?: string;
+        /** @description Exact URL found in the message (body, attachment, QR code or document; at most 2048 characters): normalized like the URL engine does (scheme and host case, default port, IDN, no fragment or userinfo) and matched on its SHA-256 (index driver). A value that is not an absolute http(s) URL is `400`. Audited (SHA-256 of the normalized URL) */
+        url?: string;
+        /** @description Registrable domain of any URL found in the message (`login.example.co.uk` searches `example.co.uk`; IDNs in U- or A-label form; index driver). An IP address or a public suffix alone is `400` */
+        urlDomain?: string;
         /** @description Final verdict(s), comma list of at most 5 (exactly one value drives the search) */
         verdict?: string;
       };
@@ -75278,6 +75282,41 @@ export interface operations {
                       | 'filename.executable_extension'
                       | 'filename.bidi_control'
                       | 'hash.intel_low_confidence'
+                      | 'static.pdf_open_action_js'
+                      | 'static.pdf_launch'
+                      | 'static.office_auto_exec_shell'
+                      | 'static.office_dde'
+                      | 'static.office_external_template'
+                      | 'static.html_smuggling'
+                      | 'static.script_download_cradle'
+                      | 'static.script_encoded_powershell'
+                      | 'static.lnk_command'
+                      | 'static.pe_injection_imports'
+                      | 'static.pdf_javascript'
+                      | 'static.pdf_obfuscated_names'
+                      | 'static.office_auto_exec'
+                      | 'static.office_macro_shell'
+                      | 'static.office_ole_object'
+                      | 'static.html_password_form'
+                      | 'static.html_external_form'
+                      | 'static.html_meta_refresh_external'
+                      | 'static.html_obfuscated_script'
+                      | 'static.script_lolbin'
+                      | 'static.script_shell_exec'
+                      | 'static.script_obfuscation'
+                      | 'static.pe_downloader_imports'
+                      | 'static.pe_packed'
+                      | 'static.pe_anti_debug'
+                      | 'static.elf_packed'
+                      | 'static.pdf_embedded_file'
+                      | 'static.lnk_present'
+                      | 'static.pe_overlay'
+                      | 'static.embedded_urls'
+                      | 'static.embedded_ips'
+                      | 'static.high_entropy'
+                      | 'static.eicar_test'
+                      | 'static.analysis_partial'
+                      | 'hash.first_seen'
                       | 'clean.no_findings'
                       | 'attachment.none'
                       | 'attachment.parse_incomplete'
@@ -75486,6 +75525,41 @@ export interface operations {
                   | 'filename.executable_extension'
                   | 'filename.bidi_control'
                   | 'hash.intel_low_confidence'
+                  | 'static.pdf_open_action_js'
+                  | 'static.pdf_launch'
+                  | 'static.office_auto_exec_shell'
+                  | 'static.office_dde'
+                  | 'static.office_external_template'
+                  | 'static.html_smuggling'
+                  | 'static.script_download_cradle'
+                  | 'static.script_encoded_powershell'
+                  | 'static.lnk_command'
+                  | 'static.pe_injection_imports'
+                  | 'static.pdf_javascript'
+                  | 'static.pdf_obfuscated_names'
+                  | 'static.office_auto_exec'
+                  | 'static.office_macro_shell'
+                  | 'static.office_ole_object'
+                  | 'static.html_password_form'
+                  | 'static.html_external_form'
+                  | 'static.html_meta_refresh_external'
+                  | 'static.html_obfuscated_script'
+                  | 'static.script_lolbin'
+                  | 'static.script_shell_exec'
+                  | 'static.script_obfuscation'
+                  | 'static.pe_downloader_imports'
+                  | 'static.pe_packed'
+                  | 'static.pe_anti_debug'
+                  | 'static.elf_packed'
+                  | 'static.pdf_embedded_file'
+                  | 'static.lnk_present'
+                  | 'static.pe_overlay'
+                  | 'static.embedded_urls'
+                  | 'static.embedded_ips'
+                  | 'static.high_entropy'
+                  | 'static.eicar_test'
+                  | 'static.analysis_partial'
+                  | 'hash.first_seen'
                   | 'clean.no_findings'
                   | 'attachment.none'
                   | 'attachment.parse_incomplete'
@@ -75505,6 +75579,54 @@ export interface operations {
                 )[];
                 /** @description Lifecycle round of the scan (0 = initial scan) */
                 round: number;
+                /** @description Step ATP-3: static analysis findings (code, confidence high/medium/low, count, scope `attachment` or an archive entry index path); null for rounds before ATP-3 */
+                staticAnalysis: {
+                  analyzerVersion: string;
+                  findings: {
+                    /** @enum {string} */
+                    code:
+                      | 'static.pdf_open_action_js'
+                      | 'static.pdf_launch'
+                      | 'static.office_auto_exec_shell'
+                      | 'static.office_dde'
+                      | 'static.office_external_template'
+                      | 'static.html_smuggling'
+                      | 'static.script_download_cradle'
+                      | 'static.script_encoded_powershell'
+                      | 'static.lnk_command'
+                      | 'static.pe_injection_imports'
+                      | 'static.pdf_javascript'
+                      | 'static.pdf_obfuscated_names'
+                      | 'static.office_auto_exec'
+                      | 'static.office_macro_shell'
+                      | 'static.office_ole_object'
+                      | 'static.html_password_form'
+                      | 'static.html_external_form'
+                      | 'static.html_meta_refresh_external'
+                      | 'static.html_obfuscated_script'
+                      | 'static.script_lolbin'
+                      | 'static.script_shell_exec'
+                      | 'static.script_obfuscation'
+                      | 'static.pe_downloader_imports'
+                      | 'static.pe_packed'
+                      | 'static.pe_anti_debug'
+                      | 'static.elf_packed'
+                      | 'static.pdf_embedded_file'
+                      | 'static.lnk_present'
+                      | 'static.pe_overlay'
+                      | 'static.embedded_urls'
+                      | 'static.embedded_ips'
+                      | 'static.high_entropy'
+                      | 'static.eicar_test';
+                    /** @enum {string} */
+                    confidence: 'high' | 'medium' | 'low';
+                    count: number;
+                    scope: 'attachment' | string;
+                  }[];
+                  partial: boolean;
+                  /** @enum {number} */
+                  v: 1;
+                } | null;
                 /** @enum {string} */
                 typeFamily:
                   | 'document'
@@ -78364,6 +78486,41 @@ export interface operations {
                         | 'filename.executable_extension'
                         | 'filename.bidi_control'
                         | 'hash.intel_low_confidence'
+                        | 'static.pdf_open_action_js'
+                        | 'static.pdf_launch'
+                        | 'static.office_auto_exec_shell'
+                        | 'static.office_dde'
+                        | 'static.office_external_template'
+                        | 'static.html_smuggling'
+                        | 'static.script_download_cradle'
+                        | 'static.script_encoded_powershell'
+                        | 'static.lnk_command'
+                        | 'static.pe_injection_imports'
+                        | 'static.pdf_javascript'
+                        | 'static.pdf_obfuscated_names'
+                        | 'static.office_auto_exec'
+                        | 'static.office_macro_shell'
+                        | 'static.office_ole_object'
+                        | 'static.html_password_form'
+                        | 'static.html_external_form'
+                        | 'static.html_meta_refresh_external'
+                        | 'static.html_obfuscated_script'
+                        | 'static.script_lolbin'
+                        | 'static.script_shell_exec'
+                        | 'static.script_obfuscation'
+                        | 'static.pe_downloader_imports'
+                        | 'static.pe_packed'
+                        | 'static.pe_anti_debug'
+                        | 'static.elf_packed'
+                        | 'static.pdf_embedded_file'
+                        | 'static.lnk_present'
+                        | 'static.pe_overlay'
+                        | 'static.embedded_urls'
+                        | 'static.embedded_ips'
+                        | 'static.high_entropy'
+                        | 'static.eicar_test'
+                        | 'static.analysis_partial'
+                        | 'hash.first_seen'
                         | 'clean.no_findings'
                         | 'attachment.none'
                         | 'attachment.parse_incomplete'
@@ -78577,6 +78734,41 @@ export interface operations {
                     | 'filename.executable_extension'
                     | 'filename.bidi_control'
                     | 'hash.intel_low_confidence'
+                    | 'static.pdf_open_action_js'
+                    | 'static.pdf_launch'
+                    | 'static.office_auto_exec_shell'
+                    | 'static.office_dde'
+                    | 'static.office_external_template'
+                    | 'static.html_smuggling'
+                    | 'static.script_download_cradle'
+                    | 'static.script_encoded_powershell'
+                    | 'static.lnk_command'
+                    | 'static.pe_injection_imports'
+                    | 'static.pdf_javascript'
+                    | 'static.pdf_obfuscated_names'
+                    | 'static.office_auto_exec'
+                    | 'static.office_macro_shell'
+                    | 'static.office_ole_object'
+                    | 'static.html_password_form'
+                    | 'static.html_external_form'
+                    | 'static.html_meta_refresh_external'
+                    | 'static.html_obfuscated_script'
+                    | 'static.script_lolbin'
+                    | 'static.script_shell_exec'
+                    | 'static.script_obfuscation'
+                    | 'static.pe_downloader_imports'
+                    | 'static.pe_packed'
+                    | 'static.pe_anti_debug'
+                    | 'static.elf_packed'
+                    | 'static.pdf_embedded_file'
+                    | 'static.lnk_present'
+                    | 'static.pe_overlay'
+                    | 'static.embedded_urls'
+                    | 'static.embedded_ips'
+                    | 'static.high_entropy'
+                    | 'static.eicar_test'
+                    | 'static.analysis_partial'
+                    | 'hash.first_seen'
                     | 'clean.no_findings'
                     | 'attachment.none'
                     | 'attachment.parse_incomplete'
@@ -78636,6 +78828,53 @@ export interface operations {
                   } | null;
                   sha256: string;
                   sizeBytes: number;
+                  staticAnalysis?: {
+                    analyzerVersion: string;
+                    findings: {
+                      /** @enum {string} */
+                      code:
+                        | 'static.pdf_open_action_js'
+                        | 'static.pdf_launch'
+                        | 'static.office_auto_exec_shell'
+                        | 'static.office_dde'
+                        | 'static.office_external_template'
+                        | 'static.html_smuggling'
+                        | 'static.script_download_cradle'
+                        | 'static.script_encoded_powershell'
+                        | 'static.lnk_command'
+                        | 'static.pe_injection_imports'
+                        | 'static.pdf_javascript'
+                        | 'static.pdf_obfuscated_names'
+                        | 'static.office_auto_exec'
+                        | 'static.office_macro_shell'
+                        | 'static.office_ole_object'
+                        | 'static.html_password_form'
+                        | 'static.html_external_form'
+                        | 'static.html_meta_refresh_external'
+                        | 'static.html_obfuscated_script'
+                        | 'static.script_lolbin'
+                        | 'static.script_shell_exec'
+                        | 'static.script_obfuscation'
+                        | 'static.pe_downloader_imports'
+                        | 'static.pe_packed'
+                        | 'static.pe_anti_debug'
+                        | 'static.elf_packed'
+                        | 'static.pdf_embedded_file'
+                        | 'static.lnk_present'
+                        | 'static.pe_overlay'
+                        | 'static.embedded_urls'
+                        | 'static.embedded_ips'
+                        | 'static.high_entropy'
+                        | 'static.eicar_test';
+                      /** @enum {string} */
+                      confidence: 'high' | 'medium' | 'low';
+                      count: number;
+                      scope: 'attachment' | string;
+                    }[];
+                    partial: boolean;
+                    /** @enum {number} */
+                    v: 1;
+                  } | null;
                   /** @enum {string} */
                   typeFamily:
                     | 'document'
@@ -79420,12 +79659,47 @@ export interface operations {
                   /** @enum {string} */
                   verdict: 'clean' | 'suspicious' | 'unknown' | 'skipped';
                 } | null;
+                /** @description Engine url only (step ATP-3 SA6): URLs from PDF/Office attachments (attachments considered, extracted, incomplete, URLs taken, links read); null for rounds without it */
+                documents?: {
+                  attachments: number;
+                  enabled: boolean;
+                  extracted: number;
+                  incomplete: number;
+                  links: number;
+                  urls: number;
+                  /** @enum {number} */
+                  v: 1;
+                } | null;
+                /** @description Engine url only (step ATP-3 SA10): downloads of fetched URLs that were hashed and scanned (counts); null for rounds without it */
+                downloads?: {
+                  enabled: boolean;
+                  incomplete: number;
+                  malicious: number;
+                  notScanned: number;
+                  scanned: number;
+                  skipped: number;
+                  suspicious: number;
+                  /** @enum {number} */
+                  v: 1;
+                } | null;
                 /** @description Engine duration of the final result; always null for the `attachment`, `url`, `bec`, `dlp` and `sandbox` engines (cross-tenant cache hits and analysis reuse; the AI layer’s and extraction timing) */
                 durationMs: number | null;
                 engine: string;
                 engineVersion: string | null;
                 /** @description Whether the engine has its final result; false while attempts are retried */
                 final: boolean;
+                /** @description Engine url only (step ATP-3 SA9): HTML-body structure counts (forms, password inputs, external forms, hidden text, scripts, remote images, visible characters); null when the round has none */
+                html?: {
+                  externalForms: number;
+                  forms: number;
+                  hiddenTextBlocks: number;
+                  passwordInputs: number;
+                  remoteImages: number;
+                  scripts: number;
+                  textChars: number;
+                  /** @enum {number} */
+                  v: 1;
+                } | null;
                 /**
                  * @description Final outcome; null before the final result
                  * @enum {string|null}
@@ -79839,6 +80113,119 @@ export interface operations {
                       | null;
                     total: number;
                   };
+                  download?: {
+                    clamavSignature: string | null;
+                    contentType: string | null;
+                    /** @enum {string|null} */
+                    detectedType:
+                      | 'pdf'
+                      | 'ooxml_word'
+                      | 'ooxml_excel'
+                      | 'ooxml_powerpoint'
+                      | 'ooxml_macro'
+                      | 'odf'
+                      | 'ole_office'
+                      | 'rtf'
+                      | 'chm'
+                      | 'zip'
+                      | 'gzip'
+                      | 'tar'
+                      | '7z'
+                      | 'rar'
+                      | 'cab'
+                      | 'bzip2'
+                      | 'xz'
+                      | 'jar'
+                      | 'apk'
+                      | 'pe_executable'
+                      | 'msi'
+                      | 'elf'
+                      | 'macho'
+                      | 'lnk'
+                      | 'script_js'
+                      | 'script_vbs'
+                      | 'script_ps1'
+                      | 'script_batch'
+                      | 'script_shell'
+                      | 'hta'
+                      | 'iso'
+                      | 'vhd'
+                      | 'html'
+                      | 'svg'
+                      | 'xml'
+                      | 'png'
+                      | 'jpeg'
+                      | 'gif'
+                      | 'bmp'
+                      | 'webp'
+                      | 'tiff'
+                      | 'text'
+                      | 'ics'
+                      | 'eml'
+                      | 'unknown'
+                      | null;
+                    knownHash: {
+                      /** @enum {string} */
+                      gate: 'malicious' | 'suspicious' | 'informational';
+                      /** @enum {string} */
+                      severity: 'low' | 'medium' | 'high' | 'critical';
+                    } | null;
+                    sha256: string | null;
+                    sizeBytes: number;
+                    staticCodes: (
+                      | 'static.pdf_open_action_js'
+                      | 'static.pdf_launch'
+                      | 'static.office_auto_exec_shell'
+                      | 'static.office_dde'
+                      | 'static.office_external_template'
+                      | 'static.html_smuggling'
+                      | 'static.script_download_cradle'
+                      | 'static.script_encoded_powershell'
+                      | 'static.lnk_command'
+                      | 'static.pe_injection_imports'
+                      | 'static.pdf_javascript'
+                      | 'static.pdf_obfuscated_names'
+                      | 'static.office_auto_exec'
+                      | 'static.office_macro_shell'
+                      | 'static.office_ole_object'
+                      | 'static.html_password_form'
+                      | 'static.html_external_form'
+                      | 'static.html_meta_refresh_external'
+                      | 'static.html_obfuscated_script'
+                      | 'static.script_lolbin'
+                      | 'static.script_shell_exec'
+                      | 'static.script_obfuscation'
+                      | 'static.pe_downloader_imports'
+                      | 'static.pe_packed'
+                      | 'static.pe_anti_debug'
+                      | 'static.elf_packed'
+                      | 'static.pdf_embedded_file'
+                      | 'static.lnk_present'
+                      | 'static.pe_overlay'
+                      | 'static.embedded_urls'
+                      | 'static.embedded_ips'
+                      | 'static.high_entropy'
+                      | 'static.eicar_test'
+                    )[];
+                    truncated: boolean;
+                    /** @enum {string|null} */
+                    typeFamily:
+                      | 'document'
+                      | 'archive'
+                      | 'executable'
+                      | 'script'
+                      | 'disk_image'
+                      | 'image'
+                      | 'markup'
+                      | 'text'
+                      | 'other'
+                      | null;
+                    /** @enum {number} */
+                    v: 1;
+                    /** @enum {string} */
+                    verdict: 'clean' | 'suspicious' | 'malicious' | 'unknown';
+                    yaraRules: string[];
+                  } | null;
                   dynamic: {
                     reasonCodes: (
                       | 'url.feed_malicious'
@@ -79849,6 +80236,7 @@ export interface operations {
                       | 'url.tenant_blocked'
                       | 'url.dynamic_phishing'
                       | 'url.tenant_indicator_malicious'
+                      | 'url.download_malicious'
                       | 'url.lookalike_homoglyph'
                       | 'url.lookalike_edit_distance'
                       | 'url.lookalike_combosquat'
@@ -79874,6 +80262,11 @@ export interface operations {
                       | 'url.dynamic_download'
                       | 'url.dynamic_cross_origin_form'
                       | 'url.tenant_indicator_suspicious'
+                      | 'url.tld_high_risk'
+                      | 'url.path_executable_file'
+                      | 'url.heuristics_combined'
+                      | 'url.download_suspicious'
+                      | 'url.download_executable'
                       | 'url.fetch_timeout'
                       | 'url.fetch_dns_error'
                       | 'url.fetch_tls_error'
@@ -79884,6 +80277,7 @@ export interface operations {
                       | 'url.fetch_not_performed'
                       | 'url.reputation_unavailable'
                       | 'url.dynamic_failed'
+                      | 'url.download_not_scanned'
                       | 'url.shortened'
                       | 'url.redirected'
                       | 'url.meta_refresh'
@@ -79897,6 +80291,13 @@ export interface operations {
                       | 'url.fetch_skipped_limit'
                       | 'url.intel_low_confidence'
                       | 'url.from_qr'
+                      | 'url.tld_elevated_risk'
+                      | 'url.path_credential_keywords'
+                      | 'url.query_redirect_param'
+                      | 'url.query_recipient_address'
+                      | 'url.encoded_payload'
+                      | 'url.from_document'
+                      | 'url.download_incomplete'
                       | 'clean.no_findings'
                       | 'url.none'
                       | 'url.content_incomplete'
@@ -79907,6 +80308,12 @@ export interface operations {
                       | 'url.invalid'
                       | 'qr.decode_incomplete'
                       | 'qr.url_threat'
+                      | 'html.password_form'
+                      | 'html.external_form'
+                      | 'html.hidden_text'
+                      | 'html.image_only'
+                      | 'html.script'
+                      | 'url.document_incomplete'
                     )[];
                     signals: {
                       blockedRequests: number;
@@ -79955,6 +80362,7 @@ export interface operations {
                     | 'url.tenant_blocked'
                     | 'url.dynamic_phishing'
                     | 'url.tenant_indicator_malicious'
+                    | 'url.download_malicious'
                     | 'url.lookalike_homoglyph'
                     | 'url.lookalike_edit_distance'
                     | 'url.lookalike_combosquat'
@@ -79980,6 +80388,11 @@ export interface operations {
                     | 'url.dynamic_download'
                     | 'url.dynamic_cross_origin_form'
                     | 'url.tenant_indicator_suspicious'
+                    | 'url.tld_high_risk'
+                    | 'url.path_executable_file'
+                    | 'url.heuristics_combined'
+                    | 'url.download_suspicious'
+                    | 'url.download_executable'
                     | 'url.fetch_timeout'
                     | 'url.fetch_dns_error'
                     | 'url.fetch_tls_error'
@@ -79990,6 +80403,7 @@ export interface operations {
                     | 'url.fetch_not_performed'
                     | 'url.reputation_unavailable'
                     | 'url.dynamic_failed'
+                    | 'url.download_not_scanned'
                     | 'url.shortened'
                     | 'url.redirected'
                     | 'url.meta_refresh'
@@ -80003,6 +80417,13 @@ export interface operations {
                     | 'url.fetch_skipped_limit'
                     | 'url.intel_low_confidence'
                     | 'url.from_qr'
+                    | 'url.tld_elevated_risk'
+                    | 'url.path_credential_keywords'
+                    | 'url.query_redirect_param'
+                    | 'url.query_recipient_address'
+                    | 'url.encoded_payload'
+                    | 'url.from_document'
+                    | 'url.download_incomplete'
                     | 'clean.no_findings'
                     | 'url.none'
                     | 'url.content_incomplete'
@@ -80013,6 +80434,12 @@ export interface operations {
                     | 'url.invalid'
                     | 'qr.decode_incomplete'
                     | 'qr.url_threat'
+                    | 'html.password_form'
+                    | 'html.external_form'
+                    | 'html.hidden_text'
+                    | 'html.image_only'
+                    | 'html.script'
+                    | 'url.document_incomplete'
                   )[];
                   host: string;
                   /** @enum {string} */
@@ -80041,6 +80468,7 @@ export interface operations {
                     | 'url.tenant_blocked'
                     | 'url.dynamic_phishing'
                     | 'url.tenant_indicator_malicious'
+                    | 'url.download_malicious'
                     | 'url.lookalike_homoglyph'
                     | 'url.lookalike_edit_distance'
                     | 'url.lookalike_combosquat'
@@ -80066,6 +80494,11 @@ export interface operations {
                     | 'url.dynamic_download'
                     | 'url.dynamic_cross_origin_form'
                     | 'url.tenant_indicator_suspicious'
+                    | 'url.tld_high_risk'
+                    | 'url.path_executable_file'
+                    | 'url.heuristics_combined'
+                    | 'url.download_suspicious'
+                    | 'url.download_executable'
                     | 'url.fetch_timeout'
                     | 'url.fetch_dns_error'
                     | 'url.fetch_tls_error'
@@ -80076,6 +80509,7 @@ export interface operations {
                     | 'url.fetch_not_performed'
                     | 'url.reputation_unavailable'
                     | 'url.dynamic_failed'
+                    | 'url.download_not_scanned'
                     | 'url.shortened'
                     | 'url.redirected'
                     | 'url.meta_refresh'
@@ -80089,6 +80523,13 @@ export interface operations {
                     | 'url.fetch_skipped_limit'
                     | 'url.intel_low_confidence'
                     | 'url.from_qr'
+                    | 'url.tld_elevated_risk'
+                    | 'url.path_credential_keywords'
+                    | 'url.query_redirect_param'
+                    | 'url.query_recipient_address'
+                    | 'url.encoded_payload'
+                    | 'url.from_document'
+                    | 'url.download_incomplete'
                     | 'clean.no_findings'
                     | 'url.none'
                     | 'url.content_incomplete'
@@ -80099,6 +80540,12 @@ export interface operations {
                     | 'url.invalid'
                     | 'qr.decode_incomplete'
                     | 'qr.url_threat'
+                    | 'html.password_form'
+                    | 'html.external_form'
+                    | 'html.hidden_text'
+                    | 'html.image_only'
+                    | 'html.script'
+                    | 'url.document_incomplete'
                   )[];
                   registrableDomain: string | null;
                   /** @description Reputation answers (≤ 12; listed first); never the cache outcome */
@@ -80554,17 +81001,22 @@ export interface operations {
                     | 'credential_form_cross_origin'
                     | 'credential_form'
                     | 'credential_link_malicious'
+                    | 'html_body_password_form'
                     | 'url_redirect_internal'
                     | 'url_obfuscation'
                     | 'url_ip_host'
                     | 'url_text_mismatch'
                     | 'url_redirects'
                     | 'url_too_long'
+                    | 'url_suspicious_tld'
+                    | 'url_heuristics_combined'
+                    | 'url_executable_path'
                     | 'phish_link_mismatch_auth'
                     | 'phish_link_mismatch'
                     | 'phish_brand_display_name'
                     | 'qr_url_threat'
                     | 'attachment_malware'
+                    | 'url_download_malware'
                     | 'attachment_disguised_exec'
                     | 'attachment_known_suspicious'
                     | 'attachment_denied_type'
@@ -80578,6 +81030,9 @@ export interface operations {
                     | 'attachment_malformed'
                     | 'attachment_macros'
                     | 'attachment_yara_low'
+                    | 'attachment_static_high'
+                    | 'attachment_static_medium'
+                    | 'url_download_suspicious'
                     | 'bec_exec_freemail'
                     | 'bec_vendor_unauthenticated'
                     | 'bec_exec_name'
@@ -83035,17 +83490,22 @@ export interface operations {
                   | 'credential_form_cross_origin'
                   | 'credential_form'
                   | 'credential_link_malicious'
+                  | 'html_body_password_form'
                   | 'url_redirect_internal'
                   | 'url_obfuscation'
                   | 'url_ip_host'
                   | 'url_text_mismatch'
                   | 'url_redirects'
                   | 'url_too_long'
+                  | 'url_suspicious_tld'
+                  | 'url_heuristics_combined'
+                  | 'url_executable_path'
                   | 'phish_link_mismatch_auth'
                   | 'phish_link_mismatch'
                   | 'phish_brand_display_name'
                   | 'qr_url_threat'
                   | 'attachment_malware'
+                  | 'url_download_malware'
                   | 'attachment_disguised_exec'
                   | 'attachment_known_suspicious'
                   | 'attachment_denied_type'
@@ -83059,6 +83519,9 @@ export interface operations {
                   | 'attachment_malformed'
                   | 'attachment_macros'
                   | 'attachment_yara_low'
+                  | 'attachment_static_high'
+                  | 'attachment_static_medium'
+                  | 'url_download_suspicious'
                   | 'bec_exec_freemail'
                   | 'bec_vendor_unauthenticated'
                   | 'bec_exec_name'
@@ -83588,6 +84051,7 @@ export interface operations {
                 | 'url.tenant_blocked'
                 | 'url.dynamic_phishing'
                 | 'url.tenant_indicator_malicious'
+                | 'url.download_malicious'
                 | 'url.lookalike_homoglyph'
                 | 'url.lookalike_edit_distance'
                 | 'url.lookalike_combosquat'
@@ -83613,6 +84077,11 @@ export interface operations {
                 | 'url.dynamic_download'
                 | 'url.dynamic_cross_origin_form'
                 | 'url.tenant_indicator_suspicious'
+                | 'url.tld_high_risk'
+                | 'url.path_executable_file'
+                | 'url.heuristics_combined'
+                | 'url.download_suspicious'
+                | 'url.download_executable'
                 | 'url.fetch_timeout'
                 | 'url.fetch_dns_error'
                 | 'url.fetch_tls_error'
@@ -83623,6 +84092,7 @@ export interface operations {
                 | 'url.fetch_not_performed'
                 | 'url.reputation_unavailable'
                 | 'url.dynamic_failed'
+                | 'url.download_not_scanned'
                 | 'url.shortened'
                 | 'url.redirected'
                 | 'url.meta_refresh'
@@ -83636,6 +84106,13 @@ export interface operations {
                 | 'url.fetch_skipped_limit'
                 | 'url.intel_low_confidence'
                 | 'url.from_qr'
+                | 'url.tld_elevated_risk'
+                | 'url.path_credential_keywords'
+                | 'url.query_redirect_param'
+                | 'url.query_recipient_address'
+                | 'url.encoded_payload'
+                | 'url.from_document'
+                | 'url.download_incomplete'
                 | 'clean.no_findings'
                 | 'url.none'
                 | 'url.content_incomplete'
@@ -83646,12 +84123,132 @@ export interface operations {
                 | 'url.invalid'
                 | 'qr.decode_incomplete'
                 | 'qr.url_threat'
+                | 'html.password_form'
+                | 'html.external_form'
+                | 'html.hidden_text'
+                | 'html.image_only'
+                | 'html.script'
+                | 'url.document_incomplete'
               )[];
               host: string;
               /** @enum {string} */
               hostKind: 'domain' | 'ipv4' | 'ipv6';
               /** @description Result of the newest scan round that checked the URL; null before the url engine ran */
               latest: {
+                /** @description Step ATP-3: the scanned download of the final response (hash, size, type, ClamAV, YARA rule names, known hash, static codes, verdict); null when nothing was downloaded or for rounds before ATP-3 */
+                download: {
+                  clamavSignature: string | null;
+                  contentType: string | null;
+                  /** @enum {string|null} */
+                  detectedType:
+                    | 'pdf'
+                    | 'ooxml_word'
+                    | 'ooxml_excel'
+                    | 'ooxml_powerpoint'
+                    | 'ooxml_macro'
+                    | 'odf'
+                    | 'ole_office'
+                    | 'rtf'
+                    | 'chm'
+                    | 'zip'
+                    | 'gzip'
+                    | 'tar'
+                    | '7z'
+                    | 'rar'
+                    | 'cab'
+                    | 'bzip2'
+                    | 'xz'
+                    | 'jar'
+                    | 'apk'
+                    | 'pe_executable'
+                    | 'msi'
+                    | 'elf'
+                    | 'macho'
+                    | 'lnk'
+                    | 'script_js'
+                    | 'script_vbs'
+                    | 'script_ps1'
+                    | 'script_batch'
+                    | 'script_shell'
+                    | 'hta'
+                    | 'iso'
+                    | 'vhd'
+                    | 'html'
+                    | 'svg'
+                    | 'xml'
+                    | 'png'
+                    | 'jpeg'
+                    | 'gif'
+                    | 'bmp'
+                    | 'webp'
+                    | 'tiff'
+                    | 'text'
+                    | 'ics'
+                    | 'eml'
+                    | 'unknown'
+                    | null;
+                  knownHash: {
+                    /** @enum {string} */
+                    gate: 'malicious' | 'suspicious' | 'informational';
+                    /** @enum {string} */
+                    severity: 'low' | 'medium' | 'high' | 'critical';
+                  } | null;
+                  sha256: string | null;
+                  sizeBytes: number;
+                  staticCodes: (
+                    | 'static.pdf_open_action_js'
+                    | 'static.pdf_launch'
+                    | 'static.office_auto_exec_shell'
+                    | 'static.office_dde'
+                    | 'static.office_external_template'
+                    | 'static.html_smuggling'
+                    | 'static.script_download_cradle'
+                    | 'static.script_encoded_powershell'
+                    | 'static.lnk_command'
+                    | 'static.pe_injection_imports'
+                    | 'static.pdf_javascript'
+                    | 'static.pdf_obfuscated_names'
+                    | 'static.office_auto_exec'
+                    | 'static.office_macro_shell'
+                    | 'static.office_ole_object'
+                    | 'static.html_password_form'
+                    | 'static.html_external_form'
+                    | 'static.html_meta_refresh_external'
+                    | 'static.html_obfuscated_script'
+                    | 'static.script_lolbin'
+                    | 'static.script_shell_exec'
+                    | 'static.script_obfuscation'
+                    | 'static.pe_downloader_imports'
+                    | 'static.pe_packed'
+                    | 'static.pe_anti_debug'
+                    | 'static.elf_packed'
+                    | 'static.pdf_embedded_file'
+                    | 'static.lnk_present'
+                    | 'static.pe_overlay'
+                    | 'static.embedded_urls'
+                    | 'static.embedded_ips'
+                    | 'static.high_entropy'
+                    | 'static.eicar_test'
+                  )[];
+                  truncated: boolean;
+                  /** @enum {string|null} */
+                  typeFamily:
+                    | 'document'
+                    | 'archive'
+                    | 'executable'
+                    | 'script'
+                    | 'disk_image'
+                    | 'image'
+                    | 'markup'
+                    | 'text'
+                    | 'other'
+                    | null;
+                  /** @enum {number} */
+                  v: 1;
+                  /** @enum {string} */
+                  verdict: 'clean' | 'suspicious' | 'malicious' | 'unknown';
+                  yaraRules: string[];
+                } | null;
                 reasonCodes: string[];
                 rewritten: boolean;
                 round: number;
@@ -124750,6 +125347,14 @@ export interface operations {
                     };
                     /** @description Modes up to the platform mode */
                     scanTimeFetch: ('off' | 'shorteners' | 'suspicious' | 'all')[];
+                    suspiciousTlds: {
+                      add: {
+                        maxItems: number;
+                      };
+                      remove: {
+                        maxItems: number;
+                      };
+                    };
                   };
                   /** @description What the URL engine (rewrite and scan settings) and the click-service (click policy and lists, read live) apply */
                   effective: {
@@ -124777,6 +125382,13 @@ export interface operations {
                     };
                     /** @enum {string} */
                     scanTimeFetch: 'off' | 'shorteners' | 'suspicious' | 'all';
+                    /** @description The effective suspicious-TLD tiers */
+                    suspiciousTlds: {
+                      /** @description platform elevated − add − remove */
+                      elevated: string[];
+                      /** @description (platform high ∪ add) − remove */
+                      high: string[];
+                    };
                   };
                   /**
                    * @description Engine name (ENGINE_CATALOG)
@@ -124816,6 +125428,13 @@ export interface operations {
                      * @enum {string}
                      */
                     scanTimeFetch?: 'off' | 'shorteners' | 'suspicious' | 'all';
+                    /** @description Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix may not be in both lists) */
+                    suspiciousTlds?: {
+                      /** @description Public suffixes treated as high risk (≤ 50) */
+                      add?: string[];
+                      /** @description Public suffixes never flagged (≤ 50) */
+                      remove?: string[];
+                    };
                   } | null;
                   /** @description False when there is no override or it no longer fits the platform settings */
                   overrideApplied: boolean;
@@ -124838,6 +125457,15 @@ export interface operations {
                      * @enum {string}
                      */
                     scanTimeFetch: 'off' | 'shorteners' | 'suspicious' | 'all';
+                    /** @description The platform suspicious-TLD list (read-only; step ATP-3 SA7) */
+                    tldList: {
+                      /** @description → url.tld_elevated_risk (informational; suspicious only with another heuristic) */
+                      elevated: string[];
+                      /** @description → url.tld_high_risk (suspicious) */
+                      high: string[];
+                      /** @description Versioned platform list id (url-tld/1) */
+                      version: string;
+                    };
                   };
                   /** @description Required for every scan round */
                   required: boolean;
@@ -125487,7 +126115,7 @@ export interface operations {
         'application/json': {
           /** @description The `version` the caller saw (0 = no override yet); 409 `version_conflict` otherwise */
           expectedVersion: number;
-          /** @description The override, all keys optional (rspamd: spamScore, suspiciousScore, phishingVerdict, dmarcRejectVerdict, authFailureVerdict; attachment: deniedTypes, allowedTypes, deniedTypeVerdict, typeMismatchVerdict, encryptedArchiveVerdict, maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, allowContinue}, dynamicInspection; bec: suspiciousScore, maliciousScore, freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled (true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), fileTypes, maxSampleBytes, browserAnalysis); replaces the previous override. Unknown keys are refused (422) */
+          /** @description The override, all keys optional (rspamd: spamScore, suspiciousScore, phishingVerdict, dmarcRejectVerdict, authFailureVerdict; attachment: deniedTypes, allowedTypes, deniedTypeVerdict, typeMismatchVerdict, encryptedArchiveVerdict, maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, allowContinue}, dynamicInspection, suspiciousTlds.{add, remove}; bec: suspiciousScore, maliciousScore, freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled (true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), fileTypes, maxSampleBytes, browserAnalysis); replaces the previous override. Unknown keys are refused (422) */
           settings: {
             [key: string]: unknown;
           };
@@ -126108,6 +126736,14 @@ export interface operations {
                   };
                   /** @description Modes up to the platform mode */
                   scanTimeFetch: ('off' | 'shorteners' | 'suspicious' | 'all')[];
+                  suspiciousTlds: {
+                    add: {
+                      maxItems: number;
+                    };
+                    remove: {
+                      maxItems: number;
+                    };
+                  };
                 };
                 /** @description What the URL engine (rewrite and scan settings) and the click-service (click policy and lists, read live) apply */
                 effective: {
@@ -126135,6 +126771,13 @@ export interface operations {
                   };
                   /** @enum {string} */
                   scanTimeFetch: 'off' | 'shorteners' | 'suspicious' | 'all';
+                  /** @description The effective suspicious-TLD tiers */
+                  suspiciousTlds: {
+                    /** @description platform elevated − add − remove */
+                    elevated: string[];
+                    /** @description (platform high ∪ add) − remove */
+                    high: string[];
+                  };
                 };
                 /**
                  * @description Engine name (ENGINE_CATALOG)
@@ -126176,6 +126819,13 @@ export interface operations {
                    * @enum {string}
                    */
                   scanTimeFetch?: 'off' | 'shorteners' | 'suspicious' | 'all';
+                  /** @description Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix may not be in both lists) */
+                  suspiciousTlds?: {
+                    /** @description Public suffixes treated as high risk (≤ 50) */
+                    add?: string[];
+                    /** @description Public suffixes never flagged (≤ 50) */
+                    remove?: string[];
+                  };
                 } | null;
                 /** @description False when there is no override or it no longer fits the platform settings */
                 overrideApplied: boolean;
@@ -126198,6 +126848,15 @@ export interface operations {
                    * @enum {string}
                    */
                   scanTimeFetch: 'off' | 'shorteners' | 'suspicious' | 'all';
+                  /** @description The platform suspicious-TLD list (read-only; step ATP-3 SA7) */
+                  tldList: {
+                    /** @description → url.tld_elevated_risk (informational; suspicious only with another heuristic) */
+                    elevated: string[];
+                    /** @description → url.tld_high_risk (suspicious) */
+                    high: string[];
+                    /** @description Versioned platform list id (url-tld/1) */
+                    version: string;
+                  };
                 };
                 /** @description Required for every scan round */
                 required: boolean;
@@ -127565,6 +128224,14 @@ export interface operations {
                   };
                   /** @description Modes up to the platform mode */
                   scanTimeFetch: ('off' | 'shorteners' | 'suspicious' | 'all')[];
+                  suspiciousTlds: {
+                    add: {
+                      maxItems: number;
+                    };
+                    remove: {
+                      maxItems: number;
+                    };
+                  };
                 };
                 /** @description What the URL engine (rewrite and scan settings) and the click-service (click policy and lists, read live) apply */
                 effective: {
@@ -127592,6 +128259,13 @@ export interface operations {
                   };
                   /** @enum {string} */
                   scanTimeFetch: 'off' | 'shorteners' | 'suspicious' | 'all';
+                  /** @description The effective suspicious-TLD tiers */
+                  suspiciousTlds: {
+                    /** @description platform elevated − add − remove */
+                    elevated: string[];
+                    /** @description (platform high ∪ add) − remove */
+                    high: string[];
+                  };
                 };
                 /**
                  * @description Engine name (ENGINE_CATALOG)
@@ -127633,6 +128307,13 @@ export interface operations {
                    * @enum {string}
                    */
                   scanTimeFetch?: 'off' | 'shorteners' | 'suspicious' | 'all';
+                  /** @description Tenant overrides of the suspicious-TLD list (lower-case A-label public suffixes; a suffix may not be in both lists) */
+                  suspiciousTlds?: {
+                    /** @description Public suffixes treated as high risk (≤ 50) */
+                    add?: string[];
+                    /** @description Public suffixes never flagged (≤ 50) */
+                    remove?: string[];
+                  };
                 } | null;
                 /** @description False when there is no override or it no longer fits the platform settings */
                 overrideApplied: boolean;
@@ -127655,6 +128336,15 @@ export interface operations {
                    * @enum {string}
                    */
                   scanTimeFetch: 'off' | 'shorteners' | 'suspicious' | 'all';
+                  /** @description The platform suspicious-TLD list (read-only; step ATP-3 SA7) */
+                  tldList: {
+                    /** @description → url.tld_elevated_risk (informational; suspicious only with another heuristic) */
+                    elevated: string[];
+                    /** @description → url.tld_high_risk (suspicious) */
+                    high: string[];
+                    /** @description Versioned platform list id (url-tld/1) */
+                    version: string;
+                  };
                 };
                 /** @description Required for every scan round */
                 required: boolean;

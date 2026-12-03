@@ -22,6 +22,20 @@ const RAISING_MESSAGE_CODES = [
   'url.data_uri',
   'url.unsafe_scheme',
   'limit.url_count',
+  // ATP-3 SA9: a credential form inside an email body is never legitimate.
+  'html.password_form',
+] as const;
+
+/**
+ * Informational engine-level codes (ATP-3 SA6, SA9): added to a decided round, never raising and
+ * never blocking the U0 skip.
+ */
+const INFORMATIONAL_MESSAGE_CODES = [
+  'html.external_form',
+  'html.hidden_text',
+  'html.image_only',
+  'html.script',
+  'url.document_incomplete',
 ] as const;
 
 export interface EngineAggregationInput {
@@ -34,7 +48,9 @@ export interface EngineAggregationInput {
   /**
    * Message codes with counts (extraction), plus the QR codes of step ATP-2 QR8:
    * `qr.decode_incomplete` (verdict at least `unknown`, never the U0 skip) and `qr.url_threat`
-   * (code only: the QR URL's own codes already raise the verdict).
+   * (code only: the QR URL's own codes already raise the verdict), and the codes of step ATP-3:
+   * `html.password_form` (raises suspicious), the informational `html.*` structure codes and
+   * `url.document_incomplete` (coverage).
    */
   messageCodes: Readonly<Partial<Record<string, number>>>;
 }
@@ -96,6 +112,9 @@ export function aggregateUrlEngine(input: EngineAggregationInput): EngineAggrega
     verdicts.push('unknown');
   }
   if (qrThreat) codes.add('qr.url_threat');
+  for (const code of INFORMATIONAL_MESSAGE_CODES) {
+    if ((input.messageCodes[code] ?? 0) > 0) codes.add(code);
+  }
   let outcome = mostSevereVerdict(verdicts) ?? 'unknown';
   // clean.no_findings stays only when the engine outcome is clean.
   if (outcome !== 'clean') codes.delete('clean.no_findings');

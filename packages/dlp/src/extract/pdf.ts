@@ -23,8 +23,15 @@ interface TextItem {
   hasEOL?: boolean;
 }
 
+interface PdfAnnotation {
+  subtype?: unknown;
+  url?: unknown;
+  unsafeUrl?: unknown;
+}
+
 interface PdfPage {
   getTextContent(): Promise<{ items: TextItem[] }>;
+  getAnnotations(params?: { intent?: string }): Promise<PdfAnnotation[]>;
   cleanup(): void;
 }
 
@@ -104,6 +111,37 @@ export interface PdfText {
   /** Pages beyond the cap or text beyond the character cap. */
   truncated: boolean;
   numPages: number;
+  /**
+   * Step ATP-3 SA6 (`options.links`): URIs of the link annotations (`subtype` `Link` with a
+   * `/URI` action: pdfjs `url`/`unsafeUrl`) of the pages read, also when there is no text layer.
+   */
+  links?: string[];
+}
+
+/** Collects bounded, unique link strings (SA6). */
+export class LinkCollector {
+  private readonly seen = new Set<string>();
+  truncated = false;
+
+  constructor(
+    private readonly max: number,
+    private readonly maxChars: number,
+  ) {}
+
+  add(value: unknown): void {
+    if (typeof value !== 'string') return;
+    const link = value.trim();
+    if (link.length === 0 || link.length > this.maxChars || this.seen.has(link)) return;
+    if (this.seen.size >= this.max) {
+      this.truncated = true;
+      return;
+    }
+    this.seen.add(link);
+  }
+
+  get links(): string[] {
+    return [...this.seen];
+  }
 }
 
 /** Fewer characters than this on every page together = no text layer. */
@@ -119,6 +157,7 @@ export async function extractPdfText(
   bytes: Uint8Array,
   maxPages: number,
   maxChars: number,
+  options: { links?: LinkCollector } = {},
 ): Promise<PdfText> {
   const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({
@@ -159,6 +198,15 @@ export async function extractPdfText(
     for (let n = 1; n <= read; n += 1) {
       try {
         const page = await document.getPage(n);
+        if (options.links) {
+          // Link annotations only (no rendering, no actions run): the `/URI` strings.
+          // A broken annotation list never costs the page's text.
+          const annotations = await page.getAnnotations({ intent: 'display' }).catch(() => []);
+          for (const annotation of annotations) {
+            if (annotation.subtype !== 'Link') continue;
+            options.links.add(annotation.url ?? annotation.unsafeUrl);
+          }
+        }
         const content = await page.getTextContent();
         let text = '';
         for (const item of content.items) {
