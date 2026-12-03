@@ -23,6 +23,7 @@ describe('kinds and permissions (N1, N3)', () => {
       'webhook_disabled',
       'integration_unhealthy',
       'dlp_detected',
+      'security_incident',
     ]);
     expect([...PREFERENCE_KINDS]).toEqual([
       'threat_detected',
@@ -40,6 +41,8 @@ describe('kinds and permissions (N1, N3)', () => {
       'ato_provider_health',
       // Step API-4 A9.2 (API-mode DLP detections), appended.
       'dlp_detected',
+      // Step ATP-4 A9 (security incident opened), appended.
+      'security_incident',
     ]);
     expect(ALERT_RECIPIENT_PERMISSION).toEqual({
       threat_detected: 'quarantine:approve',
@@ -47,8 +50,18 @@ describe('kinds and permissions (N1, N3)', () => {
       webhook_disabled: 'webhook:manage',
       integration_unhealthy: 'integration:read',
       dlp_detected: 'dlp:read',
+      security_incident: 'threat_incidents:manage',
     });
     for (const kind of ALERT_KINDS) expect(PREFERENCE_KINDS).toContain(kind);
+  });
+
+  it('security_incident (step ATP-4 A9) follows the threat alert settings', () => {
+    const { settings } = resolveNotificationSettings({
+      alerts: { threatDetected: { enabled: false, throttleMinutes: 30 } },
+    });
+    expect(alertKindSettings(settings, 'security_incident')).toEqual(
+      alertKindSettings(settings, 'threat_detected'),
+    );
   });
 
   it('integration_unhealthy (step 8.2 D12): always enabled, platform throttle, opt-out per user', () => {

@@ -580,6 +580,141 @@ describe('policy-engine evaluation on the real writer and MinIO (§9.2)', () => 
   });
 });
 
+describe('step ATP-4: ESCALATE and atp_severity (A5, A7)', () => {
+  const high = {
+    score: 620,
+    level: 'high' as const,
+    verdict: 'phishing' as const,
+    recommendedAction: 'quarantine' as const,
+    reasonCodes: ['risk.level.high', 'risk.signal.url_known_phishing'],
+  };
+  const escalateRule = (severity?: string) =>
+    policy('inbound', [
+      {
+        id: 'escalate-high',
+        priority: 10,
+        when: { field: 'atp.severity', op: 'gte', value: 'high' },
+        actions: [{ type: 'ESCALATE', ...(severity ? { severity } : {}) }],
+      },
+    ]);
+  const incidentsOf = (organizationId: bigint) =>
+    fx.prisma.securityIncident.findMany({
+      where: { organizationId, category: 'email_threat' },
+      orderBy: { id: 'asc' },
+    });
+
+  it('opens one policy incident (ATP severity) and writes atp_severity; a rescan links it', async () => {
+    const tenant = await fx.organization('atp-escalate');
+    const p = buildPipeline(fx.prisma, fx.s3, { consumer: fx.consumer('atp-escalate') });
+    const pub = await fx.publish(tenant, 'escalate', escalateRule());
+    const m = await fx.message(tenant, { risk: high });
+    expect(await evaluate(p, fx.scanned(m))).toBe('handled');
+    const message = await fx.prisma.emailMessage.findUniqueOrThrow({
+      where: { id_receivedAt: { id: m.messageId, receivedAt: m.receivedAt } },
+      select: { riskScore: true, atpSeverity: true },
+    });
+    expect(message).toEqual({ riskScore: 620, atpSeverity: 'high' });
+    const [row] = await fx.evaluations(m);
+    expect(statusesOf(row!)).toContainEqual(['ESCALATE', 'requested']);
+    const [incident, ...more] = await incidentsOf(tenant);
+    expect(more).toEqual([]);
+    const identity = await fx.prisma.messageIdentity.findUniqueOrThrow({
+      where: { id: m.messageId },
+      select: { publicId: true },
+    });
+    expect(incident).toMatchObject({
+      category: 'email_threat',
+      subjectType: 'message',
+      subjectRefId: m.messageId,
+      subjectPublicId: identity.publicId,
+      origin: 'policy',
+      severity: 'high',
+      status: 'open',
+      titleCode: 'atp.phishing',
+      detectorVersion: 'policy-escalate/1',
+      createdByType: 'system',
+    });
+    expect(incident!.reasonCodes).toEqual(['risk.level.high', 'risk.signal.url_known_phishing']);
+    const events = await fx.prisma.securityIncidentEvent.findMany({
+      where: { incidentId: incident!.id },
+      orderBy: { id: 'asc' },
+    });
+    expect(events.map((e) => e.eventType)).toEqual(['created', 'atp.escalated']);
+    expect(events[1]!.details).toMatchObject({
+      policyId: pub.publicId,
+      ruleId: 'escalate-high',
+      evaluationSeq: 0,
+      result: 'opened',
+    });
+    const created = await fx.prisma.messageOutbox.findMany({
+      where: { organizationId: tenant, eventType: 'security.incident.created.v1' },
+    });
+    expect(created).toHaveLength(1);
+    expect(created[0]!.payload).toMatchObject({
+      category: 'email_threat',
+      subject: { type: 'message', publicId: identity.publicId },
+      origin: 'policy',
+      severity: 'high',
+    });
+    expect(JSON.stringify(created[0]!.payload)).not.toContain('@');
+
+    // A rescan of the same message links the round instead of opening a second incident.
+    const next = await fx.rescan(m, high);
+    expect(await evaluate(p, fx.scanned(next))).toBe('handled');
+    const after = await incidentsOf(tenant);
+    expect(after).toHaveLength(1);
+    const linkedEvents = await fx.prisma.securityIncidentEvent.findMany({
+      where: { incidentId: incident!.id },
+      orderBy: { id: 'asc' },
+    });
+    expect(linkedEvents.map((e) => e.eventType)).toEqual([
+      'created',
+      'atp.escalated',
+      'evidence_linked',
+      'atp.escalated',
+    ]);
+    expect(linkedEvents[3]!.details).toMatchObject({ evaluationSeq: 1, result: 'linked' });
+    expect(await p.registry.metrics()).toMatch(
+      /policy_escalations_total\{result="opened",service="policy-engine-it"\} 1/,
+    );
+    expect(await p.registry.metrics()).toMatch(
+      /policy_escalations_total\{result="linked",service="policy-engine-it"\} 1/,
+    );
+  });
+
+  it('an explicit severity wins over the ATP severity; no ESCALATE → no incident', async () => {
+    const tenant = await fx.organization('atp-explicit');
+    const p = buildPipeline(fx.prisma, fx.s3, { consumer: fx.consumer('atp-explicit') });
+    await fx.publish(tenant, 'escalate', escalateRule('critical'));
+    const m = await fx.message(tenant, { risk: high });
+    expect(await evaluate(p, fx.scanned(m))).toBe('handled');
+    const [incident] = await incidentsOf(tenant);
+    expect(incident).toMatchObject({ severity: 'critical', origin: 'policy' });
+
+    // Below the rule's threshold (level none → ATP low): nothing is opened.
+    const low = await fx.message(tenant);
+    expect(await evaluate(p, fx.scanned(low))).toBe('handled');
+    expect(await incidentsOf(tenant)).toHaveLength(1);
+    const lowMessage = await fx.prisma.emailMessage.findUniqueOrThrow({
+      where: { id_receivedAt: { id: low.messageId, receivedAt: low.receivedAt } },
+      select: { atpSeverity: true },
+    });
+    expect(lowMessage.atpSeverity).toBe('low');
+  });
+
+  it('a parse failure (no risk row) writes atp_severity NULL', async () => {
+    const tenant = await fx.organization('atp-parse');
+    const p = buildPipeline(fx.prisma, fx.s3, { consumer: fx.consumer('atp-parse') });
+    const m = await fx.message(tenant, { state: 'persisted' });
+    expect(await evaluate(p, fx.parseFailed(m))).toBe('handled');
+    const row = await fx.prisma.emailMessage.findUniqueOrThrow({
+      where: { id_receivedAt: { id: m.messageId, receivedAt: m.receivedAt } },
+      select: { atpSeverity: true },
+    });
+    expect(row.atpSeverity).toBeNull();
+  });
+});
+
 describe('through RabbitMQ (a throwaway vhost with topology v9)', () => {
   let vhost: TestVhost;
   beforeAll(async () => {

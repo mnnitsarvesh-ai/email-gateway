@@ -22,6 +22,7 @@
 // @covers put /api/v1/risk-scoring/profile/versions/:versionId
 // ---- end of route coverage ----
 import {
+  atpViewOf,
   buildScoringInput,
   resolveProfile,
   riskResultToRowJson,
@@ -88,6 +89,8 @@ const auditOf = (org: FixtureOrganization, action: string, resourceId: string) =
 async function insertScoredRound(
   message: LifecycleMessage,
   snapshot: { id: bigint; publicId: string; versionNo: number; overrides: unknown } | null,
+  /** Step ATP-4: store the row as a pre-ATP-4 `risk-signals/1` row (no confidences). */
+  legacySignalMap = false,
 ) {
   const startedAt = new Date(message.receivedAt.getTime() + 1_000);
   const completedAt = new Date(startedAt.getTime() + 2_000);
@@ -183,6 +186,14 @@ async function insertScoredRound(
         },
   );
   const result = scoreRisk(buildScoringInput(rows, 0), resolved);
+  const json = riskResultToRowJson(result);
+  const row = legacySignalMap
+    ? {
+        ...json,
+        signalMapVersion: 'risk-signals/1',
+        contributions: json.contributions.map(({ confidence: _c, ...c }) => c),
+      }
+    : json;
   await ctx.prisma.messageRiskScore.create({
     data: {
       ...base,
@@ -190,7 +201,7 @@ async function insertScoredRound(
       lifecycleRound: 0,
       revision: 0,
       direction: 'inbound',
-      ...riskResultToRowJson(result),
+      ...row,
       explanation: result.explanation.lines,
       profileVersionId: snapshot?.id ?? null,
       durationUs: 250,
@@ -491,11 +502,44 @@ describe('dry-run and the scans read API risk section (R12, R15)', () => {
       versions: { profile: { source: 'tenant', id: stored.versions.profile.id, versionNo: 1 } },
     });
     expect(JSON.stringify(risk)).not.toContain('profileVersionId');
+    // Step ATP-4 (ADR-0115): new rows are `risk-signals/2` with a confidence per contribution
+    // and the derived ATP view.
+    expect(stored.versions.signalMap).toBe('risk-signals/2');
+    expect(risk[0]!.versions).toMatchObject({ signalMap: 'risk-signals/2' });
+    expect(risk[0]!.atp).toEqual(atpViewOf(stored));
+    const contributions = risk[0]!.contributions as Array<{ confidence?: string }>;
+    expect(contributions.length).toBeGreaterThan(0);
+    for (const c of contributions) expect(['high', 'medium', 'low']).toContain(c.confidence);
     const res = await ctx.http
       .get(`/api/v1/messages/${message.publicId}/scans`)
       .set(headers(adminB))
       .expect(404);
     expect(res.body.code).toBe('message_not_found');
+  });
+});
+
+describe('step ATP-4: risk-signals/1 rows in the scans read API', () => {
+  it('serves a stored /1 row without confidences and atp.confidence null', async () => {
+    const message = await insertLifecycleMessage(ctx, orgA, { state: 'scanned' });
+    const { result } = await insertScoredRound(message, null, true);
+    let risk: Array<Record<string, unknown>> = [];
+    await expect
+      .poll(async () => {
+        const res = await ctx.http
+          .get(`/api/v1/messages/${message.publicId}/scans`)
+          .set(headers(readOnlyA));
+        risk = (res.body.data?.[0]?.risk ?? []) as Array<Record<string, unknown>>;
+        return risk.length;
+      }, POLL)
+      .toBe(1);
+    expect(risk[0]!.versions).toMatchObject({ signalMap: 'risk-signals/1' });
+    expect(risk[0]!.atp).toEqual({
+      score: Math.floor(result.score / 10),
+      severity: atpViewOf(result).severity,
+      confidence: null,
+    });
+    const contributions = risk[0]!.contributions as Array<Record<string, unknown>>;
+    for (const c of contributions) expect(c).not.toHaveProperty('confidence');
   });
 });
 

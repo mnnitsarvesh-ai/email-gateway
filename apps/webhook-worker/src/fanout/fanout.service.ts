@@ -285,7 +285,10 @@ export class FanoutService {
     index: OrganizationIndex,
     occurredAt: Date,
   ) {
-    // `threat_detected` and `dlp_detected` (step API-4 A9.2) reference the message.
+    // `threat_detected` and `dlp_detected` (step API-4 A9.2) reference the message; the step
+    // ATP-4 `security_incident` (A9) the incident public id of the `security.incident.created`
+    // data. Threats, DLP and incidents share one window per organization (`-`): a broad ESCALATE
+    // rule cannot flood mailboxes, later incidents of the window are counted as suppressed.
     const messageScoped = kind === 'threat_detected' || kind === 'dlp_detected';
     const refs = messageScoped
       ? {
@@ -293,14 +296,17 @@ export class FanoutService {
           messageId: pe.message!.messageId.toString(),
           receivedAt: pe.message!.receivedAt.toISOString(),
         }
-      : kind === 'integration_unhealthy'
-        ? { webhookEventId, connectionId: pe.connectionPublicId! }
-        : { webhookEventId, domainId: (pe.domainId ?? 0n).toString() };
-    const scopeKey = messageScoped
-      ? ALERT_SCOPE_NONE
-      : kind === 'integration_unhealthy'
-        ? (pe.connectionPublicId ?? ALERT_SCOPE_NONE)
-        : (pe.domainPublicId ?? ALERT_SCOPE_NONE);
+      : kind === 'security_incident'
+        ? { webhookEventId, incidentId: (pe.data as { incident: { id: string } }).incident.id }
+        : kind === 'integration_unhealthy'
+          ? { webhookEventId, connectionId: pe.connectionPublicId! }
+          : { webhookEventId, domainId: (pe.domainId ?? 0n).toString() };
+    const scopeKey =
+      messageScoped || kind === 'security_incident'
+        ? ALERT_SCOPE_NONE
+        : kind === 'integration_unhealthy'
+          ? (pe.connectionPublicId ?? ALERT_SCOPE_NONE)
+          : (pe.domainPublicId ?? ALERT_SCOPE_NONE);
     return requestAlert(tx, {
       organizationId: index.organizationId,
       kind,

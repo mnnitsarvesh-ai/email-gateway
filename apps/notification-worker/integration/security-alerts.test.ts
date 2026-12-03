@@ -115,7 +115,7 @@ async function createUser(
 /** A stored public event (as the webhook-worker fanout writes it, W3/W4). */
 async function storeWebhookEvent(
   org: Org,
-  type: 'email.threat.detected' | 'domain.dns.failed',
+  type: 'email.threat.detected' | 'domain.dns.failed' | 'security.incident.created',
   data: unknown,
   occurredAt: Date,
   refs: { messageId?: bigint; messageReceivedAt?: Date; domainId?: bigint },
@@ -135,7 +135,11 @@ async function storeWebhookEvent(
       eventType: type,
       sourceEventId: uuidv7(),
       sourceEventType:
-        type === 'domain.dns.failed' ? 'domain.dns.records_changed.v1' : 'mail.policy.decided.v1',
+        type === 'domain.dns.failed'
+          ? 'domain.dns.records_changed.v1'
+          : type === 'security.incident.created'
+            ? 'security.incident.created.v1'
+            : 'mail.policy.decided.v1',
       messageId: refs.messageId ?? null,
       messageReceivedAt: refs.messageReceivedAt ?? null,
       domainId: refs.domainId ?? null,
@@ -391,6 +395,10 @@ afterAll(async () => {
   });
   await prisma.messageConsumerProgress.deleteMany({ where: { eventId: { in: eventIds } } });
   await prisma.webhookEvent.deleteMany({ where });
+  // Step ATP-4: the synthetic email_threat incident (events and links first).
+  await prisma.securityIncidentEvent.deleteMany({ where });
+  await prisma.securityIncidentLink.deleteMany({ where });
+  await prisma.securityIncident.deleteMany({ where });
   await prisma.notificationAlertWindow.deleteMany({ where });
   await prisma.notificationSettings.deleteMany({ where });
   await prisma.notificationUserPreference.deleteMany({ where });
@@ -719,6 +727,106 @@ describe('api_mode_unhealthy (step API-1 D11.3)', () => {
     );
     await new Promise((r) => setTimeout(r, 1_500));
     expect(sink.messages.length).toBe(count);
+  });
+});
+
+describe('security_incident (step ATP-4 A9)', () => {
+  it('threat_incidents:manage holders and the contact minus opt-outs; category, severity, codes, incident link, no content', async () => {
+    const optedOut = await createUser(orgA.id, 'security_analyst', DOMAIN, ['security_incident']);
+    const auditor = await createUser(orgA.id, 'compliance_auditor', DOMAIN);
+    const incident = await prisma.securityIncident.create({
+      data: {
+        organizationId: orgA.id,
+        category: 'email_threat',
+        subjectType: 'message',
+        subjectRefId: threat.messageId,
+        subjectRefTime: threat.receivedAt,
+        subjectPublicId: threat.messagePublicId,
+        origin: 'policy',
+        severity: 'critical',
+        status: 'open',
+        titleCode: 'atp.phishing',
+        reasonCodes: ['url.feed_malicious'],
+        detectorVersion: 'policy-escalate/1',
+        detectedAt: new Date(Date.now() - 20_000),
+        createdByType: 'system',
+      },
+    });
+    const webhookEvent = await storeWebhookEvent(
+      orgA,
+      'security.incident.created',
+      {
+        incident: {
+          id: incident.publicId,
+          category: 'email_threat',
+          status: 'open',
+          severity: 'critical',
+          origin: 'policy',
+          detectedAt: incident.detectedAt.toISOString(),
+          reasonCodes: ['url.feed_malicious'],
+        },
+        subject: { type: 'message', id: threat.messagePublicId },
+      },
+      new Date(Date.now() - 10_000),
+      {},
+    );
+    const before = sink.messages.length;
+    const e = alertEnvelope(orgA.id, {
+      kind: 'security_incident',
+      severity: 'high',
+      refs: { webhookEventId: webhookEvent, incidentId: incident.publicId },
+    });
+    await publish(e);
+    await eventually(() => sink.messages.length === before + 1, 20_000, 'incident alert sent');
+    const mail = sink.messages.at(-1)!;
+    // organization_admin and security_analyst hold threat_incidents:manage (migration 51);
+    // the opt-out of threat_detected does not opt out of security_incident.
+    expect(mail.recipients.sort()).toEqual(
+      [
+        usersA.admin!.email,
+        usersA.analyst!.email,
+        usersA.analystOptedOut!.email,
+        usersA.adminNoPolicyAlerts!.email,
+        contactA,
+      ]
+        .map((x) => x.toLowerCase())
+        .sort(),
+    );
+    for (const excluded of [optedOut, auditor, usersA.domainAdmin!, usersA.reader!]) {
+      expect(mail.recipients).not.toContain(excluded.email);
+    }
+    for (const other of orgBEmails) expect(mail.recipients).not.toContain(other);
+    expect(mail.data).toMatch(
+      /^Subject: \[Email Gateway\] Security alert \(high\): security incident opened/m,
+    );
+    const body = bodyOf(mail.data);
+    expect(body).toContain('Alert: Security incident opened');
+    expect(body).toContain('Category: E-mail threat (advanced threat protection)');
+    expect(body).toContain('Incident severity: critical');
+    expect(body).toContain('Opened by: policy ESCALATE action');
+    expect(body).toContain('Reason codes: url.feed_malicious');
+    expect(body).toContain(`https://portal.test/incidents/${incident.publicId}`);
+    expect(body).not.toContain(threat.messagePublicId);
+    assertNoForbiddenContent(mail.data);
+    await eventually(async () => (await ledger(e.eventId)) === 1, 10_000, 'ledger row');
+
+    // Organization B naming A's incident is dead-lettered: nothing is sent.
+    const crossBefore = sink.messages.length;
+    await publish(
+      alertEnvelope(orgB.id, {
+        kind: 'security_incident',
+        severity: 'high',
+        refs: { webhookEventId: webhookEvent, incidentId: incident.publicId },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(sink.messages).toHaveLength(crossBefore);
+
+    // The later suites count recipients of the shared users only.
+    const extra = { userId: { in: [optedOut.id, auditor.id] } };
+    await prisma.notificationUserPreference.deleteMany({ where: extra });
+    await prisma.userRole.deleteMany({ where: extra });
+    await prisma.user.deleteMany({ where: { id: { in: [optedOut.id, auditor.id] } } });
   });
 });
 

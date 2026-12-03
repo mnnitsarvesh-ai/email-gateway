@@ -107,6 +107,31 @@ describe('AtoFactsRepository (step 8.4 D23)', () => {
     expect(h.results).toEqual(['unknown_account']);
   });
 
+  it('reads only account_takeover incidents: email_threat incidents never become ATO facts (ATP-4)', async () => {
+    const h = harness([feature()], [account()]);
+    await h.repo.read(h.tx, ORG, ADDRESS);
+    const sql = h.queries.find((q) => q.includes('security_incidents'))!;
+    expect(sql).toContain("i.category = 'account_takeover'");
+    expect(sql).toContain("i.subject_type = 'ato_account'");
+    // A shifted read returning another category is an inconsistent read, never a fact.
+    const shifted = harness(
+      [feature()],
+      [
+        account({
+          incidentId: 9n,
+          incidentOrganizationId: ORG,
+          incidentCategory: 'email_threat',
+          incidentSubjectRefId: 7n,
+          incidentSeverity: 'critical',
+          incidentStatus: 'open',
+        }),
+      ],
+    );
+    await expect(shifted.repo.read(shifted.tx, ORG, ADDRESS)).rejects.toBeInstanceOf(
+      InconsistentPolicyReadError,
+    );
+  });
+
   it('an active incident about another subject is ignored', async () => {
     const h = harness(
       [feature()],

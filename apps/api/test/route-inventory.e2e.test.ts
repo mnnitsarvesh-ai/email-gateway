@@ -748,6 +748,9 @@ const NEW_IN_API_4 = [
  * Step ATP-1 (docs/plan/steps/39-atp-threat-intelligence.md §6.2): the 25 threat-intelligence
  * operations (examples required; exactly the threat-intel manifest).
  */
+/** Step ATP-4 A8 (docs/plan/steps/44-atp-score-response-incidents.md): the ATP report. */
+const NEW_IN_ATP_4 = ['get /api/v1/reports/atp'];
+
 const NEW_IN_ATP_1 = [
   'get /api/v1/platform/threat-intel/sources',
   'post /api/v1/platform/threat-intel/sources',
@@ -854,6 +857,7 @@ const EXPENSIVE = [
   'get /api/v1/reports/traffic',
   'get /api/v1/reports/threats',
   'get /api/v1/reports/url-clicks',
+  'get /api/v1/reports/atp',
   ...NEW_IN_7_1,
   'get /api/v1/billing/usage',
   'get /api/v1/threat-intelligence/lookup',
@@ -1095,8 +1099,8 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // operations of step API-2 (R13), plus the 19 clawback, report and settings operations of
     // step API-3 (C14), plus the 5 onboarding operations of step API-4 (A10, B3, B6, B8), plus
     // the 25 threat-intelligence operations of step ATP-1 (§6.2), plus the report PDF of step
-    // AI-7b (§4.2).
-    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(514);
+    // AI-7b (§4.2), plus `GET /reports/atp` of step ATP-4 (A8).
+    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(515);
     expect(
       facts
         .filter((f) => isInternal(f.key))
@@ -1216,6 +1220,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       ...NEW_IN_API_3,
       ...NEW_IN_API_4,
       ...NEW_IN_ATP_1,
+      ...NEW_IN_ATP_4,
     ]) {
       const op = operation(key);
       if (!op) {
@@ -1259,7 +1264,10 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     );
     expect(
       COVERAGE_BY_AREA.insights.every(
-        (c) => NEW_IN_6_1.includes(c.route) || NEW_IN_7_1.includes(c.route),
+        (c) =>
+          NEW_IN_6_1.includes(c.route) ||
+          NEW_IN_7_1.includes(c.route) ||
+          NEW_IN_ATP_4.includes(c.route),
       ),
     ).toBe(true);
     expect(NEW_IN_6_1).toHaveLength(20);
@@ -1427,7 +1435,8 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
           NEW_IN_API_2.includes(key) ||
           NEW_IN_API_3.includes(key) ||
           NEW_IN_API_4.includes(key) ||
-          NEW_IN_ATP_1.includes(key)) &&
+          NEW_IN_ATP_1.includes(key) ||
+          NEW_IN_ATP_4.includes(key)) &&
         route.cursor === 'v0'
       )
         failures.push(`${key}: 6.1/6.2/7.1/7.2/7.3/8.1/8.4/8.2 list on v0`);

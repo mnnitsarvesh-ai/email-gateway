@@ -123,6 +123,38 @@ describe('Email explorer (/messages): list, states and URL', () => {
     expect(mocks.last().get('riskScore.lte')).toBe('799');
   });
 
+  it('step ATP-4: the ATP severity column and filter (URL state)', async () => {
+    const mocks = mockExplorer({
+      pages: {
+        first: {
+          data: [
+            messageRow(),
+            messageRow({
+              id: '01933c3a-1b2c-7d4e-8f00-00000000a002',
+              atp: { score: 20, severity: null },
+            }),
+          ],
+          nextCursor: null,
+        },
+      },
+    });
+    const { user, container } = renderWithProviders(<MessageExplorer />, {
+      role: 'security_analyst',
+      route: '/messages?atpSeverity=critical',
+    });
+    await screen.findAllByRole('link', { name: /open message details/ });
+    expect(mocks.last().get('atpSeverity')).toBe('critical');
+    expect(screen.getByRole('columnheader', { name: /ATP/ })).toBeInTheDocument();
+    expect(screen.getAllByText('Critical').length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('No ATP severity')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^ATP severity/ }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'High' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(mocks.last().get('atpSeverity')).toBe('critical,high'));
+    expect(currentTestUrl()).toContain('atpSeverity=critical%2Chigh');
+    await expectNoAxeViolations(container);
+  });
+
   it('caps the multi-selects at the api maxima (five verdicts)', async () => {
     const mocks = mockExplorer();
     const { user } = renderWithProviders(<MessageExplorer />, { route: '/messages' });

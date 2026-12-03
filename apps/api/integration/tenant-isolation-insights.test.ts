@@ -13,6 +13,7 @@
 // @covers get /api/v1/platform/audit/logs
 // @covers get /api/v1/reports/traffic
 // @covers get /api/v1/reports/threats
+// @covers get /api/v1/reports/atp
 // @covers get /api/v1/reports/url-clicks
 // @covers get /api/v1/reports/delivery
 // @covers get /api/v1/reports/processing
@@ -219,6 +220,11 @@ describe('reports', () => {
     const clicksB = await get('/api/v1/reports/url-clicks', bearer(tokenB), range).expect(200);
     expect(clicksA.body.totals.decisions.blocked).toBe(VOLUME.A);
     expect(clicksB.body.totals.decisions.blocked).toBe(VOLUME.B);
+    // Step ATP-4 A8: the ATP report counts the own organization's messages only.
+    const atpA = await get('/api/v1/reports/atp', apiKeyHeader(keyA), range).expect(200);
+    const atpB = await get('/api/v1/reports/atp', bearer(tokenB), range).expect(200);
+    expect(atpA.body.severity.total).toBe(VOLUME.A);
+    expect(atpB.body.severity.total).toBe(VOLUME.B);
   });
 
   it('step 7.1 reports count only the own organization’s deliveries, rounds and domains', async () => {

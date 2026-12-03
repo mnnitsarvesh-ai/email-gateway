@@ -8,9 +8,15 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { ruleByCode, type SignalCandidate } from '@email-gateway/ato-detection';
+import type { AtpSeverity } from '@email-gateway/security-contracts';
+import {
+  type EmailThreatEscalationResult,
+  openOrLinkEmailThreatIncident,
+} from '@email-gateway/security-incidents';
 import type { AtoAccount, Prisma } from '@email-gateway/database';
 import { IncidentStores } from '../../src/modules/incidents/incident-stores';
 import type { IntegrationApp } from './app';
+import { deleteMessagesData, type SeededMessage, seedMessage } from './messages-data';
 import type { FixtureOrganization, FixtureUser, Fixtures } from './fixtures';
 import { bearer, loginWithMfa } from './http';
 
@@ -98,6 +104,42 @@ export class AtoSeeder {
     // asynchronously, possibly after this delete ran: rerun it when the organization delete
     // conflicts.
     fx.registerCleanup(() => deleteAtoRows(ctx.prisma, this.orgIds), { rerunOnConflict: true });
+    // Step ATP-4: the messages of `email_threat` incidents (synthetic, metadata only).
+    fx.registerCleanup(() => deleteMessagesData(ctx, this.orgIds));
+  }
+
+  /**
+   * Step ATP-4: a synthetic inbound message of the tenant (risk score, ATP severity) and its
+   * `email_threat` incident opened by the policy path of the library (`openOrLinkEmailThreatIncident`,
+   * origin `policy`, created by the system) in one writer transaction, as the policy-engine does.
+   */
+  async emailThreat(
+    org: FixtureOrganization,
+    options: { riskScore?: number; atpSeverity?: AtpSeverity; requested?: AtpSeverity | null } = {},
+  ): Promise<{ message: SeededMessage; escalation: EmailThreatEscalationResult }> {
+    const message = await seedMessage(this.ctx, org, {
+      verdict: 'phishing',
+      action: 'quarantine',
+      riskScore: options.riskScore ?? 820,
+      atpSeverity: options.atpSeverity ?? 'critical',
+      envelopeFrom: `attacker-${randomUUID().slice(0, 8)}@phish.example`,
+      subject: 'Synthetic ATP-4 subject line',
+    });
+    const escalation = await this.tx((t) =>
+      openOrLinkEmailThreatIncident(this.stores.incidents, t, {
+        organizationId: org.id,
+        message: { id: message.id, receivedAt: message.receivedAt, publicId: message.publicId },
+        requestedSeverity: options.requested ?? null,
+        atpSeverity: options.atpSeverity ?? 'critical',
+        riskVerdict: 'phishing',
+        riskReasonCodes: ['url.phishing_high_confidence', 'not a code!'],
+        policyPublicId: randomUUID(),
+        ruleId: 'escalate-critical',
+        evaluationSeq: 0,
+        detectedAt: new Date(),
+      }),
+    );
+    return { message, escalation };
   }
 
   get stores(): IncidentStores {

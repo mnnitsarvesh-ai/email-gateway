@@ -10,6 +10,9 @@ import {
   BEC_PLATFORM_DEFAULTS,
   BEC_PLATFORM_ENV_KEYS,
   BEC_REASON_CODES,
+  BEC_SENDER_TI_CODE_OF_GATE,
+  BEC_SENDER_TI_CODES,
+  becSenderIntelEvidenceSchema,
   BEC_RULE_CATEGORIES,
   BEC_RULE_IDS,
   BEC_RULES,
@@ -62,7 +65,7 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
   });
 
   it('lists every reason code once, well formed, with the engine, clean and AI codes', () => {
-    expect(BEC_REASON_CODES).toHaveLength(60);
+    expect(BEC_REASON_CODES).toHaveLength(65);
     expect(new Set(BEC_REASON_CODES).size).toBe(BEC_REASON_CODES.length);
     for (const code of BEC_REASON_CODES) {
       expect(REASON_CODE_PATTERN.test(code), code).toBe(true);
@@ -79,12 +82,36 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
       'bec.ai.corroborated',
       'bec.ai.disagrees',
       'bec.ai.unavailable',
+      'bec.sender.ti_malicious',
+      'bec.sender.ti_suspicious',
+      'bec.sender.ti_low_confidence',
+      'bec.sender.ti_unavailable',
+      'bec.sender.ti_tenant_indicator',
     ]);
     expect([...BEC_INPUT_UNAVAILABLE_CODES]).toEqual(BEC_REASON_CODES.slice(51, 55));
-    expect([...BEC_AI_CODES]).toEqual(BEC_REASON_CODES.slice(56));
+    expect([...BEC_AI_CODES]).toEqual(BEC_REASON_CODES.slice(56, 60));
+    expect([...BEC_SENDER_TI_CODES]).toEqual(BEC_REASON_CODES.slice(60));
+    expect(Object.values(BEC_SENDER_TI_CODE_OF_GATE)).toEqual(BEC_SENDER_TI_CODES.slice(0, 3));
     expect(isBecReasonCode('url.lookalike_homoglyph')).toBe(false);
     expect([...BEC_VERDICTS]).toEqual(['clean', 'suspicious', 'malicious', 'unknown', 'skipped']);
-    expect(BEC_MAPPING_VERSION).toBe('bec-map/1');
+    expect(BEC_MAPPING_VERSION).toBe('bec-map/2');
+  });
+
+  it('bounds the sender TI evidence to key kinds, gates and scopes (ATP-4 A3)', () => {
+    const ok = {
+      v: 1,
+      status: 'checked',
+      keys: 3,
+      hits: [{ keyKind: 'domain', gate: 'malicious', scope: 'platform' }],
+    };
+    expect(becSenderIntelEvidenceSchema.safeParse(ok).success).toBe(true);
+    expect(
+      becSenderIntelEvidenceSchema.safeParse({
+        ...ok,
+        hits: [{ ...ok.hits[0], value: 'sender.example.test' }],
+      }).success,
+    ).toBe(false);
+    expect(becSenderIntelEvidenceSchema.safeParse({ ...ok, keys: 6 }).success).toBe(false);
   });
 
   it('allows suppression of exactly the B11 codes', () => {
@@ -364,9 +391,9 @@ describe('BEC tenant settings (B13)', () => {
     ]);
   });
 
-  it('versions the settings with the bec-map/1 mapping version', () => {
+  it('versions the settings with the bec-map/2 mapping version (ATP-4)', () => {
     const version = settingsVersion(BEC_MAPPING_VERSION, P, null);
-    expect(version).toMatch(/^bec-map\/1;p=[0-9a-f]{12};t=none$/);
+    expect(version).toMatch(/^bec-map\/2;p=[0-9a-f]{12};t=none$/);
     expect(settingsVersion(BEC_MAPPING_VERSION, { ...P }, 3)).toBe(
       version.replace('t=none', 't=3'),
     );

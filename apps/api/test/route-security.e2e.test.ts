@@ -1324,21 +1324,34 @@ describe('route security (e2e, dependencies stubbed)', () => {
         { user: true, cls: 'sensitive', key: 'ato.settings_update' },
       ],
       'get /api/v1/ato/rules': [[R]],
-      // §5.2: RequireAnyPermission lists derived from the category registry (8.4: exactly ATO's).
-      'get /api/v1/incidents': [[R], { any: true, cursor: true }],
-      'post /api/v1/incidents': [[M], { any: true, cls: 'sensitive', key: 'incident.create' }],
-      'get /api/v1/incidents/:incidentId': [[R], { any: true }],
+      // §5.2: RequireAnyPermission lists derived from the category registry (8.4: ATO's;
+      // step ATP-4 appends email_threat's `threat_incidents:read` / `threat_incidents:manage`).
+      'get /api/v1/incidents': [[R, 'threat_incidents:read'], { any: true, cursor: true }],
+      'post /api/v1/incidents': [
+        [M, 'threat_incidents:manage'],
+        { any: true, cls: 'sensitive', key: 'incident.create' },
+      ],
+      'get /api/v1/incidents/:incidentId': [[R, 'threat_incidents:read'], { any: true }],
       'patch /api/v1/incidents/:incidentId': [
-        [M],
+        [M, 'threat_incidents:manage'],
         { any: true, cls: 'sensitive', key: 'incident.update' },
       ],
       'post /api/v1/incidents/:incidentId/notes': [
-        [M],
+        [M, 'threat_incidents:manage'],
         { any: true, cls: 'sensitive', key: 'incident.note_add' },
       ],
-      'get /api/v1/incidents/:incidentId/timeline': [[R], { any: true, cursor: true }],
-      'get /api/v1/incidents/:incidentId/messages': [[R], { any: true, cursor: true }],
-      'get /api/v1/incidents/:incidentId/report': [[R], { any: true, cls: 'expensive' }],
+      'get /api/v1/incidents/:incidentId/timeline': [
+        [R, 'threat_incidents:read'],
+        { any: true, cursor: true },
+      ],
+      'get /api/v1/incidents/:incidentId/messages': [
+        [R, 'threat_incidents:read'],
+        { any: true, cursor: true },
+      ],
+      'get /api/v1/incidents/:incidentId/report': [
+        [R, 'threat_incidents:read'],
+        { any: true, cls: 'expensive' },
+      ],
     };
     // Step 8.5's identity-provider and mailbox state routes have their own block below.
     const stepRoutes = routes.filter(

@@ -1,6 +1,8 @@
 import { RISK_ACTIONS, RISK_LEVELS, RISK_VERDICTS } from '@email-gateway/risk-scoring';
 import { RISK_HARD_BLOCK_IDS, SANDBOX_INPUT_OUTCOMES } from '@email-gateway/risk-scoring';
 import {
+  ATP_SEVERITIES,
+  ATTACHMENT_STATIC_CODES,
   ATTACHMENT_VERDICTS,
   AUTH_OUTCOMES,
   BEC_VERDICTS,
@@ -125,6 +127,14 @@ const ENUM_OPS: readonly PolicyOperator[] = ['equals', 'in'];
 const ENUM_LIST_OPS: readonly PolicyOperator[] = ['equals', 'in', 'not_in'];
 const ORDERED_OPS: readonly PolicyOperator[] = ['equals', 'in', 'gte', 'lte'];
 const CODE_OPS: readonly PolicyOperator[] = ['contains_any', 'contains_all'];
+
+/**
+ * Threat-intelligence match levels of `ti.match` / `ti.sender_match` (step ATP-4 A4), ordered
+ * weakest first: no hit, a hit below the suspicious gate, the suspicious gate (or a tenant
+ * low/medium indicator), the malicious gate (or a tenant high/critical indicator).
+ */
+export const TI_MATCH_LEVELS = ['none', 'informational', 'suspicious', 'malicious'] as const;
+export type TiMatchLevel = (typeof TI_MATCH_LEVELS)[number];
 const INT_MAX = Number.MAX_SAFE_INTEGER;
 
 interface Spec {
@@ -386,6 +396,15 @@ export const POLICY_FIELDS = Object.freeze({
     scope: 'attachments',
     description: 'Attachment reason codes of the round.',
   }),
+  // Step ATP-4 A4: the attachment's static-analysis codes (ATP-3 SA3) of the round.
+  'attachment.static_codes': field({
+    type: 'codes',
+    ops: CODE_OPS,
+    scope: 'attachments',
+    values: ATTACHMENT_STATIC_CODES,
+    description:
+      'Static-analysis codes of the attachment in the round (its reason codes that are static codes); unknown without a result.',
+  }),
   'attachment.is_archive': field({
     type: 'bool',
     ops: ['is'],
@@ -508,6 +527,64 @@ export const POLICY_FIELDS = Object.freeze({
     ops: ENUM_OPS,
     values: SANDBOX_INPUT_OUTCOMES,
     description: 'Sandbox outcome of revision 1; unknown without it.',
+  }),
+  // Step ATP-4 A4 (ADR-0115, ADR-0116): advanced threat protection facts, all derived from facts
+  // already in `policy-input/1` (risk block, URL/attachment and round reason codes, the BEC row);
+  // no input-version change. Not AI-derived, not strict-only.
+  'atp.score': field({
+    type: 'int',
+    ops: NUMERIC_OPS,
+    max: 100,
+    description:
+      'ATP score 0–100: the risk score (maximum over revisions) divided by ten, rounded down; unknown without risk.',
+  }),
+  'atp.severity': field({
+    type: 'enum',
+    ops: ORDERED_OPS,
+    values: ATP_SEVERITIES,
+    ordered: true,
+    description:
+      "ATP severity: the risk level under the tenant's thresholds folded onto low, medium, high, critical (none and low → low); unknown without risk.",
+  }),
+  'qr.present': field({
+    type: 'bool',
+    ops: ['is'],
+    description:
+      'A link of the round was decoded from a QR code (`url.from_qr`); unknown when a link has no result or the link list was capped.',
+  }),
+  'qr.url_threat': field({
+    type: 'bool',
+    ops: ['is'],
+    description:
+      'A QR-code link of the round is suspicious or malicious (`qr.url_threat`); unknown for an unscanned round or a capped code list.',
+  }),
+  'qr.decode_incomplete': field({
+    type: 'bool',
+    ops: ['is'],
+    description:
+      'An image of the round could not be fully decoded for QR codes (`qr.decode_incomplete`); unknown for an unscanned round or a capped code list.',
+  }),
+  'ti.match': field({
+    type: 'enum',
+    ops: ORDERED_OPS,
+    values: TI_MATCH_LEVELS,
+    ordered: true,
+    description:
+      'Strongest threat-intelligence match of the round over links, attachment hashes and the sender: none < informational < suspicious < malicious; unknown when a weaker value could hide a stronger one (unscanned round, capped lists, missing results).',
+  }),
+  'ti.sender_match': field({
+    type: 'enum',
+    ops: ORDERED_OPS,
+    values: TI_MATCH_LEVELS,
+    ordered: true,
+    description:
+      'Threat-intelligence match of the sender (client IP, sender addresses and domains; BEC engine): none for outbound mail and inbound mail without a hit; unknown without a BEC row.',
+  }),
+  'ti.tenant_indicator': field({
+    type: 'bool',
+    ops: ['is'],
+    description:
+      "One of the organization's own indicators matched a link or the sender; unknown when a hit could be hidden (as ti.match).",
   }),
   'dlp.present': field({ type: 'bool', ops: ['is'], description: 'A DLP result row exists.' }),
   'dlp.action': field({

@@ -31,6 +31,10 @@ export const DATASET_CLASSES = [
   'dlp',
   'failure',
   'spoof',
+  // Step ATP-4 (A2, risk-signals/2): appended after the 5.1 classes, so the PRNG draws and every
+  // earlier fixture stay byte-identical.
+  'qr',
+  'sender_ti',
 ] as const;
 export type DatasetClass = (typeof DATASET_CLASSES)[number];
 
@@ -45,6 +49,8 @@ export const DATASET_CLASS_SIZES: Readonly<Record<DatasetClass, number>> = Objec
   dlp: 100,
   failure: 100,
   spoof: 50,
+  qr: 40,
+  sender_ti: 40,
 });
 
 export interface DatasetFixture {
@@ -593,6 +599,86 @@ function spoof(rng: Prng): Built {
   return { draft, band: ['medium', 'high'] };
 }
 
+/**
+ * Step ATP-4 (A2.2): URLs decoded from QR codes. A QR marker alone stays below `low`; it adds to
+ * other URL-structure evidence; a QR URL threat adds the quishing signal.
+ */
+function qr(rng: Prng): Built {
+  const draft = baseDraft(rng, 'inbound');
+  const kind = rng.pick(['marker', 'marker', 'structure', 'threat'] as const);
+  if (kind === 'marker') {
+    draft.engines.url = {
+      outcome: 'clean',
+      codes: ['clean.no_findings', 'url.from_qr', ...rng.sample(['url.shortened'], rng.int(0, 1))],
+    };
+    return { draft, band: ['none', 'none'] };
+  }
+  if (kind === 'structure') {
+    draft.engines.url = {
+      outcome: 'suspicious',
+      codes: ['url.from_qr', rng.pick(['url.text_mismatch', 'url.ip_host', 'url.tld_high_risk'])],
+    };
+    return { draft, band: ['low', 'low'] };
+  }
+  draft.engines.url = {
+    outcome: 'suspicious',
+    codes: [
+      'url.from_qr',
+      'qr.url_threat',
+      rng.pick(['url.credential_form', 'url.lookalike_homoglyph', 'url.new_domain']),
+    ],
+  };
+  return { draft, band: ['medium', 'high'] };
+}
+
+/**
+ * Step ATP-4 (A2.4, A3): sender threat intelligence of the BEC engine (engine-level codes; the
+ * deterministic BEC verdict is unchanged), alone and together with a URL hit of the same listed
+ * domain (one max group: counted once).
+ */
+function senderTi(rng: Prng): Built {
+  const draft = baseDraft(rng, 'inbound');
+  const kind = rng.pick([
+    'malicious',
+    'malicious',
+    'malicious_url',
+    'suspicious',
+    'suspicious_url',
+    'low_confidence',
+    'unavailable',
+  ] as const);
+  const senderCodes: Record<typeof kind, string[]> = {
+    malicious: ['bec.sender.ti_malicious'],
+    malicious_url: ['bec.sender.ti_malicious'],
+    suspicious: ['bec.sender.ti_suspicious'],
+    suspicious_url: ['bec.sender.ti_suspicious'],
+    low_confidence: ['bec.sender.ti_low_confidence'],
+    unavailable: ['bec.sender.ti_unavailable'],
+  };
+  const tenant = kind !== 'unavailable' && kind !== 'low_confidence' && rng.chance(0.25);
+  setBec(draft, 'clean', [], {
+    extraCodes: [
+      'clean.below_threshold',
+      ...senderCodes[kind],
+      ...(tenant ? ['bec.sender.ti_tenant_indicator'] : []),
+    ],
+  });
+  switch (kind) {
+    case 'malicious':
+      return { draft, band: ['high', 'high'] };
+    case 'malicious_url':
+      draft.engines.url = { outcome: 'malicious', codes: ['url.feed_malicious'] };
+      return { draft, band: ['critical', 'critical'] };
+    case 'suspicious':
+      return { draft, band: ['low', 'low'] };
+    case 'suspicious_url':
+      draft.engines.url = { outcome: 'suspicious', codes: ['url.feed_suspicious'] };
+      return { draft, band: ['low', 'low'] };
+    default:
+      return { draft, band: ['none', 'none'] };
+  }
+}
+
 const GENERATORS: Readonly<Record<DatasetClass, (rng: Prng) => Built>> = {
   clean,
   clean_trusted: cleanTrusted,
@@ -603,6 +689,8 @@ const GENERATORS: Readonly<Record<DatasetClass, (rng: Prng) => Built>> = {
   dlp,
   failure,
   spoof,
+  qr,
+  sender_ti: senderTi,
 };
 
 /** Generates every fixture (class order, then sequence). */

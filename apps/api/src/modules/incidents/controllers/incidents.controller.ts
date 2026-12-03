@@ -89,11 +89,13 @@ const MANAGE = INCIDENT_PERMISSIONS.manage;
 
 const CATEGORY_RULE =
   ' Incidents of a category are visible only with that category’s read permission (account ' +
-  'takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan ' +
-  'feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like ' +
+  'takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and ' +
+  'while the category is enabled for your organization (ATO: plan feature `ato_detection`; ' +
+  '`email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like ' +
   'an unknown id or another organization’s.';
 const MANAGE_RULE =
-  ' Needs the incident category’s manage permission (account takeover: `ato:manage`; else ' +
+  ' Needs the incident category’s manage permission (account takeover: `ato:manage`; ' +
+  '`email_threat`: `threat_incidents:manage`; else ' +
   '`404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). ' +
   'Requires the Idempotency-Key header (transactional); rate class `sensitive`.';
 
@@ -142,19 +144,20 @@ export class IncidentsController {
       '(`-detectedAt`) or by severity (`-severity`). Filters `status` and `severity` (lists), ' +
       '`assignee` (`me`, `unassigned` or a user id), `subjectType`, `subjectId`, `origin`, ' +
       '`detectedFrom`/`detectedTo`. Items carry the category and the subject with a display ' +
-      'string (ATO: the account address, user display name or connector name).' +
+      'string (ATO: the account address, user display name or connector name; `email_threat`: ' +
+      '`Message received <ISO time>`, never a subject line or an address).' +
       CATEGORY_RULE,
   })
   @ApiListQuery(IncidentListQuerySchema, {
     ...PAGE_PARAMETERS,
     sort: '`-detectedAt` (default) or `-severity`',
-    category: 'Categories (comma list), e.g. `account_takeover`',
+    category: 'Categories (comma list): `account_takeover`, `email_threat`',
     status: 'Statuses (comma list)',
     severity: 'Severities (comma list)',
     assignee: '`me`, `unassigned` or a user public id',
-    subjectType: 'Subject type, e.g. `ato_account`',
+    subjectType: 'Subject type: `ato_account` or `message`',
     subjectId: 'Subject public id',
-    origin: '`detection` or `manual`',
+    origin: '`detection`, `manual` or `policy` (a policy `ESCALATE` action)',
     detectedFrom: 'Detected at or after (ISO 8601)',
     detectedTo: 'Detected before (ISO 8601)',
   })
@@ -178,7 +181,8 @@ export class IncidentsController {
     summary: 'Open a manual security incident',
     description:
       'Opens an incident of `category` for `subject` (ATO: `{ type: "ato_account", id: ' +
-      '<account public id> }`), e.g. after a user report, with an optional `severity` (default ' +
+      '<account public id> }`; `email_threat`: `{ type: "message", id: <message public id> }`, ' +
+      'the message is linked to the incident), e.g. after a user report, with an optional `severity` (default ' +
       '`medium`) and a reason (10-4000 characters, the opening timeline note). One active ' +
       'incident per subject and category (`409 incident_active` with `incidentId`); an unknown ' +
       'subject is `404 incident_subject_not_found`; an unknown category or subject type is ' +
@@ -188,7 +192,10 @@ export class IncidentsController {
   })
   @ApiBody({
     schema: zodToOpenApi(CreateIncidentBodySchema, { io: 'input' }),
-    examples: { manual: { value: X.create } },
+    examples: {
+      manual: { value: X.create },
+      emailThreat: { summary: 'Advanced threat protection', value: X.createEmailThreat },
+    },
   })
   @ApiOkResponse(201, IncidentDetailSchema, X.detail, 'The new incident', true)
   @ApiKeyedErrors([C.active], [C.categoryUnsupported])
@@ -219,7 +226,10 @@ export class IncidentsController {
       'manage it and the transitions you may request now, and the category detail (ATO: the ' +
       'account, scores at open, peak and current, the detection reason rendered and ' +
       'structured, related IPs, geography, devices, counts, recommendations with ' +
-      'availability, a responses summary).' +
+      'availability, a responses summary; `email_threat`: `messageId`, the ATP view ' +
+      '`atp { score 0-100, severity, confidence }`, the message metadata (received time, ' +
+      'direction, final verdict and action, risk score, ATP severity) and the risk summary with ' +
+      'at most 10 contributions and their confidence, never message content).' +
       CATEGORY_RULE,
   })
   @ApiIncidentId()
@@ -384,7 +394,8 @@ export class IncidentsController {
       '`security-incident-report/1` (JSON; the portal renders a print view): summary, timeline, ' +
       'notes, resolution, evidence counts, related messages (sender masked per ADR-0062; never ' +
       'a subject or a recipient) and the category sections (ATO: detection reason and ' +
-      'explanation, signals, related IPs, geography and devices, responses). The timeline, ' +
+      'explanation, signals, related IPs, geography and devices, responses; `email_threat`: ' +
+      '`atp.message` and `atp.risk`, and no sender in `messages`). The timeline, ' +
       'messages, signals and responses are bounded by API_ATO_REPORT_MAX_ITEMS (default 500; ' +
       '`truncated`). Audited `security_incident.report_exported` (and a `report_exported` ' +
       'timeline entry). Rate class `expensive`.' +

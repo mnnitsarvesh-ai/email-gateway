@@ -6,7 +6,9 @@
  * false-positive feedback (signals dismissed, trusted contexts added, account rescored) through
  * PATCH, the timeline, linked messages and the audited report, the events and audit rows the
  * shared store writes, the feature gate, and the list plans at volume (≥ 10 000 incidents for
- * one organization).
+ * one organization). Step ATP-4 (docs/plan/steps/44-atp-score-response-incidents.md A6): the
+ * `email_threat` category (subject `message`, origins `policy` and `manual`) through the same
+ * routes, content-free, and the category permission filtering against `account_takeover`.
  */
 // @covers get /api/v1/incidents
 // @covers post /api/v1/incidents
@@ -21,7 +23,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createIntegrationApp, type IntegrationApp } from './support/app';
 import { AtoSeeder, type AtoTenant } from './support/ato';
 import { createFixtures, type Fixtures } from './support/fixtures';
-import { idem } from './support/http';
+import { apiKeyHeader, idem } from './support/http';
+import { seedMessage } from './support/messages-data';
 
 const BASE = '/api/v1/incidents';
 let ctx: IntegrationApp;
@@ -308,6 +311,235 @@ describe('manual incidents and notes', () => {
     );
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ato_not_enabled');
+  });
+});
+
+describe('step ATP-4: email_threat incidents', () => {
+  it('list, detail with the ATP view, timeline, messages and report; content-free', async () => {
+    const { message, escalation } = await seed.emailThreat(t.org);
+    expect(escalation.result).toBe('opened');
+    const id = escalation.incident.publicId;
+    const list = await eventually(
+      () => get(`${BASE}?category=email_threat&origin=policy`),
+      (r) => (r.body as { data?: Array<{ id: string }> }).data?.some((i) => i.id === id) ?? false,
+    );
+    const item = list.body.data.find((i: { id: string }) => i.id === id);
+    expect(item).toMatchObject({
+      category: 'email_threat',
+      origin: 'policy',
+      severity: 'critical',
+      titleCode: 'atp.phishing',
+      reasonCodes: ['url.phishing_high_confidence'],
+      subject: {
+        type: 'message',
+        id: message.publicId,
+        display: `Message received ${message.receivedAt.toISOString()}`,
+      },
+    });
+    const bySubject = await get(`${BASE}?subjectType=message&subjectId=${message.publicId}`);
+    expect(bySubject.body.data.map((i: { id: string }) => i.id)).toEqual([id]);
+    const detail = await get(`${BASE}/${id}`);
+    expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+    expect(detail.body).toMatchObject({
+      canManage: true,
+      detectorVersion: 'policy-escalate/1',
+      createdBy: { type: 'system', id: null },
+      evidence: { message: 1 },
+    });
+    expect(detail.body.detail).toMatchObject({
+      messageId: message.publicId,
+      atp: { score: 82, severity: 'critical' },
+      message: {
+        messageId: message.publicId,
+        available: true,
+        direction: 'inbound',
+        finalVerdict: 'phishing',
+        riskScore: 820,
+        atpSeverity: 'critical',
+      },
+    });
+    const auditorView = await get(`${BASE}/${id}`, t.auditorAuth);
+    expect(auditorView.body).toMatchObject({ canManage: false, allowedTransitions: [] });
+    const timeline = await get(`${BASE}/${id}/timeline`);
+    expect(timeline.body.data.map((e: { type: string }) => e.type)).toEqual([
+      'created',
+      'atp.escalated',
+    ]);
+    const messages = await get(`${BASE}/${id}/messages`);
+    expect(messages.body.data.map((m: { id: string }) => m.id)).toEqual([message.publicId]);
+    const report = await get(`${BASE}/${id}/report`, t.auditorAuth);
+    expect(report.status).toBe(200);
+    expect(report.body.sections.map((x: { id: string }) => x.id)).toEqual([
+      'atp.message',
+      'atp.risk',
+    ]);
+    expect(report.body.messages).toEqual([
+      expect.objectContaining({ messageId: message.publicId, senderMasked: null }),
+    ]);
+    // No message content anywhere: no subject line, no sender address or domain.
+    for (const body of [list.body, detail.body, timeline.body, messages.body, report.body]) {
+      const text = JSON.stringify(body);
+      expect(text).not.toContain('Synthetic ATP-4 subject line');
+      expect(text).not.toContain('phish.example');
+      expect(text).not.toContain('acme.example');
+    }
+    // A second escalation of the same message links (one active incident per message).
+    const again = await seed.tx((tx) =>
+      seed.stores.incidents.findActive(tx, t.org.id, 'email_threat', {
+        type: 'message',
+        refId: message.id,
+      }),
+    );
+    expect(again?.publicId).toBe(id);
+  });
+
+  it('assignment, states and notes through PATCH and notes; audit rows', async () => {
+    const { escalation } = await seed.emailThreat(t.org, { atpSeverity: 'high' });
+    const id = escalation.incident.publicId;
+    const res = await patch(id, {
+      expectedRowVersion: await version(id),
+      status: 'investigating',
+      assigneeId: t.analyst2.publicId,
+      severity: 'critical',
+      note: 'Recipient confirmed they did not click.',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({
+      status: 'investigating',
+      severity: 'critical',
+      assigneeId: t.analyst2.publicId,
+    });
+    const note = await ctx.http
+      .post(`${BASE}/${id}/notes`)
+      .set(t.analystAuth)
+      .set(idem())
+      .send({ note: 'Sender domain blocked at the perimeter.' });
+    expect(note.status).toBe(201);
+    const resolve = await patch(id, {
+      expectedRowVersion: await version(id),
+      status: 'resolved',
+      resolution: { code: 'remediated', note: 'Message purged from every mailbox.' },
+    });
+    expect(resolve.body).toMatchObject({ status: 'resolved', resolution: { code: 'remediated' } });
+    const actions = (
+      await ctx.prisma.auditLog.findMany({
+        where: { organizationId: t.org.id, resourceId: id },
+        select: { action: true },
+      })
+    ).map((a) => a.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'security_incident.created',
+        'security_incident.status_changed',
+        'security_incident.assigned',
+        'security_incident.note_added',
+      ]),
+    );
+    const auditor = await ctx.http
+      .post(`${BASE}/${id}/notes`)
+      .set(t.auditorAuth)
+      .set(idem())
+      .send({ note: 'not allowed' });
+    expect(auditor.status).toBe(403);
+  });
+
+  it('manual creation from a message public id: origin manual, linked, one active per message', async () => {
+    const message = await seedMessage(ctx, t.org, { riskScore: 410, atpSeverity: 'medium' });
+    const body = {
+      category: 'email_threat',
+      subject: { type: 'message', id: message.publicId },
+      severity: 'high',
+      reason: 'Reported by the recipient as credential phishing',
+    };
+    const created = await ctx.http.post(BASE).set(t.analystAuth).set(idem()).send(body);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body).toMatchObject({
+      category: 'email_threat',
+      origin: 'manual',
+      severity: 'high',
+      createdBy: { type: 'user', id: t.analyst.publicId },
+      subject: { type: 'message', id: message.publicId },
+      detail: { messageId: message.publicId, atp: { score: 41, severity: 'medium' } },
+      evidence: { message: 1 },
+    });
+    const again = await ctx.http.post(BASE).set(t.analystAuth).set(idem()).send(body);
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ code: 'incident_active', incidentId: created.body.id });
+    const unknown = await ctx.http
+      .post(BASE)
+      .set(t.analystAuth)
+      .set(idem())
+      .send({ ...body, subject: { type: 'message', id: randomUUID() } });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.code).toBe('incident_subject_not_found');
+    const wrongType = await ctx.http
+      .post(BASE)
+      .set(t.analystAuth)
+      .set(idem())
+      .send({ ...body, subject: { type: 'ato_account', id: message.publicId } });
+    expect(wrongType.status).toBe(422);
+    const created2 = await ctx.prisma.auditLog.count({
+      where: {
+        organizationId: t.org.id,
+        action: 'security_incident.created',
+        resourceId: created.body.id,
+      },
+    });
+    expect(created2).toBe(1);
+    // The ATO-only API key of the tenant may not open email_threat incidents.
+    const atoOnly = await ctx.http
+      .post(BASE)
+      .set(t.apiKey)
+      .set(idem())
+      .send({
+        ...body,
+        subject: { type: 'message', id: (await seedMessage(ctx, t.org)).publicId },
+      });
+    expect(atoOnly.status).toBe(403);
+  });
+
+  it('category permissions: ato:read never sees email_threat, threat_incidents:read never sees ATO', async () => {
+    const { incident: ato } = await seed.compromised(t.org.id);
+    const { escalation } = await seed.emailThreat(t.org);
+    const threat = escalation.incident.publicId;
+    const atoKey = apiKeyHeader(await fx.createApiKey(t.org, ['ato:read']));
+    const threatKey = apiKeyHeader(await fx.createApiKey(t.org, ['threat_incidents:read']));
+    const listAto = await eventually(
+      () => get(`${BASE}?limit=100`, atoKey),
+      (r) =>
+        (r.body as { data?: Array<{ id: string }> }).data?.some((i) => i.id === ato.publicId) ??
+        false,
+    );
+    expect(
+      listAto.body.data.every((i: { category: string }) => i.category === 'account_takeover'),
+    ).toBe(true);
+    expect((await get(`${BASE}?category=email_threat`, atoKey)).body).toEqual({
+      data: [],
+      nextCursor: null,
+    });
+    for (const path of ['', '/timeline', '/messages', '/report']) {
+      const res = await get(`${BASE}/${threat}${path}`, atoKey);
+      expect(res.status, path).toBe(404);
+      expect(res.body.code).toBe('incident_not_found');
+    }
+    const listThreat = await eventually(
+      () => get(`${BASE}?limit=100`, threatKey),
+      (r) =>
+        (r.body as { data?: Array<{ id: string }> }).data?.some((i) => i.id === threat) ?? false,
+    );
+    expect(
+      listThreat.body.data.every((i: { category: string }) => i.category === 'email_threat'),
+    ).toBe(true);
+    const res = await get(`${BASE}/${ato.publicId}`, threatKey);
+    expect(res.status).toBe(404);
+    // Read-only: no transitions, no mutations.
+    expect((await get(`${BASE}/${threat}`, threatKey)).body).toMatchObject({ canManage: false });
+    const mutate = await ctx.http
+      .patch(`${BASE}/${threat}`)
+      .set(threatKey)
+      .set(idem())
+      .send({ expectedRowVersion: 1, status: 'investigating' });
+    expect(mutate.status).toBe(403);
   });
 });
 

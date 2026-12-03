@@ -10,6 +10,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type {
+  AtpSeverity,
   DeliveryStatus,
   MessageAction,
   MessageDirection,
@@ -48,6 +49,8 @@ export interface SeedMessageOptions {
   verdict?: MessageVerdict | null;
   action?: MessageAction | null;
   riskScore?: number | null;
+  /** Step ATP-4 A7: `email_messages.atp_severity` (default null, as before ATP-4). */
+  atpSeverity?: AtpSeverity | null;
   envelopeFrom?: string;
   headerFrom?: string | null;
   subject?: string;
@@ -121,6 +124,7 @@ export async function seedMessage(
       finalVerdict: options.verdict === undefined ? 'clean' : options.verdict,
       finalAction: options.action === undefined ? 'deliver' : options.action,
       riskScore: options.riskScore === undefined ? 50 : options.riskScore,
+      atpSeverity: options.atpSeverity ?? null,
     },
   });
   await p.emailRecipient.createMany({

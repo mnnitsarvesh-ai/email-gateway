@@ -2,6 +2,7 @@
  * Report bodies for component tests (synthetic, typed against the OpenAPI snapshot). Only test
  * files import this module.
  */
+import type { SuccessBody } from '@/lib/api/types';
 import type {
   DeliveryReport,
   ProcessingReport,
@@ -334,6 +335,37 @@ export function urlClicksReport(over: Partial<UrlClicksReport> = {}): UrlClicksR
       total: 42,
       decisions: decisions({ allowed: 35, warned: 3, blocked: 3, continued: 1 }),
     },
+    ...over,
+  };
+}
+
+/** Step ATP-4: `GET /reports/atp` (synthetic counts). */
+export function atpReport(
+  over: Partial<SuccessBody<'ReportsController_atp_v1'>> = {},
+): SuccessBody<'ReportsController_atp_v1'> {
+  return {
+    from: T_FROM,
+    to: T_TO,
+    generatedAt: T_GENERATED,
+    severity: { total: 1234, low: 1150, medium: 40, high: 17, critical: 5, unscored: 22 },
+    bec: { messages: 3 },
+    maliciousUrls: { messages: 11, results: 14 },
+    sandbox: {
+      submissions: 26,
+      statuses: { pending: 1, submitted: 1, completed: 23, failed: 1, expired: 0, skipped: 0 },
+      verdicts: {
+        clean: 19,
+        suspicious: 2,
+        malicious: 2,
+        unknown: 0,
+        error: 0,
+        timeout: 0,
+        none: 3,
+      },
+    },
+    qr: { decoded: 8, threats: 2 },
+    incidents: { active: { total: 4, low: 0, medium: 1, high: 2, critical: 1 }, openedInWindow: 6 },
+    campaigns: { available: false, availableFrom: 'ATP-5' },
     ...over,
   };
 }

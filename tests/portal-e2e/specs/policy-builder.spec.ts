@@ -502,3 +502,43 @@ test('account takeover fields: hold rule only, strict-only refusal, ATO test exa
     .click();
   await expect(enabled).not.toBeChecked();
 });
+
+/**
+ * Step ATP-4 (A4, A5; ADR-0116): the ATP fields and the `ESCALATE` action reach the builder only
+ * through the catalogue; ESCALATE with an optional incident severity validates on the server and
+ * the summary names it. Nothing is saved (the tenant's policies stay unchanged for later specs).
+ */
+test('step ATP-4: ATP severity condition with an ESCALATE action (optional severity) validates', async ({
+  page,
+}) => {
+  const ruleId = 'escalate-high-atp';
+  await signIn(page, 'alphaAnalyst', { next: '/policies/new' });
+  await expect(page.getByRole('heading', { level: 1, name: 'New policy' })).toBeVisible();
+  await page
+    .getByRole('textbox', { name: 'Name (required)' })
+    .fill(`E2E ATP escalate ${Date.now().toString(36)}`);
+  await page
+    .getByRole('region', { name: 'Rule rule-1', exact: true })
+    .getByRole('textbox', { name: 'Rule id' })
+    .fill(ruleId);
+  const r = page.getByRole('region', { name: `Rule ${ruleId}`, exact: true });
+  const top = r.getByRole('group', {
+    name: `Conditions of rule ${ruleId}, all of the following (AND), level 1`,
+    exact: true,
+  });
+  const c1 = conditionIn(top, 1, 'AND', 1);
+  await pickField(page, c1, 'ATP severity');
+  await chooseOperator(page, c1, '≥');
+  await chooseOption(page, c1.getByRole('combobox', { name: 'Value' }), 'High');
+  await addAction(page, r, 'Escalate to a security incident');
+  const action = r.getByRole('group', { name: /Escalate to a security incident$/ });
+  await chooseOption(page, action.getByRole('combobox', { name: /Incident severity/ }), 'Critical');
+  const article = summary(page).getByRole('article', { name: new RegExp(`^Rule ${ruleId} `) });
+  await expect(article.getByRole('list', { name: `Conditions of rule ${ruleId}` })).toContainText(
+    'ATP severity is at least High',
+  );
+  await expect(article).toContainText(/escalate to a security incident/i);
+  await page.getByRole('button', { name: 'Validate' }).first().click();
+  await expect(main(page).getByText('The server accepts this document.')).toBeVisible();
+  await expectNoSeriousA11yViolations(page, 'builder with an ESCALATE rule');
+});

@@ -1,3 +1,4 @@
+import { ATP_SEVERITIES, type AtpSeverity } from '@email-gateway/security-contracts';
 import { z } from 'zod';
 
 /**
@@ -41,7 +42,10 @@ export function stricterDisposition(
   return dispositionRank(a) >= dispositionRank(b) ? a : b;
 }
 
-/** The nine actions of the brief, upper case (ADR-0045). */
+/**
+ * The nine actions of the brief, upper case (ADR-0045), and `ESCALATE` (step ATP-4 A5, ADR-0116:
+ * open or link the message's `email_threat` security incident; non-terminal, never relaxes).
+ */
 export const POLICY_ACTION_TYPES = [
   'ALLOW',
   'REJECT',
@@ -52,6 +56,7 @@ export const POLICY_ACTION_TYPES = [
   'URL_REWRITE',
   'ARCHIVE',
   'ALERT',
+  'ESCALATE',
 ] as const;
 export type PolicyActionType = (typeof POLICY_ACTION_TYPES)[number];
 export const policyActionTypeSchema = z.enum(POLICY_ACTION_TYPES);
@@ -72,6 +77,7 @@ export const POLICY_NON_TERMINAL_ACTIONS = [
   'URL_REWRITE',
   'ARCHIVE',
   'ALERT',
+  'ESCALATE',
 ] as const;
 export type PolicyNonTerminalAction = (typeof POLICY_NON_TERMINAL_ACTIONS)[number];
 
@@ -144,6 +150,12 @@ export const WARN_LEVELS = ['caution', 'warning', 'danger'] as const;
 export type WarnLevel = (typeof WARN_LEVELS)[number];
 export const ALERT_SEVERITIES = ['info', 'warning', 'critical'] as const;
 export type AlertSeverity = (typeof ALERT_SEVERITIES)[number];
+/**
+ * ESCALATE severities (step ATP-4 A5): the ATP severities, weakest first. Absent = the message's
+ * ATP severity at execution.
+ */
+export const ESCALATE_SEVERITIES = ATP_SEVERITIES;
+export type EscalateSeverity = AtpSeverity;
 export const URL_REWRITE_FALLBACKS = ['deliver', 'quarantine'] as const;
 export type UrlRewriteFallback = (typeof URL_REWRITE_FALLBACKS)[number];
 
@@ -234,7 +246,8 @@ export const POLICY_LIMITS = Object.freeze({
   /** Result bounds (P10). */
   tagLabels: 8,
   ruleRefsPerAction: 8,
-  actions: 9,
+  /** One disposition plus every non-terminal action and the platform/floor TAGs (ATP-4: 10). */
+  actions: 10,
   matchedRules: 64,
   trace: 200,
   clamps: 16,

@@ -3,7 +3,8 @@
  * ADR-0045): the constrained policy DSL `policy-dsl/1`, its validator, the input builder shared
  * by the policy-engine and the api, the pure deterministic evaluator `policy-eval/2` with the
  * mandatory strictness floor, per-recipient evaluation and the delivery edits of a release copy
- * (step 5.3 Q4, Q13.6, Q22, Q23; ADR-0046, ADR-0049), and the one row ↔ result mapping. No I/O, no clock, no logger;
+ * (step 5.3 Q4, Q13.6, Q22, Q23; ADR-0046, ADR-0049), the ATP fields and the ESCALATE action (step
+ * ATP-4 A4, A5; ADR-0115, ADR-0116), and the one row ↔ result mapping. No I/O, no clock, no logger;
  * regular expressions from policy documents run only through RE2 (`re2js`). Step 7.3 (ADR-0063)
  * adds the presentation metadata of the catalogue (`presentation.ts`: labels, groups, units, code
  * suggestions, operator value shapes, action parameters, placement contexts) for visual builders.
@@ -37,6 +38,8 @@ export {
   ACTION_OF_DISPOSITION,
   WARN_LEVELS,
   ALERT_SEVERITIES,
+  ESCALATE_SEVERITIES,
+  type EscalateSeverity,
   URL_REWRITE_FALLBACKS,
   WEEKDAYS,
   policyDispositionSchema,
@@ -81,6 +84,8 @@ export {
   POLICY_OPERATORS,
   DIRECTORY_FIELDS,
   NEGATED_OPERATORS,
+  TI_MATCH_LEVELS,
+  type TiMatchLevel,
   isPolicyField,
   isPolicyOperator,
   policyField,
@@ -170,8 +175,9 @@ export {
   type Floor,
   type FloorReason,
 } from './floor';
-export { evaluatePolicy, recommendation } from './evaluate';
+export { evaluatePolicy, recommendation, strongerEscalate } from './evaluate';
 export {
+  RULE_REF_PATTERN,
   policyEvaluationResultSchema,
   policyEvaluationViewSchema,
   explanationLineSchema,
@@ -207,6 +213,7 @@ export {
   resultForRecipient,
   recipientDecisionFor,
   perRecipientToRowFields,
+  mergeEscalations,
   SPLIT_OUTCOMES,
   type PerRecipientEvaluation,
   type PolicyDeliveryEdits,

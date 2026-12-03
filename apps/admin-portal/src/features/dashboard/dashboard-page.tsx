@@ -15,6 +15,7 @@ import { PlatformHealthCard } from '@/features/shell/platform-health-card';
 import { RouteGate } from '@/lib/auth/route-gate';
 import { formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import { navGate } from '@/features/reports/nav-gate';
+import { AtpSection } from './atp-section';
 import { ReportErrorState, ReportSection, useReport } from '@/features/reports/report-state';
 import {
   THREAT_VERDICTS,
@@ -31,7 +32,10 @@ import {
 export const SPAM_BLOCKED_DEFINITION =
   'Messages whose final verdict is spam or bulk and whose final action is quarantine, discard or reject (GET /reports/threats, outcomes).';
 
-/** `/dashboard` (design §1.4): 12 widgets over one bounded range, each loading on its own. */
+/**
+ * `/dashboard` (design §1.4): 12 widgets over one bounded range, each loading on its own; step
+ * ATP-4 adds the "Advanced threat protection" section (`GET /reports/atp`).
+ */
 export function DashboardPage() {
   return (
     <RouteGate gate={navGate('dashboard')}>
@@ -191,6 +195,8 @@ function DashboardContent() {
           onRetry={() => void processing.refetch()}
         />
       </section>
+
+      <AtpSection from={win.from} to={win.to} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <ReportSection

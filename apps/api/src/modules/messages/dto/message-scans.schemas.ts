@@ -593,7 +593,10 @@ export const ScanRoundSchema = z.object({
       'Stored risk scores of the round (step 5.1), revisions ascending (0 = the round, 1 = with ' +
         'the late sandbox result); [] while running or for rounds scored before 5.1. A ' +
         'recommendation: 5.1 does not enforce it (policy, step 5.2, decides). The default ' +
-        'weights and thresholds are not validated detection accuracy.',
+        'weights and thresholds are not validated detection accuracy. Step ATP-4: each view ' +
+        'carries the derived `atp { score 0-100, severity, confidence }` (ADR-0115); rows of ' +
+        '`risk-signals/2` give each contribution a `confidence` (`high`, `medium`, `low`), ' +
+        '`risk-signals/1` rows have none and `atp.confidence` null.',
     ),
   policy: policyEvaluationViewSchema
     .nullable()

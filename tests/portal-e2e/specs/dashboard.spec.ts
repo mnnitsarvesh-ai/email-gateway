@@ -1,7 +1,8 @@
 /**
  * Dashboard (design §1.4): the 12 widgets show the figures computed independently from the
  * seeded rows (seed/plan.ts `expectDashboard`) for the default range (last 7 days), including
- * the step 8.1 archive messages inserted during the run.
+ * the step 8.1 archive messages inserted during the run. Step ATP-4: the "Advanced threat
+ * protection" section over GET /reports/atp and the campaigns tile in its unavailable state.
  */
 import type { Page } from '@playwright/test';
 import { ensureAlphaArchive, CAPTURE_TIMEOUT_MS } from '../support/archive';
@@ -104,5 +105,37 @@ test('the 12 widgets show the seeded figures for the last 7 days', async ({ page
     `${nf.format(want.unattributed.inbound)} inbound messages (${nf.format(want.unattributed.threats)} with a threat verdict)`,
   );
   // Widgets never show an error state.
+  await expect(page.getByText(/request id/i)).toHaveCount(0);
+});
+
+test('step ATP-4: the Advanced threat protection section and the campaigns placeholder', async ({
+  page,
+}) => {
+  await signIn(page, 'alphaAdmin', { next: '/dashboard?range=7d' });
+  const section = page.getByRole('region', { name: 'Advanced threat protection' });
+  await expect(section).toBeVisible();
+  for (const label of [
+    'High and critical ATP severity',
+    'Business email compromise',
+    'Messages with malicious links',
+    'Sandbox submissions',
+    'QR codes decoded',
+    'Open email threat incidents',
+  ]) {
+    // Each tile settles on a number (never an error state).
+    await expect(tile(page, label)).toContainText(/\d/);
+  }
+  // The seeded severities: the alpha messages carry ATP severities (seed/seed.ts).
+  await expect(tile(page, 'High and critical ATP severity')).toContainText(/Low \d[\d,]* · /);
+  // The seeded email_threat incident (seed/ato.ts) is open.
+  const incidents = tile(page, 'Open email threat incidents');
+  await expect(incidents.locator('p').first()).not.toHaveText('0');
+  await expect(incidents.getByRole('link')).toHaveAttribute(
+    'href',
+    '/incidents?category=email_threat',
+  );
+  const campaigns = section.getByRole('region', { name: 'Campaigns' });
+  await expect(campaigns).toContainText('Available with campaign correlation (ATP-5).');
+  await expect(campaigns).toContainText('Arrives in step ATP-5');
   await expect(page.getByText(/request id/i)).toHaveCount(0);
 });

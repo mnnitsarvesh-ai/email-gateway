@@ -48,7 +48,7 @@ const forceIndex = (name: string) => Prisma.raw(`FORCE INDEX (${name})`);
 export const MESSAGE_COLUMNS = Prisma.sql`m.id, m.received_at, m.organization_id, m.domain_id,
   m.direction, m.status, m.status_changed_at, m.subject, m.envelope_from, m.header_from,
   m.recipient_count, m.attachment_count, m.size_bytes, m.final_verdict, m.final_action,
-  m.risk_score`;
+  m.risk_score, m.atp_severity`;
 
 const M_RECEIVED_AT = column('m.received_at');
 const M_ID = column('m.id');
@@ -161,6 +161,8 @@ export interface ResolvedResiduals {
   subjectPrefixPattern?: string;
   senderDomain?: string;
   riskScore?: ParsedFilter<number>;
+  /** Step ATP-4 A7: `email_messages.atp_severity` (residual only, no index). */
+  atpSeverity?: readonly string[];
   hasAttachments?: boolean;
   recipient?: string;
   recipientDomain?: string;
@@ -184,6 +186,7 @@ export function residualSql(organizationId: bigint, r: ResolvedResiduals): Prism
   inList('m.status', r.status);
   inList('m.final_verdict', r.verdict);
   inList('m.final_action', r.action);
+  inList('m.atp_severity', r.atpSeverity);
   if (r.domainId !== undefined) parts.push(Prisma.sql`m.domain_id = ${r.domainId}`);
   if (r.sender !== undefined) parts.push(Prisma.sql`m.envelope_from = ${r.sender}`);
   if (r.headerFrom !== undefined) parts.push(Prisma.sql`m.header_from = ${r.headerFrom}`);

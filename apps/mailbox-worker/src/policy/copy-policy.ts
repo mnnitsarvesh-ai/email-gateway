@@ -8,6 +8,7 @@ import {
 import { rowToEvaluationView, type PolicyEvaluationView } from '@email-gateway/policy-dsl';
 import {
   detectRowData,
+  escalateCopyRound,
   evaluateCopyRound,
   policyOutcomeOf,
   tagOriginsOf,
@@ -15,6 +16,7 @@ import {
   type CopyRoundEvaluated,
   type CopyRoundRef,
 } from '@email-gateway/policy-runtime';
+import type { IncidentStore } from '@email-gateway/security-incidents';
 import { big, isDuplicateKey, type Db } from '../shared/db';
 import { InconsistentReadError } from '../shared/errors';
 
@@ -95,6 +97,12 @@ export class CopyPolicyEvaluator {
     private readonly deps: Omit<CopyRoundDeps, 'hrtime'> & {
       /** `API_MODE_POLICY_EVALUATION_ENABLED` (platform kill switch, K3). */
       enabled: boolean;
+      /**
+       * Step ATP-4 A5 (ADR-0116): the `email_threat` incident store. With it, an applying ESCALATE
+       * of a fresh detect evaluation opens or links the message's incident in the ledger
+       * transaction (`escalateCopyRound`); without it ESCALATE is recorded `not_applicable`.
+       */
+      incidents?: IncidentStore;
       hrtime?: () => bigint;
     },
   ) {}
@@ -131,9 +139,14 @@ export class CopyPolicyEvaluator {
         failureCode: result.code,
       };
     }
+    // Step ATP-4 A5: ESCALATE → the copy message's email_threat incident, same transaction
+    // (idempotent: a replay or a concurrent evaluation links the existing active incident).
+    const escalation = this.deps.incidents
+      ? await escalateCopyRound(tx, this.deps.incidents, result, ref, now)
+      : 'not_applicable';
     try {
       await tx.policyExecutionLog.create({
-        data: detectRowData(result, ref, now),
+        data: detectRowData(result, ref, now, escalation),
         select: { id: true },
       });
     } catch (error) {

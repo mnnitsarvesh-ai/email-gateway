@@ -25,6 +25,8 @@ export function messageRow(
     finalVerdict: 'phishing',
     finalAction: 'quarantine',
     riskScore: 870,
+    // Step ATP-4: the ATP view (floor(870 / 10), the severity recorded at evaluation).
+    atp: { score: 87, severity: 'critical' },
     domainId: '01933c3a-1b2c-7d4e-8f00-00000000d001',
     ...overrides,
   };
@@ -278,6 +280,8 @@ export function scanRound(overrides: Partial<ScanRound> = {}): ScanRound {
         inputSha256: 'd'.repeat(64),
         revision: 0,
         createdAt: '2026-11-12T09:14:06.000Z',
+        // Step ATP-4: a `risk-signals/1` row has no confidence.
+        atp: { score: 87, severity: 'critical', confidence: null },
       },
     ],
     policy: evaluation(),

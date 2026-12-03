@@ -37,7 +37,9 @@ export type AlertKind = NotificationAlertRequestedV1['kind'];
  * `remediation:purge` (C6: the users who may approve a purge) and `api_mode_report_received` →
  * `remediation:write` (C13: the users who triage reports), and the step API-4 (B7)
  * `api_mode_detect_only_ended` → `remediation:write` (the users who may switch the policy to
- * enforce). `dlp_detected` → `dlp:read` comes from the shared map (A9.2).
+ * enforce). `dlp_detected` → `dlp:read` comes from the shared map (A9.2), as does the step ATP-4
+ * `security_incident` → `threat_incidents:manage` (A9: the users who triage email_threat
+ * incidents, the only category the alert is requested for).
  */
 export const SECURITY_ALERT_RECIPIENT_PERMISSION: Readonly<Record<SecurityAlertKind, string>> =
   Object.freeze({
@@ -55,7 +57,8 @@ type StoredAlertType =
   | 'mailbox.threat.detected'
   | 'mailbox.dlp.detected'
   | 'domain.dns.failed'
-  | 'integration.health_changed';
+  | 'integration.health_changed'
+  | 'security.incident.created';
 
 export interface AlertNotificationOptions {
   maxRecipients: number;
@@ -196,6 +199,10 @@ export class AlertNotificationHandler {
       // Step API-4 A9.2: `alerts.dlpDetected.minSeverity` (default medium).
       return severityRank(p.severity) >= severityRank(settings.alerts.dlpDetected.minSeverity);
     }
+    if (p.kind === 'security_incident') {
+      // Step ATP-4 A9: the threat alert settings (`alerts.threatDetected.minSeverity`).
+      return severityRank(p.severity) >= severityRank(settings.alerts.threatDetected.minSeverity);
+    }
     return true;
   }
 
@@ -321,6 +328,47 @@ export class AlertNotificationHandler {
               mailboxCount: data.dlp.mailboxCount,
               messagePublicId: identity.publicId,
               receivedAt: identity.receivedAt.toISOString(),
+            },
+          },
+        };
+      }
+      case 'security_incident': {
+        // Step ATP-4 A9: the stored `security.incident.created` event (codes and levels only)
+        // and the incident row at send time (organization-scoped; status now).
+        const { webhookEventId, incidentId } = p.refs;
+        if (!webhookEventId || !incidentId) return this.deadLetter(p.kind, 'alert_refs_missing');
+        const stored = await this.storedEvent(
+          tx,
+          organization,
+          webhookEventId,
+          window,
+          'security.incident.created',
+          p.kind,
+        );
+        const data = stored.envelope.data as WebhookEventData<'security.incident.created'>;
+        if (data.incident.id !== incidentId) {
+          return this.deadLetter(p.kind, 'webhook_event_mismatch');
+        }
+        const incident = await this.reads.securityIncident(tx, organizationId, incidentId);
+        if (incident === null) return this.deadLetter(p.kind, 'incident_not_found');
+        if (incident.category === 'account_takeover') {
+          // ATO keeps its own notices (A9); a request for it is a producer bug.
+          return this.deadLetter(p.kind, 'webhook_event_mismatch');
+        }
+        return {
+          scopeKey: alertScopeKey(p.kind, {}),
+          facts: {
+            kind: p.kind,
+            severity: stored.severity,
+            ...counts,
+            incident: {
+              incidentPublicId: incident.publicId,
+              category: incident.category,
+              incidentSeverity: data.incident.severity,
+              origin: data.incident.origin,
+              reasonCodes: [...data.incident.reasonCodes],
+              statusNow: incident.status,
+              detectedAt: data.incident.detectedAt,
             },
           },
         };

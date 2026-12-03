@@ -78,6 +78,7 @@ describe('explorerQuery (the single URL state → GET /messages mapping, §3.6)'
         domainId: '01933c3a-1b2c-7d4e-8f00-00000000d001',
         riskMin: 600,
         riskMax: 900,
+        atpSeverity: ['high', 'critical'],
         attachments: 'true',
         deliveryStatus: 'deferred',
         quarantineStatus: 'held',
@@ -104,6 +105,7 @@ describe('explorerQuery (the single URL state → GET /messages mapping, §3.6)'
       domainId: '01933c3a-1b2c-7d4e-8f00-00000000d001',
       'riskScore.gte': '600',
       'riskScore.lte': '900',
+      atpSeverity: 'high,critical',
       hasAttachments: 'true',
       deliveryStatus: 'deferred',
       quarantineStatus: 'held',
@@ -198,6 +200,19 @@ describe('explorer URL state', () => {
       from: '2026-11-01T08:00:00.000Z',
       to: '2026-11-02T08:00:00.000Z',
     });
+  });
+
+  it('step ATP-4: atpSeverity is a URL comma list of the four severities (invalid values dropped)', () => {
+    expect(parse('atpSeverity=critical,high,critical').atpSeverity).toEqual(['critical', 'high']);
+    expect(parse('atpSeverity=severe').atpSeverity).toEqual([]);
+    expect(explorerQuery(parse('atpSeverity=medium'), NOW).atpSeverity).toBe('medium');
+    expect('atpSeverity' in explorerQuery(parse(''), NOW)).toBe(false);
+    const cleared = serializeSearchParams(
+      EXPLORER_URL_SHAPE,
+      new URLSearchParams('range=7d&atpSeverity=high'),
+      CLEARED_EXPLORER_FILTERS,
+    );
+    expect(cleared.toString()).toBe('range=7d');
   });
 
   it('"Clear filters" removes every filter but keeps range, sort and view', () => {

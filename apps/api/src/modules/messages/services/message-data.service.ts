@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { MetricsService } from '@email-gateway/common';
+import { atpScoreOf, atpSeveritySchema } from '@email-gateway/security-contracts';
 import { normalizeDomainInput, normalizeUrl } from '@email-gateway/url-security';
 import { API_CONFIG } from '../../../api-config.token';
 import { AuditService } from '../../../audit/audit.service';
@@ -92,6 +93,20 @@ const iso = (value: Date | null): string | null => (value === null ? null : valu
  * A list row as the API item (the domain public id resolved by the caller). Step 7.2 (§2 E5): the
  * subject is withheld for every caller (`subject: null`, `subjectMasked` when one exists).
  */
+/**
+ * The ATP view of a message (step ATP-4 A7, ADR-0115): `score` = `floor(risk_score / 10)`
+ * (0-100), `severity` = `email_messages.atp_severity` (null for messages evaluated before ATP-4).
+ * Null when the message has no risk score.
+ */
+export function atpOf(
+  riskScore: number | null,
+  atpSeverity: string | null,
+): MessageListItem['atp'] {
+  if (riskScore === null) return null;
+  const severity = atpSeveritySchema.safeParse(atpSeverity);
+  return { score: atpScoreOf(riskScore), severity: severity.success ? severity.data : null };
+}
+
 export function toMessageItem(
   row: MessageListRow,
   publicId: string,
@@ -113,6 +128,7 @@ export function toMessageItem(
     finalVerdict: row.finalVerdict as MessageListItem['finalVerdict'],
     finalAction: row.finalAction as MessageListItem['finalAction'],
     riskScore: row.riskScore,
+    atp: atpOf(row.riskScore, row.atpSeverity),
     domainId: domainPublicId,
   };
 }
@@ -255,6 +271,9 @@ export function residualsOf(
         break;
       case 'riskScore':
         if (filters.riskScore) r.riskScore = filters.riskScore;
+        break;
+      case 'atpSeverity':
+        r.atpSeverity = [...(filters.atpSeverity?.values ?? [])];
         break;
       case 'hasAttachments': {
         const value = one(filters.hasAttachments);

@@ -91,7 +91,7 @@ describe('bec engine registration (step 4.4 B1, B13, B16)', () => {
         ai: { localModel: 'shadow', llm: 'off', llmDailyCallLimit: 1000, raiseConfidence: 0.8 },
       },
     });
-    expect(platform.settingsVersion).toMatch(/^bec-map\/1;p=[0-9a-f]{12};t=none$/);
+    expect(platform.settingsVersion).toMatch(/^bec-map\/2;p=[0-9a-f]{12};t=none$/);
     const tenant = becSettingsFor(config, {
       settings: {
         suspiciousScore: 30,

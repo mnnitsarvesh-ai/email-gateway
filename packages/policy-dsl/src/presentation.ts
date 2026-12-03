@@ -21,6 +21,7 @@ import { isValidTimeZone } from './time';
 import {
   ALERT_SEVERITIES,
   DISPOSITION_OF_ACTION,
+  ESCALATE_SEVERITIES,
   isDispositionAction,
   POLICY_HOLD_DISPOSITIONS,
   POLICY_LIMITS,
@@ -53,6 +54,7 @@ export const POLICY_FIELD_GROUP_IDS = [
   'attachments',
   'urls',
   'risk',
+  'threat_protection',
   'dlp',
   'bec',
   'account_takeover',
@@ -78,6 +80,7 @@ export const POLICY_FIELD_GROUPS: readonly PolicyFieldGroup[] = Object.freeze(
       ['attachments', 'Attachments'],
       ['urls', 'Links'],
       ['risk', 'Risk'],
+      ['threat_protection', 'Advanced threat protection'],
       ['dlp', 'Data loss prevention'],
       ['bec', 'Business email compromise'],
       ['account_takeover', 'Account takeover'],
@@ -191,6 +194,9 @@ function groupOf(name: PolicyFieldName): PolicyFieldGroupId {
   if (name.startsWith('scan.')) return 'scan';
   if (name.startsWith('time.')) return 'time';
   if (name.startsWith('ato.')) return 'account_takeover';
+  // Step ATP-4 A4.
+  if (name.startsWith('atp.') || name.startsWith('qr.') || name.startsWith('ti.'))
+    return 'threat_protection';
   throw new Error(`policy field without a presentation group: ${name}`);
 }
 
@@ -203,6 +209,7 @@ const UNITS: Readonly<Partial<Record<PolicyFieldName, PolicyFieldUnit>>> = Objec
   'urls.count': 'count',
   'risk.score': 'score',
   'ato.risk_score': 'score',
+  'atp.score': 'score',
 });
 
 /** Plain-English labels (raw sender identity says so; AI-derived facts say so). */
@@ -244,6 +251,7 @@ const LABELS: Readonly<Record<PolicyFieldName, string>> = Object.freeze({
   'attachment.sha256': 'Attachment SHA-256 hash',
   'attachment.verdict': 'Attachment verdict',
   'attachment.reason_codes': 'Attachment reason codes',
+  'attachment.static_codes': 'Attachment static-analysis codes',
   'attachment.is_archive': 'Attachment is an archive',
   'attachment.encrypted': 'Attachment is an encrypted archive',
   'attachment.type_mismatch': 'Attachment type mismatch',
@@ -265,6 +273,14 @@ const LABELS: Readonly<Record<PolicyFieldName, string>> = Object.freeze({
   'risk.reason_codes': 'Risk reason codes',
   'risk.status': 'Risk scoring status',
   'risk.sandbox_outcome': 'Sandbox outcome',
+  'atp.score': 'ATP score (0–100)',
+  'atp.severity': 'ATP severity',
+  'qr.present': 'Contains a QR-code link',
+  'qr.url_threat': 'QR-code link is a threat',
+  'qr.decode_incomplete': 'QR-code decoding incomplete',
+  'ti.match': 'Threat-intelligence match',
+  'ti.sender_match': 'Sender threat-intelligence match',
+  'ti.tenant_indicator': "Matches the organization's own indicator",
   'dlp.present': 'DLP result available',
   'dlp.action': 'DLP action',
   'dlp.verdict': 'DLP verdict',
@@ -730,6 +746,22 @@ const ACTION_SPECS: Readonly<
     ],
     description:
       'Request an alert to the organization’s administrators. Requested: the notification-worker mails it to the holders of policy:publish while the organization’s policy alerts are enabled (alerts.enabled); recorded otherwise.',
+  },
+  ESCALATE: {
+    label: 'Escalate to a security incident',
+    phrase: 'escalate to a security incident',
+    params: [
+      param({
+        name: 'severity',
+        label: 'Incident severity',
+        type: 'enum',
+        values: ESCALATE_SEVERITIES,
+        description:
+          'Severity of the incident, weakest first: low, medium, high, critical (absent = the message’s ATP severity). Several rules: the highest explicit severity.',
+      }),
+    ],
+    description:
+      'Open the message’s advanced threat protection security incident (category email_threat), or link this evaluation to the one already open and raise its severity if needed. Requested: the policy-engine does it in the evaluation transaction; never changes the delivery decision.',
   },
 };
 

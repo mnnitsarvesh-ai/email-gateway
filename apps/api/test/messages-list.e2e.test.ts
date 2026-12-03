@@ -83,6 +83,7 @@ describe('GET /api/v1/messages (e2e, dependencies stubbed)', () => {
     expect(res.body.data.map((d: { id: string }) => d.id)).toEqual(own.map((m) => m.publicId));
     expect(Object.keys(res.body.data[0]).sort()).toEqual(
       [
+        'atp',
         'attachmentCount',
         'direction',
         'domainId',

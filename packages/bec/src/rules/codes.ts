@@ -1,12 +1,13 @@
 /**
- * Verdict map `bec-map/1` (docs/plan/steps/12-phishing-bec.md B6): rule ids, reason codes,
- * categories, severities and weights, the structural evidence classes, the engine codes, and
+ * Verdict map `bec-map/2` (docs/plan/steps/12-phishing-bec.md B6; step ATP-4 A3 appended the
+ * sender threat-intelligence codes; rules and weights are those of `bec-map/1`): rule ids, reason
+ * codes, categories, severities and weights, the structural evidence classes, the engine codes, and
  * the shared lists (BEC_MAPPER_CODES, BEC_RULE_IDS, BEC_SUPPRESSIBLE_CODES, AI_INDICATORS,
  * AI_FEATURE_NAMES) that `@email-gateway/security-contracts` holds identically (a WP3 contract
  * test asserts equality; this package deliberately does not depend on security-contracts).
  */
 
-export const BEC_RULES_VERSION = 'bec-map/1';
+export const BEC_RULES_VERSION = 'bec-map/2';
 
 export const BEC_RULE_CATEGORIES = [
   'identity',
@@ -137,12 +138,27 @@ export const BEC_AI_CODES = [
 ] as const;
 export type BecAiCode = (typeof BEC_AI_CODES)[number];
 
+/**
+ * Sender threat-intelligence codes (step ATP-4 A3): engine-level codes added by the email-worker's
+ * bec engine after its batched TI lookup; never rules, never part of the deterministic score or
+ * verdict.
+ */
+export const BEC_SENDER_TI_CODES = [
+  'bec.sender.ti_malicious',
+  'bec.sender.ti_suspicious',
+  'bec.sender.ti_low_confidence',
+  'bec.sender.ti_unavailable',
+  'bec.sender.ti_tenant_indicator',
+] as const;
+export type BecSenderTiCode = (typeof BEC_SENDER_TI_CODES)[number];
+
 /** Every code the bec engine can emit (BEC_REASON_CODES in security-contracts). */
 export const BEC_MAPPER_CODES: readonly string[] = [
   ...BEC_RULES.map((r) => r.code),
   ...BEC_ENGINE_CODES,
   BEC_CLEAN_CODE,
   ...BEC_AI_CODES,
+  ...BEC_SENDER_TI_CODES,
 ];
 
 /** B11: rules a tenant may suppress through false-positive feedback. */

@@ -10,6 +10,7 @@ import {
 } from '@/test';
 import {
   PROCESSING_BOUNDS,
+  atpReport,
   deliveryReport,
   emptyTrafficReport,
   histogram,
@@ -27,6 +28,7 @@ type Reports = {
   delivery?: Response | (() => Response);
   processing?: Response | (() => Response);
   topDomains?: Response | (() => Response);
+  atp?: Response | (() => Response);
 };
 
 function mockReports(overrides: Reports = {}, seen: Record<string, URLSearchParams> = {}) {
@@ -54,6 +56,10 @@ function mockReports(overrides: Reports = {}, seen: Record<string, URLSearchPara
     ReportsController_topDomains_v1: ({ url }) => (
       (seen.topDomains = url.searchParams),
       pick('topDomains', () => okJson(topDomainsReport()))
+    ),
+    ReportsController_atp_v1: ({ url }) => (
+      (seen.atp = url.searchParams),
+      pick('atp', () => okJson(atpReport()))
     ),
   });
   return seen;
@@ -95,6 +101,52 @@ describe('Dashboard (design §1.4)', () => {
     );
     await screen.findByRole('img', { name: /Threat verdicts over time\. Total 138/ });
     await expectNoAxeViolations(container);
+  });
+
+  it('step ATP-4: the Advanced threat protection section, its incident link and the campaigns placeholder', async () => {
+    const seen = mockReports();
+    const { container } = renderWithProviders(<DashboardPage />, { route: '/dashboard' });
+    const section = await screen.findByRole('region', { name: 'Advanced threat protection' });
+    await waitFor(() =>
+      expect(within(tile('High and critical ATP severity')).getByText('22')).toBeInTheDocument(),
+    );
+    expect(
+      within(tile('High and critical ATP severity')).getByText(
+        'Low 1,150 · Medium 40 · High 17 · Critical 5 · Unscored 22',
+      ),
+    ).toBeInTheDocument();
+    expect(within(tile('Business email compromise')).getByText('3')).toBeInTheDocument();
+    expect(within(tile('Messages with malicious links')).getByText('11')).toBeInTheDocument();
+    expect(
+      within(tile('Messages with malicious links')).getByText('14 malicious URL results'),
+    ).toBeInTheDocument();
+    expect(within(tile('Sandbox submissions')).getByText('26')).toBeInTheDocument();
+    expect(within(tile('QR codes decoded')).getByText('8')).toBeInTheDocument();
+    expect(within(tile('Open email threat incidents')).getByText('4')).toBeInTheDocument();
+    expect(within(tile('Open email threat incidents')).getByRole('link')).toHaveAttribute(
+      'href',
+      '/incidents?category=email_threat',
+    );
+    const campaigns = within(section).getByRole('region', { name: 'Campaigns' });
+    expect(
+      within(campaigns).getByText('Available with campaign correlation (ATP-5).'),
+    ).toBeInTheDocument();
+    expect(within(campaigns).getByText('Arrives in step ATP-5')).toBeInTheDocument();
+    // The ATP report reads the dashboard range (from/to only).
+    expect([...seen.atp!.keys()].sort()).toEqual(['from', 'to']);
+    await expectNoAxeViolations(container);
+  });
+
+  it('step ATP-4: a failed ATP report leaves the other widgets', async () => {
+    mockReports({
+      atp: apiErrorJson(503, 'report_timeout', 'The report took too long', {
+        requestId: 'req-atp-1',
+      }),
+    });
+    renderWithProviders(<DashboardPage />, { route: '/dashboard' });
+    await waitFor(() => expect(screen.getAllByText('req-atp-1').length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(tile('Spam blocked')).getByText('54')).toBeInTheDocument());
+    expect(screen.getByRole('region', { name: 'Campaigns' })).toBeInTheDocument();
   });
 
   it('shows the definition of a widget in a tooltip', async () => {

@@ -37,6 +37,7 @@ import {
   PolicyEvaluationService,
   type TriggerPayload,
 } from '../../src/evaluation/evaluation.service';
+import { createEvaluationIncidentStore } from '../../src/evaluation/evaluation.module';
 import { PolicyEvaluateConsumer } from '../../src/evaluation/policy-evaluate.consumer';
 import { PolicyMetrics, type PolicyRead } from '../../src/metrics/policy-metrics';
 import { QuarantineMetrics, type QuarantineRead } from '../../src/metrics/quarantine-metrics';
@@ -72,6 +73,22 @@ export const DEFAULT_EML = [
   '.leading dot line',
   '',
 ].join('\r\n');
+
+/** Step ATP-4: the revision-0 risk row of a scanned round (default: score 40, level none, clean). */
+export interface RiskSpec {
+  score: number;
+  level: 'none' | 'low' | 'medium' | 'high' | 'critical';
+  verdict: 'clean' | 'phishing' | 'malware' | 'spam' | 'bec' | 'suspicious';
+  recommendedAction: 'deliver' | 'tag' | 'quarantine';
+  reasonCodes: string[];
+}
+const DEFAULT_RISK: RiskSpec = {
+  score: 40,
+  level: 'none',
+  verdict: 'clean',
+  recommendedAction: 'deliver',
+  reasonCodes: [],
+};
 
 export interface MessageFixture {
   messageId: bigint;
@@ -134,6 +151,7 @@ export function buildPipeline(
     maxReviewDays: config.QUARANTINE_MAX_REVIEW_DAYS,
   };
   const evaluation = new PolicyEvaluationService({
+    incidents: createEvaluationIncidentStore(),
     facts: new FactsRepository(inconsistent),
     atoFacts: atoFactsRepositoryFor(metrics),
     snapshots: new SnapshotRepository(
@@ -231,7 +249,7 @@ export class Fixtures {
       direction?: MessageDirection;
       recipients?: string[];
       round?: number;
-      risk?: boolean;
+      risk?: boolean | RiskSpec;
       eml?: string;
     } = {},
   ): Promise<MessageFixture> {
@@ -342,8 +360,10 @@ export class Fixtures {
   /** The rows of one scan round (also used for a rescan: round + 1). */
   async round(
     m: MessageFixture,
-    options: { failed?: boolean; risk?: boolean } = {},
+    options: { failed?: boolean; risk?: boolean | RiskSpec } = {},
   ): Promise<bigint> {
+    const risk: RiskSpec | null =
+      options.risk === true ? DEFAULT_RISK : options.risk ? options.risk : null;
     const base = {
       receivedAt: m.receivedAt,
       messageId: m.messageId,
@@ -387,7 +407,7 @@ export class Fixtures {
         arc: 'none',
       },
     });
-    if (options.risk) {
+    if (risk) {
       await this.prisma.messageRiskScore.create({
         data: {
           ...base,
@@ -396,12 +416,12 @@ export class Fixtures {
           revision: 0,
           direction: 'inbound',
           status: 'scored',
-          score: 40,
-          level: 'none',
-          verdict: 'clean',
-          recommendedAction: 'deliver',
+          score: risk.score,
+          level: risk.level,
+          verdict: risk.verdict,
+          recommendedAction: risk.recommendedAction,
           hardBlocks: [],
-          reasonCodes: [],
+          reasonCodes: risk.reasonCodes,
           contributions: [],
           groups: {},
           engines: [{ engine: 'rspamd', status: 'definite', outcome: 'clean' }],
@@ -451,7 +471,7 @@ export class Fixtures {
   }
 
   /** Moves a fixture to the next round (as a rescan E19 + E6 would) with new round rows. */
-  async rescan(m: MessageFixture): Promise<MessageFixture> {
+  async rescan(m: MessageFixture, risk: boolean | RiskSpec = true): Promise<MessageFixture> {
     const current = await this.prisma.emailMessage.findUniqueOrThrow({
       where: { id_receivedAt: { id: m.messageId, receivedAt: m.receivedAt } },
       select: { status: true, version: true, lifecycleRound: true },
@@ -488,7 +508,7 @@ export class Fixtures {
       data: { status: 'scanned', version, lifecycleRound: round, statusReason: 'scan_complete' },
     });
     const next: MessageFixture = { ...m, round };
-    next.scanId = await this.round(next, { risk: true });
+    next.scanId = await this.round(next, { risk });
     return next;
   }
 
@@ -809,7 +829,11 @@ export class Fixtures {
         const where = { organizationId: { in: ids } };
         // Step 8.4: synthetic ATO rows (organizations are RESTRICT-referenced).
         await this.prisma.atoAccount.deleteMany({ where });
+        // Step ATP-4: email_threat incidents of ESCALATE (events and links cascade).
+        await this.prisma.securityIncidentLink.deleteMany({ where });
+        await this.prisma.securityIncidentEvent.deleteMany({ where });
         await this.prisma.securityIncident.deleteMany({ where });
+        await this.prisma.auditLog.deleteMany({ where });
         await this.prisma.atoSetting.deleteMany({ where });
         await this.prisma.organizationFeature.deleteMany({ where });
         await this.prisma.quarantineReleaseLog.deleteMany({ where });

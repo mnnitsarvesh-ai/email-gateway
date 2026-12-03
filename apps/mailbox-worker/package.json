@@ -27,6 +27,7 @@
     "@email-gateway/provider-integrations": "workspace:*",
     "@email-gateway/quarantine": "workspace:*",
     "@email-gateway/security-contracts": "workspace:*",
+    "@email-gateway/security-incidents": "workspace:*",
     "@email-gateway/threat-intel": "workspace:*",
     "@nestjs/common": "^11.1.6",
     "@nestjs/core": "^11.1.6",

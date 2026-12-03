@@ -16,8 +16,13 @@ import { LOOKALIKE_RULES, urlDomainSchema } from './url';
  * (§2.0 invariant 4).
  */
 
-/** Mapping version of the BEC verdict map (B6); also the prefix of `settings_version` (B13). */
-export const BEC_MAPPING_VERSION = 'bec-map/1';
+/**
+ * Mapping version of the BEC verdict map (B6); also the prefix of `settings_version` (B13).
+ * `bec-map/2` (step ATP-4 A3, ADR-0115): the sender threat-intelligence codes
+ * (`BEC_SENDER_TI_CODES`) are appended; rules, weights and verdicts are those of `bec-map/1`.
+ * Stored rows keep the version they were written with.
+ */
+export const BEC_MAPPING_VERSION = 'bec-map/2';
 
 /** Verdicts of a `bec_scan_results` row (Prisma `BecVerdict`; `skipped` = not inbound, B1). */
 export const BEC_VERDICTS = ['clean', 'suspicious', 'malicious', 'unknown', 'skipped'] as const;
@@ -235,6 +240,13 @@ export const BEC_REASON_CODES = [
   'bec.ai.corroborated',
   'bec.ai.disagrees',
   'bec.ai.unavailable',
+  // Sender threat intelligence (step ATP-4 A3, bec-map/2): engine-level, never a rule, never a
+  // change of the deterministic verdict.
+  'bec.sender.ti_malicious',
+  'bec.sender.ti_suspicious',
+  'bec.sender.ti_low_confidence',
+  'bec.sender.ti_unavailable',
+  'bec.sender.ti_tenant_indicator',
 ] as const;
 export type BecReasonCode = (typeof BEC_REASON_CODES)[number];
 export const becReasonCodeSchema = z.enum(BEC_REASON_CODES);
@@ -257,6 +269,62 @@ export const BEC_AI_CODES = Object.freeze([
   'bec.ai.disagrees',
   'bec.ai.unavailable',
 ] as const satisfies readonly BecReasonCode[]);
+
+/**
+ * The sender threat-intelligence codes (step ATP-4 A3): one batched lookup of the client IP, the
+ * envelope-sender and header-From addresses and their registrable domains (inbound only). Gate
+ * `malicious` → `bec.sender.ti_malicious`, `suspicious` → `bec.sender.ti_suspicious`,
+ * `informational` → `bec.sender.ti_low_confidence` (the strongest hit decides, one of the three
+ * at most); `bec.sender.ti_tenant_indicator` marks that the deciding hit is the organization's own
+ * indicator; `bec.sender.ti_unavailable` = the lookup failed (the BEC attempt still succeeds).
+ */
+export const BEC_SENDER_TI_CODES = Object.freeze([
+  'bec.sender.ti_malicious',
+  'bec.sender.ti_suspicious',
+  'bec.sender.ti_low_confidence',
+  'bec.sender.ti_unavailable',
+  'bec.sender.ti_tenant_indicator',
+] as const satisfies readonly BecReasonCode[]);
+export type BecSenderTiCode = (typeof BEC_SENDER_TI_CODES)[number];
+
+/** Gate → sender TI code (A3). */
+export const BEC_SENDER_TI_CODE_OF_GATE = Object.freeze({
+  malicious: 'bec.sender.ti_malicious',
+  suspicious: 'bec.sender.ti_suspicious',
+  informational: 'bec.sender.ti_low_confidence',
+} as const satisfies Readonly<Record<'malicious' | 'suspicious' | 'informational', BecReasonCode>>);
+
+/** Key kinds of a sender TI lookup (evidence `keyKind`, A3). */
+export const BEC_SENDER_TI_KEY_KINDS = ['ip', 'cidr', 'email', 'domain'] as const;
+export type BecSenderTiKeyKind = (typeof BEC_SENDER_TI_KEY_KINDS)[number];
+
+/** At most this many keys per sender TI lookup (A3: IP, two addresses, two domains). */
+export const BEC_SENDER_TI_MAX_KEYS = 5;
+
+/** Outcome of the sender TI step of one BEC attempt (A3). */
+export const BEC_SENDER_TI_STATUSES = ['checked', 'unavailable', 'no_keys'] as const;
+export type BecSenderTiStatus = (typeof BEC_SENDER_TI_STATUSES)[number];
+
+/**
+ * The sender TI summary stored in `scan_engine_results.evidence.senderIntel` of an inbound BEC
+ * result (A3): the status, the number of keys looked up and one entry per hit with its key kind,
+ * gate and scope only — never the indicator value, its hash or a source name.
+ */
+export const becSenderIntelEvidenceSchema = z.strictObject({
+  v: z.literal(1),
+  status: z.enum(BEC_SENDER_TI_STATUSES),
+  keys: z.number().int().min(0).max(BEC_SENDER_TI_MAX_KEYS),
+  hits: z
+    .array(
+      z.strictObject({
+        keyKind: z.enum(BEC_SENDER_TI_KEY_KINDS),
+        gate: z.enum(['malicious', 'suspicious', 'informational']),
+        scope: z.enum(['platform', 'tenant']),
+      }),
+    )
+    .max(BEC_SENDER_TI_MAX_KEYS * 2),
+});
+export type BecSenderIntelEvidence = z.infer<typeof becSenderIntelEvidenceSchema>;
 
 /**
  * The codes a tenant may suppress from a false-positive feedback (B11): P1, P2, I2, I3, D1, D3,

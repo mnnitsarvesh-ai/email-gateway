@@ -10,6 +10,7 @@
 // @covers get /api/v1/reports/delivery
 // @covers get /api/v1/reports/processing
 // @covers get /api/v1/reports/top-domains
+// @covers get /api/v1/reports/atp
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from '../src/http/openapi';
 import { InconsistentReadError } from '../src/http/listing/echo-check';
@@ -19,6 +20,8 @@ import {
 } from '../src/modules/reports/domain/latency-histogram';
 import { ReportQueryTimeoutError } from '../src/modules/reports/domain/report-errors';
 import {
+  ATP_REPORT_EXAMPLE,
+  AtpReportSchema,
   DELIVERY_REPORT_EXAMPLE,
   DeliveryReportSchema,
   PROCESSING_REPORT_EXAMPLE,
@@ -55,9 +58,24 @@ beforeEach(() => {
   t.doubles.reports.scanRounds = () => Promise.resolve([]);
   t.doubles.reports.domainVerdicts = () => Promise.resolve([]);
   t.doubles.reports.domains = () => Promise.resolve(new Map());
+  t.doubles.reports.atpSeverity = () => Promise.resolve([]);
+  t.doubles.reports.atpBec = () => Promise.resolve(0);
+  t.doubles.reports.atpMaliciousUrls = () => Promise.resolve({ messages: 0, results: 0 });
+  t.doubles.reports.atpSandbox = () => Promise.resolve([]);
+  t.doubles.reports.atpQr = () => Promise.resolve({ decoded: 0, threats: 0 });
+  t.doubles.reports.atpActiveIncidents = () => Promise.resolve([]);
+  t.doubles.reports.atpOpenedIncidents = () => Promise.resolve(0);
 });
 
-const ALL_REPORTS = ['traffic', 'threats', 'url-clicks', 'delivery', 'processing', 'top-domains'];
+const ALL_REPORTS = [
+  'traffic',
+  'threats',
+  'url-clicks',
+  'delivery',
+  'processing',
+  'top-domains',
+  'atp',
+];
 
 /** Latency samples (cumulative per bound) of the given values in ms. */
 const latency = (bounds: readonly number[], valuesMs: number[]) => ({
@@ -182,6 +200,40 @@ describe('GET /reports/threats', () => {
   it('maps a timeout of either query to 503 report_timeout', async () => {
     t.doubles.reports.quarantine = () => Promise.reject(new ReportQueryTimeoutError('quarantine'));
     const res = await get('/api/v1/reports/threats');
+    expect(res.status).toBe(503);
+    expectCoded(res.body, 'report_timeout');
+  });
+});
+
+describe('GET /reports/atp (step ATP-4 A8)', () => {
+  it('serves every section with zero fill, the campaigns placeholder and strict queries', async () => {
+    t.doubles.reports.atpSeverity = () =>
+      Promise.resolve([
+        { severity: 'high', count: 2 },
+        { severity: null, count: 3 },
+      ]);
+    t.doubles.reports.atpBec = () => Promise.resolve(1);
+    t.doubles.reports.atpActiveIncidents = () =>
+      Promise.resolve([{ severity: 'critical', count: 1 }]);
+    const res = await get('/api/v1/reports/atp');
+    expect(res.status).toBe(200);
+    expect(AtpReportSchema.safeParse(res.body).success).toBe(true);
+    expect(res.body).toMatchObject({
+      severity: { total: 5, high: 2, unscored: 3, low: 0, medium: 0, critical: 0 },
+      bec: { messages: 1 },
+      maliciousUrls: { messages: 0, results: 0 },
+      sandbox: { submissions: 0 },
+      qr: { decoded: 0, threats: 0 },
+      incidents: { active: { total: 1, critical: 1 }, openedInWindow: 0 },
+      campaigns: { available: false, availableFrom: 'ATP-5' },
+    });
+    expect((await get('/api/v1/reports/atp?granularity=hour')).status).toBe(400);
+    expect((await get('/api/v1/reports/atp?from=2020-01-01T00:00:00Z')).status).toBe(400);
+  });
+
+  it('maps a timeout of any statement to 503 report_timeout', async () => {
+    t.doubles.reports.atpQr = () => Promise.reject(new ReportQueryTimeoutError('atp_qr'));
+    const res = await get('/api/v1/reports/atp');
     expect(res.status).toBe(503);
     expectCoded(res.body, 'report_timeout');
   });
@@ -535,6 +587,7 @@ describe('report examples (D14)', () => {
     expect(DeliveryReportSchema.safeParse(DELIVERY_REPORT_EXAMPLE).success).toBe(true);
     expect(ProcessingReportSchema.safeParse(PROCESSING_REPORT_EXAMPLE).success).toBe(true);
     expect(TopDomainsReportSchema.safeParse(TOP_DOMAINS_REPORT_EXAMPLE).success).toBe(true);
+    expect(AtpReportSchema.safeParse(ATP_REPORT_EXAMPLE).success).toBe(true);
     // The outcomes example adds up to the verdict and action marginals.
     const m = THREATS_REPORT_EXAMPLE.messages;
     const sum = (key: 'verdict' | 'action', value: string) =>

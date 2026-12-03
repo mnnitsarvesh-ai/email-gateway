@@ -15,6 +15,8 @@
 // @covers get /api/v1/reports/delivery
 // @covers get /api/v1/reports/processing
 // @covers get /api/v1/reports/top-domains
+// @covers get /api/v1/reports/atp
+import { randomUUID as randomUUIDv4 } from 'node:crypto';
 import { HttpStatus } from '@nestjs/common';
 import { PrismaReadService } from '@email-gateway/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -822,4 +824,306 @@ describe('step 7.1 report timeouts', () => {
       );
     }
   }, 120_000);
+});
+
+describe('step ATP-4: GET /reports/atp (docs/plan/steps/44-atp-score-response-incidents.md A8)', () => {
+  let atpOrg: FixtureOrganization;
+  let otherOrg: FixtureOrganization;
+  let atpKey: string;
+  const aFrom = utcDay(2);
+  const aTo = utcDay(0);
+  const at = (hours: number) => new Date(aFrom.getTime() + hours * HOUR_MS);
+  const hex = (n: number) => n.toString(16).padStart(64, '0');
+
+  /** Scan rounds, URL results, sandbox submissions, QR findings and incidents of one org. */
+  async function seedAtp(target: FixtureOrganization, outside: boolean): Promise<void> {
+    const p = ctx.prisma;
+    const msgs = await insertMessages(ctx, target, [
+      { receivedAt: at(1), direction: 'inbound', verdict: 'phishing', atpSeverity: 'critical' },
+      { receivedAt: at(2), direction: 'inbound', verdict: 'bec', atpSeverity: 'high' },
+      { receivedAt: at(3), direction: 'inbound', verdict: 'bec', atpSeverity: 'medium' },
+      { receivedAt: at(4), direction: 'inbound', verdict: 'clean', atpSeverity: 'low' },
+      { receivedAt: at(5), direction: 'outbound', verdict: 'clean', atpSeverity: null },
+      // Outside the window: never counted.
+      ...(outside
+        ? [
+            {
+              receivedAt: new Date(aTo.getTime() + HOUR_MS),
+              direction: 'inbound' as const,
+              verdict: 'bec' as const,
+              atpSeverity: 'critical' as const,
+            },
+          ]
+        : []),
+    ]);
+    const scans: bigint[] = [];
+    for (const m of msgs) {
+      const scan = await p.emailScan.create({
+        data: {
+          receivedAt: m.receivedAt,
+          messageId: m.id,
+          organizationId: target.id,
+          scanKind: 'initial',
+          status: 'completed',
+          lifecycleRound: 0,
+        },
+        select: { id: true },
+      });
+      scans.push(scan.id);
+    }
+    const urlRow = (i: number, urlSeq: number, verdict: 'malicious' | 'suspicious' | 'clean') => ({
+      receivedAt: msgs[i]!.receivedAt,
+      messageId: msgs[i]!.id,
+      organizationId: target.id,
+      scanId: scans[i]!,
+      urlSeq,
+      urlSha256: hex(i * 100 + urlSeq),
+      verdict,
+      reasonCodes: [],
+      reputation: [],
+      fetchStatus: 'not_attempted' as const,
+      rewritten: false,
+      dynamicRequested: false,
+      fetchCache: 'none' as const,
+      durationMs: 1,
+    });
+    // Message 0: two malicious URLs and a QR-sourced suspicious one; message 1: one malicious;
+    // message 3: clean; the message outside the window: malicious.
+    await p.urlScanResult.createMany({
+      data: [
+        urlRow(0, 0, 'malicious'),
+        urlRow(0, 1, 'malicious'),
+        urlRow(0, 2, 'suspicious'),
+        urlRow(1, 0, 'malicious'),
+        urlRow(3, 0, 'clean'),
+        ...(outside ? [urlRow(5, 0, 'malicious')] : []),
+      ],
+    });
+    const submission = (
+      i: number,
+      attachmentId: number,
+      status: 'completed' | 'pending' | 'skipped',
+      sandboxVerdict: string | null,
+    ) => ({
+      receivedAt: msgs[i]!.receivedAt,
+      messageId: msgs[i]!.id,
+      organizationId: target.id,
+      scanId: scans[i]!,
+      attachmentId: BigInt(attachmentId),
+      partIndex: attachmentId,
+      sha256: hex(9000 + attachmentId),
+      sizeBytes: 100,
+      detectedType: 'pdf',
+      objectKey: `org/${target.id.toString()}/part/fixture-${attachmentId}`,
+      attachmentVerdict: 'suspicious' as const,
+      reasonCodes: [],
+      status,
+      requestedEventId: randomUUIDv4(),
+      sandboxVerdict,
+    });
+    await p.sandboxSubmission.createMany({
+      data: [
+        submission(0, 1, 'completed', 'malicious'),
+        submission(1, 2, 'completed', 'clean'),
+        submission(1, 3, 'pending', null),
+        ...(outside ? [submission(5, 4, 'completed', 'malicious')] : []),
+      ],
+    });
+    const qr = (
+      i: number,
+      imageIndex: number,
+      urlSeq: number | null,
+      status: 'decoded' | 'error',
+    ) => ({
+      receivedAt: msgs[i]!.receivedAt,
+      messageId: msgs[i]!.id,
+      organizationId: target.id,
+      scanId: scans[i]!,
+      imageIndex,
+      symbolIndex: 0,
+      imageOrigin: 'inline_image' as const,
+      imageType: 'png',
+      sizeBytes: 500,
+      status,
+      urlSeq,
+      decoderVersion: 'qr-decode/1;zxing-wasm=fixture',
+      durationMs: 1,
+    });
+    // Decoded: message 0 → URL 2 (suspicious, a threat), message 3 → URL 0 (clean); one error row.
+    await p.qrCodeFinding.createMany({
+      data: [
+        qr(0, 0, 2, 'decoded'),
+        qr(3, 0, 0, 'decoded'),
+        qr(3, 1, null, 'error'),
+        ...(outside ? [qr(5, 0, 0, 'decoded')] : []),
+      ],
+    });
+    const incident = (
+      i: number,
+      status: 'open' | 'resolved',
+      severity: 'high' | 'critical' | 'medium',
+      detectedAt: Date,
+    ) => ({
+      organizationId: target.id,
+      category: 'email_threat' as const,
+      subjectType: 'message' as const,
+      subjectRefId: msgs[i]!.id,
+      subjectRefTime: msgs[i]!.receivedAt,
+      subjectPublicId: randomUUIDv4(),
+      origin: 'policy' as const,
+      status,
+      severity,
+      reasonCodes: [],
+      detectedAt,
+      createdByType: 'system' as const,
+      ...(status === 'resolved' && {
+        resolvedAt: detectedAt,
+        resolutionCode: 'remediated' as const,
+      }),
+    });
+    await p.securityIncident.createMany({
+      data: [
+        incident(0, 'open', 'critical', at(1)),
+        incident(1, 'open', 'high', at(2)),
+        incident(2, 'resolved', 'medium', at(3)),
+        // Active, detected before the window.
+        incident(3, 'open', 'high', new Date(aFrom.getTime() - 3 * DAY_MS)),
+      ],
+    });
+  }
+
+  const deleteAtp = async (ids: bigint[]) => {
+    const where = { organizationId: { in: ids } };
+    await ctx.prisma.securityIncident.deleteMany({ where });
+    await ctx.prisma.qrCodeFinding.deleteMany({ where });
+    await ctx.prisma.sandboxSubmission.deleteMany({ where });
+    await ctx.prisma.urlScanResult.deleteMany({ where });
+  };
+
+  beforeAll(async () => {
+    atpOrg = await fx.createOrganization();
+    otherOrg = await fx.createOrganization();
+    fx.registerCleanup(() => deleteInsightFixtures(ctx, [atpOrg.id, otherOrg.id]));
+    fx.registerCleanup(() => deleteAtp([atpOrg.id, otherOrg.id]));
+    atpKey = await fx.createApiKey(atpOrg, ['report:read']);
+    await seedAtp(atpOrg, true);
+    // The same shapes in another organization: never counted for atpOrg.
+    await seedAtp(otherOrg, false);
+    await waitFor(
+      async () =>
+        (await reader(ctx).securityIncident.count({ where: { organizationId: atpOrg.id } })) +
+        (await reader(ctx).qrCodeFinding.count({ where: { organizationId: atpOrg.id } })),
+      4 + 4,
+    );
+  });
+
+  it('counts every section of the fixture inside the window, own organization only', async () => {
+    const res = await ctx.http
+      .get(q('/api/v1/reports/atp', { from: aFrom.toISOString(), to: aTo.toISOString() }))
+      .set(apiKeyHeader(atpKey))
+      .expect(200);
+    expect(res.body).toMatchObject({
+      from: aFrom.toISOString(),
+      to: aTo.toISOString(),
+      severity: { total: 5, low: 1, medium: 1, high: 1, critical: 1, unscored: 1 },
+      bec: { messages: 2 },
+      maliciousUrls: { messages: 2, results: 3 },
+      sandbox: {
+        submissions: 3,
+        statuses: { completed: 2, pending: 1 },
+        verdicts: { malicious: 1, clean: 1, none: 1 },
+      },
+      qr: { decoded: 2, threats: 1 },
+      incidents: {
+        active: { total: 3, critical: 1, high: 2, medium: 0, low: 0 },
+        openedInWindow: 3,
+      },
+      campaigns: { available: false, availableFrom: 'ATP-5' },
+    });
+    // Counts only: no address, URL hash or object key.
+    expect(JSON.stringify(res.body)).not.toMatch(/@|org\/|[0-9a-f]{64}/);
+    // Cached per organization and window.
+    const key = reportCacheKey(atpOrg.id, 'atp', {
+      from: aFrom.toISOString(),
+      to: aTo.toISOString(),
+    });
+    expect(await ctx.get(KeyValueStore).get(key)).not.toBeNull();
+    // Same permission as the threats report.
+    const noReport = await fx.createApiKey(atpOrg, ['message:read']);
+    await ctx.http.get('/api/v1/reports/atp').set(apiKeyHeader(noReport)).expect(403);
+    const tooLong = await ctx.http
+      .get(q('/api/v1/reports/atp', { from: utcDay(60).toISOString() }))
+      .set(apiKeyHeader(atpKey));
+    expect(tooLong.status).toBe(400);
+  });
+
+  it('EXPLAIN: organization first, indexed joins, partitions pruned', async () => {
+    const scope = systemScope(atpOrg.id);
+    const window = { from: aFrom, to: aTo };
+    const check = async (
+      sql: Parameters<typeof explain>[1],
+      expected: Array<{ table: string; key: string; pruned?: boolean; indexOnly?: boolean }>,
+    ) => {
+      const { tables, text } = await explain(ctx, sql);
+      for (const e of expected) {
+        const t = tables.find((x) => x.table_name === e.table);
+        expect(t, `${e.table}: ${text}`).toBeDefined();
+        expect(t!.key, text).toBe(e.key);
+        expect(t!.access_type, text).not.toBe('ALL');
+        if (e.indexOnly) expect(t!.using_index, text).toBe(true);
+        if (e.pruned) {
+          expect(t!.partitions!.length, text).toBeLessThan(
+            (await partitionsOf(ctx, e.table)).length,
+          );
+        }
+      }
+    };
+    const messagesIdx = 'email_messages_org_received_dir_verdict_src_idx';
+    await check(reportSql.atpSeverity(scope, window, 10_000), [
+      { table: 'email_messages', key: messagesIdx, pruned: true },
+    ]);
+    await check(reportSql.atpBec(scope, window, 10_000), [
+      { table: 'email_messages', key: messagesIdx, pruned: true, indexOnly: true },
+    ]);
+    const urls = await explain(ctx, reportSql.atpMaliciousUrls(scope, window, 10_000));
+    const m = urls.tables.find((x) => x.table_name === 'm')!;
+    expect(m.key, urls.text).toBe(messagesIdx);
+    expect(m.using_index, urls.text).toBe(true);
+    expect(m.partitions!.length).toBeLessThan((await partitionsOf(ctx, 'email_messages')).length);
+    const u = urls.tables.find((x) => x.table_name === 'u')!;
+    expect(u.key, urls.text).toBe('url_scan_results_message_id_received_at_idx');
+    expect(u.access_type, urls.text).toBe('ref');
+    const sandbox = await explain(ctx, reportSql.atpSandbox(scope, window, 10_000));
+    const s = sandbox.tables.find((x) => x.table_name === 's')!;
+    expect(s.key, sandbox.text).toBe('email_scans_org_received_kind_status_idx');
+    expect(s.partitions!.length).toBeLessThan((await partitionsOf(ctx, 'email_scans')).length);
+    const x = sandbox.tables.find((t) => t.table_name === 'x')!;
+    expect(x.key, sandbox.text).toBe('sandbox_submissions_scan_id_attachment_id_received_at_key');
+    expect(x.access_type, sandbox.text).toBe('ref');
+    const qr = await explain(ctx, reportSql.atpQr(scope, window, 10_000));
+    const qt = qr.tables.find((t) => t.table_name === 'q')!;
+    expect(qt.key, qr.text).toBe('qr_code_findings_organization_id_received_at_idx');
+    expect(qt.access_type, qr.text).toBe('range');
+    expect(qt.partitions!.length).toBeLessThan(
+      (await partitionsOf(ctx, 'qr_code_findings')).length,
+    );
+    const qu = qr.tables.find((t) => t.table_name === 'u')!;
+    expect(qu.key, qr.text).toBe('url_scan_results_scan_id_url_seq_received_at_key');
+    expect(['eq_ref', 'ref']).toContain(qu.access_type);
+    for (const [sql, key] of [
+      [
+        reportSql.atpActiveIncidents(scope, 10_000),
+        'security_incidents_organization_id_category_status_detected__idx',
+      ],
+      [
+        reportSql.atpOpenedIncidents(scope, window, 10_000),
+        'security_incidents_organization_id_category_severity_detecte_idx',
+      ],
+    ] as const) {
+      const { tables, text } = await explain(ctx, sql);
+      const t = tables.find((y) => y.table_name === 'security_incidents')!;
+      expect(t.key, text).toBe(key);
+      expect(['range', 'ref']).toContain(t.access_type);
+    }
+  });
 });

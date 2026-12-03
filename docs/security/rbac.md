@@ -95,6 +95,8 @@ The `permissions` table is seeded from `PERMISSIONS` in `packages/database/src/s
 | `remediation:write`            | Manage API-mode protection: change feeds, mailbox inventory and resync; grant mailbox access (step API-1; category `remediation`)        |
 | `remediation:purge`            | Search, purge, approve and restore clawbacks of API-mode copies across mailboxes (step API-3; category `remediation`)                    |
 | `threat_intel:manage`          | Add, change and remove the organization's own threat indicators (step ATP-1; category `threat_intel`)                                    |
+| `threat_incidents:read`        | View advanced threat protection security incidents (step ATP-4; category `threat_incidents`)                                             |
+| `threat_incidents:manage`      | Triage, assign, annotate and open advanced threat protection security incidents (step ATP-4; category `threat_incidents`)                |
 
 Step 8.6 (ADR-0089) also re-scoped `archive:read` to "View archive configuration, retention policies, key versions and status (no records)" (it is in the read set) and exports `ARCHIVE_ACCESS_PERMISSIONS` = `archive:search`, `archive:retrieve`, `archive:export`, `archive:legal_hold`, `archive:manage`, `ediscovery:manage` (the permissions that open archived mail or govern it).
 
@@ -202,6 +204,8 @@ Generated from the seed catalog (`SYSTEM_ROLES`); if the catalog changes, regene
 | `remediation:write`            |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 | `remediation:purge`            |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 | `threat_intel:manage`          |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
+| `threat_incidents:read`        |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
+| `threat_incidents:manage`      |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 
 **Platform roles** are the roles that hold any `platform:*` permission: `super_admin` and `platform_admin` (`PLATFORM_ROLE_KEYS`). They can be assigned only to users of the platform organization (`kind = platform`); assigning one in a customer organization is `400`. Customer organizations never see platform roles in `GET /roles` or `GET /roles/{key}` (`404`). Domain Admin is organization-wide; per-domain scoping of roles is out of scope for now.
 
@@ -621,6 +625,17 @@ Design [35-api-mode-protection.md](../plan/steps/35-api-mode-protection.md) §3.
 **Role matrix excerpt** (seed catalog): `remediation:read` — super_admin, platform_admin, organization_admin, domain_admin, security_analyst, compliance_auditor, read_only_user; `remediation:write` — super_admin, organization_admin, security_analyst. quarantine_reviewer, mailbox_user and compliance_officer hold neither. The `api` and `hybrid` modes additionally need the plan feature `api_mode_protection` (`403 api_mode_not_enabled`), which is not a permission.
 
 **Why a second permission for mailbox access (ADR-0099).** The mailbox-access profiles are write-capable at the provider (Microsoft Graph `Mail.ReadWrite`, Google `gmail.modify`, used by step API-2 to remove threats); `integration:manage` alone (e.g. a domain admin wiring mail flow) cannot consent to them. Revoking the grant stops the change feeds and the inventory at the mailbox-worker's next claim; journal detection continues.
+
+## Advanced threat protection incidents (step ATP-4)
+
+Design [44-atp-score-response-incidents.md](../plan/steps/44-atp-score-response-incidents.md) A6; [ADR-0116](../architecture/adr/0116-escalate-action-and-email-threat-incidents.md). Two new tenant permissions (migration `atp_score_response_incidents`, category `threat_incidents`; MFA-free like `ato:manage`; NOT in `TENANT_READ_PERMISSIONS`; additive grants):
+
+| Permission                | Routes                                                                                                                                                                                | Holders (seed catalog)                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `threat_incidents:read`   | `email_threat` incidents through the generic routes: `GET /incidents[/{id}]`, `…/timeline`, `…/messages`, `…/report` (each route's `any` list holds every category's read permission) | super_admin, platform_admin, organization_admin, security_analyst, compliance_auditor |
+| `threat_incidents:manage` | `POST /incidents` (category `email_threat`, subject `{ type: "message", id }`), `PATCH /incidents/{id}`, `POST /incidents/{id}/notes` for `email_threat` incidents                    | super_admin, organization_admin, security_analyst                                     |
+
+An `email_threat` incident is invisible (`404 incident_not_found`) without `threat_incidents:read`, exactly like an account takeover incident without `ato:read`; holding one category's permission never shows the other category. The category has no plan feature (always on). `GET /reports/atp` needs `report:read` like the other reports (counts only, no incident content).
 
 ## Threat intelligence (step ATP-1)
 

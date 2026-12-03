@@ -94,6 +94,8 @@ const URL_INFORMATIONAL = new Set([
   'url.charset_guess',
   'url.fetch_skipped_limit',
   'url.intel_low_confidence',
+  // risk-signals/2 scores the QR marker (qr_url_present, 40) but it never raises the URL verdict.
+  'url.from_qr',
 ]);
 const URL_UNKNOWN = [
   'url.fetch_timeout',
@@ -120,7 +122,7 @@ describe('synthetic dataset risk-calibration-1 (§9.2)', () => {
       expect(fixtures.filter((f) => f.class === cls)).toHaveLength(DATASET_CLASS_SIZES[cls]);
     }
     expect(new Set(fixtures.map((f) => f.id)).size).toBe(fixtures.length);
-    expect(fixtures).toHaveLength(1050);
+    expect(fixtures).toHaveLength(1130);
   });
 
   it('every fixture is a schema-valid input with a valid band', () => {

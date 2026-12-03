@@ -92,7 +92,13 @@ const preferences: SuccessBody<'NotificationsController_preferences_v1'> = {
   optOut: ['policy_alert'],
   quarantineDigestOptOut: false,
   quarantineDigestOptOutAllowed: true,
-  kinds: ['threat_detected', 'domain_dns_failed', 'policy_alert', 'dlp_detected'],
+  kinds: [
+    'threat_detected',
+    'domain_dns_failed',
+    'policy_alert',
+    'dlp_detected',
+    'security_incident',
+  ],
   invalidStored: false,
 };
 
@@ -275,6 +281,34 @@ describe('Settings: notifications and preferences', () => {
     await user.click(screen.getByRole('button', { name: 'Save preferences' }));
     await waitFor(() =>
       expect(body).toEqual({ optOut: ['threat_detected'], quarantineDigestOptOut: true }),
+    );
+    expectRequestMatchesContract('NotificationsController_putPreferences_v1', body);
+  });
+
+  it('step ATP-4: opts out of security incident alerts', async () => {
+    let body: unknown = null;
+    mockApi({
+      NotificationsController_preferences_v1: () => okJson(preferences),
+      NotificationsController_putPreferences_v1: ({ body: b }) => (
+        (body = b),
+        okJson({ ...preferences, optOut: ['policy_alert', 'security_incident'] })
+      ),
+    });
+    const { user } = renderWithProviders(<SettingsPage />, {
+      route: '/settings?tab=preferences',
+      role: 'security_analyst',
+    });
+    const box = await screen.findByRole('checkbox', {
+      name: 'Security incidents opened (email threats)',
+    });
+    expect(box).toBeChecked();
+    await user.click(box);
+    await user.click(screen.getByRole('button', { name: 'Save preferences' }));
+    await waitFor(() =>
+      expect(body).toEqual({
+        optOut: ['policy_alert', 'security_incident'],
+        quarantineDigestOptOut: false,
+      }),
     );
     expectRequestMatchesContract('NotificationsController_putPreferences_v1', body);
   });

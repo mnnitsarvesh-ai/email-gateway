@@ -73,6 +73,7 @@ function preferencesOf(key: string): Preferences {
         'policy_alert',
         'quarantine_admin_alert',
         'quarantine_approval_requested',
+        'security_incident',
       ],
       invalidStored: false,
     };

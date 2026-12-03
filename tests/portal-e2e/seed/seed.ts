@@ -53,8 +53,10 @@ import {
   BETA_ATO_PLAN,
   DELTA_ATO_PLAN,
   expectAtoDashboard,
+  platformAtpSeverity,
   seedAto,
   seedAtoTenant,
+  seedEmailThreatIncident,
 } from './ato';
 import {
   ZETA,
@@ -106,7 +108,7 @@ export const ALPHA_AUDIT_ROWS = 70;
 /** Alpha's tenant request budget (the enterprise plan value; standard is 300). */
 export const ALPHA_API_REQUESTS_PER_MINUTE = 1_200;
 /** Users of the role table below that belong to alpha (every role key starting with `alpha`). */
-export const ALPHA_ROLE_USERS = 12;
+export const ALPHA_ROLE_USERS = 13;
 
 function generatePassword(): string {
   return `E2e-${randomBytes(12).toString('base64url')}-7a`;
@@ -847,6 +849,13 @@ export async function seed(): Promise<SeedSummary> {
         org: 'platform',
         name: 'E2E Platform Admin',
       },
+      // Step ATP-4: account takeover reader only (custom role below): no email_threat incidents.
+      alphaAtoReader: {
+        email: `ato-reader@${ALPHA_DOMAIN}`,
+        roles: [],
+        org: 'alpha',
+        name: 'Alpha ATO Reader',
+      },
     };
     const orgOf = { alpha, beta, gamma, delta, epsilon, zeta, eta, theta, platform } as const;
     const users = {} as Record<UserKey, E2eUser>;
@@ -952,6 +961,31 @@ export async function seed(): Promise<SeedSummary> {
       },
     });
     const threatIntel = await seedThreatIntel(p, theta);
+    // Step ATP-4: the alpha custom role holding only `ato:read`.
+    {
+      const permission = await p.permission.findUniqueOrThrow({
+        where: { key: 'ato:read' },
+        select: { id: true },
+      });
+      const role = await p.role.create({
+        data: {
+          organizationId: alpha.id,
+          key: 'e2e-ato-reader',
+          name: 'ATO reader',
+          description: 'Reads account takeover incidents only (e2e, step ATP-4)',
+          isSystem: false,
+        },
+        select: { id: true },
+      });
+      await p.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+      await p.userRole.create({
+        data: {
+          userId: userIds.get(spec.alphaAtoReader.email)!,
+          roleId: role.id,
+          organizationId: alpha.id,
+        },
+      });
+    }
     // Step AI-3: the delta user the assistant spec disables (nobody signs in as it).
     const deltaOffboard = await createUser(p, delta, {
       email: DELTA_OFFBOARD_USER.email,
@@ -1008,6 +1042,48 @@ export async function seed(): Promise<SeedSummary> {
       const found = [...alphaMessages, ...betaMessages].find((m) => m.plan.key === key);
       if (!found) throw new Error(`seed plan has no message ${key}`);
       return found;
+    };
+
+    // Step ATP-4 A7: the ATP severity the policy-engine records next to the risk score (platform
+    // bands; the e2e tenants use the platform risk profile), then one email_threat incident per
+    // tenant opened through the library's ESCALATE path.
+    for (const m of [...alphaMessages, ...betaMessages]) {
+      if (m.plan.riskScore === null || m.plan.riskScore === undefined) continue;
+      await p.emailMessage.update({
+        where: { id_receivedAt: { id: m.id, receivedAt: m.plan.receivedAt } },
+        data: { atpSeverity: platformAtpSeverity(m.plan.riskScore) },
+        select: { id: true },
+      });
+    }
+    const threatMessage = byKey('alpha-detail-phish');
+    const atpSeed = {
+      alpha: {
+        messageId: threatMessage.publicId,
+        incidentId: await seedEmailThreatIncident(
+          p,
+          alpha.id,
+          {
+            id: threatMessage.id,
+            receivedAt: threatMessage.plan.receivedAt,
+            publicId: threatMessage.publicId,
+          },
+          {
+            severity: platformAtpSeverity(threatMessage.plan.riskScore ?? 900),
+            riskVerdict: 'phishing',
+          },
+        ),
+      },
+      beta: {
+        incidentId: await (async () => {
+          const m = betaMessages[0]!;
+          return seedEmailThreatIncident(
+            p,
+            beta.id,
+            { id: m.id, receivedAt: m.plan.receivedAt, publicId: m.publicId },
+            { severity: 'critical', riskVerdict: 'phishing' },
+          );
+        })(),
+      },
     };
 
     // Objects: the EML of the special messages and the decoded HTML part of the preview message
@@ -1480,6 +1556,7 @@ export async function seed(): Promise<SeedSummary> {
         beta: ato.beta,
         expected: expectAtoDashboard(ALPHA_ATO_PLAN),
       },
+      atp: atpSeed,
     };
     writeState(state);
     return {

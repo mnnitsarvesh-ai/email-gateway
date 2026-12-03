@@ -17,6 +17,11 @@ import {
   type LoadedSnapshot,
   type PolicyRead,
 } from '@email-gateway/policy-runtime';
+import {
+  emailThreatIncidentHandler,
+  IncidentCategoryRegistry,
+  IncidentStore,
+} from '@email-gateway/security-incidents';
 import { CopiesHandler } from './copies/copies.handler';
 import { S3HeaderReader, type HeaderReader } from './copies/header-reader';
 import { S3EmlSink, type EmlSink } from './feeds/eml-sink';
@@ -166,6 +171,11 @@ export class MailboxComponents {
     };
     this.policyEvaluator = new CopyPolicyEvaluator({
       enabled: config.API_MODE_POLICY_EVALUATION_ENABLED,
+      // Step ATP-4 A5: ESCALATE of API-mode copies opens or links email_threat incidents.
+      incidents: new IncidentStore({
+        registry: new IncidentCategoryRegistry([emailThreatIncidentHandler()]),
+        now,
+      }),
       facts: new FactsRepository(inconsistent),
       snapshots: new SnapshotRepository(
         new SnapshotCache<LoadedSnapshot>(config.POLICY_SNAPSHOT_CACHE_MAX_ENTRIES),

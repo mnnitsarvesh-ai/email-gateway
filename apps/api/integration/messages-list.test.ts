@@ -67,6 +67,8 @@ beforeAll(async () => {
               : [`r${i}-${runId}@acme.example`],
         envelopeFrom: i === 4 ? `boss-${runId}@corp.example` : `sender-${runId}@vendor.example`,
         riskScore: i * 150,
+        // Step ATP-4 A7: the first message predates ATP-4 (no severity).
+        atpSeverity: ([null, 'low', 'medium', 'medium', 'high', 'critical'] as const)[i],
       }),
     );
   }
@@ -76,6 +78,7 @@ beforeAll(async () => {
       receivedAt: new Date(now - (i + 1) * 10 * MIN),
       recipients: [hot],
       verdict: 'phishing',
+      atpSeverity: 'critical',
     });
   }
   // A message outside the default 24 h window.
@@ -142,6 +145,45 @@ describe('GET /messages against the replica', () => {
     expect(ids((await list(`?verdict=clean&recipient=${hot}`)).body)).toEqual(
       [1, 3].map((i) => seeded[i]!.publicId),
     );
+  });
+
+  it('step ATP-4: the atp view of items and the atpSeverity residual filter with its cursor', async () => {
+    const all = await list('');
+    const byId = new Map(
+      (all.body.data as Array<{ id: string; atp: unknown }>).map((d) => [d.id, d.atp]),
+    );
+    expect(byId.get(seeded[0]!.publicId)).toEqual({ score: 0, severity: null });
+    expect(byId.get(seeded[4]!.publicId)).toEqual({ score: 60, severity: 'high' });
+    expect(byId.get(seeded[5]!.publicId)).toEqual({ score: 75, severity: 'critical' });
+    // Residual over the index plan (`scan`): the other organization's critical rows never match.
+    expect(ids((await list('?atpSeverity=medium,critical')).body)).toEqual(
+      [2, 3, 5].map((i) => seeded[i]!.publicId),
+    );
+    expect(ids((await list('?atpSeverity=critical&verdict=phishing,clean')).body)).toEqual([
+      seeded[5]!.publicId,
+    ]);
+    // Residual of the verdict driver.
+    expect(ids((await list('?verdict=phishing&atpSeverity=medium,high')).body)).toEqual(
+      [2, 4].map((i) => seeded[i]!.publicId),
+    );
+    const first = await list('?atpSeverity=medium,high,critical&limit=2');
+    expect(ids(first.body)).toEqual([2, 3].map((i) => seeded[i]!.publicId));
+    const second = await list(
+      `?atpSeverity=medium,high,critical&limit=2&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    );
+    expect(ids(second.body)).toEqual([4, 5].map((i) => seeded[i]!.publicId));
+    // The cursor is bound to the filters.
+    const rebound = await list(
+      `?atpSeverity=low&limit=2&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    );
+    expect(rebound.status).toBe(400);
+    expect(rebound.body.code).toBe('cursor_invalid');
+    const invalid = await list('?atpSeverity=severe');
+    expect(invalid.status).toBe(400);
+    const keyB = apiKeyHeader(await fx.createApiKey(other, ['message:read']));
+    const b = await list('?atpSeverity=critical', keyB);
+    expect(b.body.data).toHaveLength(3);
+    expect(ids(b.body).some((id) => seeded.some((m) => m.publicId === id))).toBe(false);
   });
 
   it('recipient plan: own messages to the address, a message with the address twice once', async () => {

@@ -416,7 +416,9 @@ export function projectCandidates(event: EventEnvelope<unknown>): Candidate[] {
       ];
     }
     // Step 8.4 D16: metadata-only public events built from the payload (no direction, domain or
-    // verdict: they pass those filters; `minSeverity` applies).
+    // verdict: they pass those filters; `minSeverity` applies). Step ATP-4 A9: an opened incident
+    // of any category except account takeover (ATO keeps its own notices) requests the
+    // `security_incident` alert.
     case EventTypes.SecurityIncidentCreated: {
       const p = event.payload as SecurityIncidentCreatedV1;
       return [
@@ -425,7 +427,7 @@ export function projectCandidates(event: EventEnvelope<unknown>): Candidate[] {
           type: 'security.incident.created',
           subKey: '',
           severity: incidentWebhookSeverity(p.severity),
-          alert: null,
+          alert: p.category === 'account_takeover' ? null : 'security_incident',
         },
       ];
     }

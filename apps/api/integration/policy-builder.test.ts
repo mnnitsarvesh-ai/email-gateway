@@ -22,6 +22,7 @@ import { POLICY_JSON_BODY_LIMIT_BYTES } from '../src/http/policy-body-limit';
 import { PolicyTenantDataRepository } from '../src/modules/tenant-data/policy-tenant-data.repository';
 import {
   departmentExceptionDefinition,
+  escalateDefinition,
   quarantineDomainDefinition,
   tagAllDefinition,
 } from '../test/support/policy-fixtures';
@@ -193,6 +194,33 @@ describe('POST /policies/validate on the replica (§4.2)', () => {
       .set(headers(readOnlyA))
       .send({ definition: tagAllDefinition() })
       .expect(403);
+    expect(await policyChecksums(ctx, orgA)).toEqual(before);
+  });
+
+  it('step ATP-4: validates ESCALATE with an optional severity and the ATP fields', async () => {
+    const before = await policyChecksums(ctx, orgA);
+    const ok = await ctx.http
+      .post(`${P}/validate`)
+      .set(headers(analystA))
+      .send({ definition: escalateDefinition() })
+      .expect(200);
+    expect(ok.body).toMatchObject({ valid: true, ruleCount: 1, violations: [] });
+    const noSeverity = escalateDefinition();
+    noSeverity.rules[0]!.actions = [{ type: 'ESCALATE' } as never];
+    noSeverity.rules[0]!.when = { field: 'ti.match', op: 'gte', value: 'suspicious' };
+    const plain = await ctx.http
+      .post(`${P}/validate`)
+      .set(headers(analystA))
+      .send({ definition: noSeverity })
+      .expect(200);
+    expect(plain.body.valid).toBe(true);
+    const bad = await ctx.http
+      .post(`${P}/validate`)
+      .set(headers(analystA))
+      .send({ definition: escalateDefinition('severe') })
+      .expect(200);
+    expect(bad.body.valid).toBe(false);
+    expect(bad.body.violations.length).toBeGreaterThan(0);
     expect(await policyChecksums(ctx, orgA)).toEqual(before);
   });
 

@@ -1,5 +1,6 @@
 import { BEC_RULES, type EngineName } from '@email-gateway/security-contracts';
 import { canonicalJson, sha256Hex } from './canonical';
+import { contributionConfidence } from './confidence';
 import { renderExplanation } from './explanation';
 import {
   HARD_BLOCK_VERDICT_PRIORITY,
@@ -59,7 +60,8 @@ import {
 } from './vocabulary';
 
 /**
- * The scorer `risk-score/1` (step 5.1 R2–R11; ADR-0041). A pure function of
+ * The scorer `risk-score/1` (step 5.1 R2–R11; ADR-0041) over the signal map `risk-signals/2`
+ * (step ATP-4: a confidence per contribution, ADR-0115). A pure function of
  * `(ScoringInput, ResolvedProfile)` with integer arithmetic only (points on 0–1000, factors in
  * permille, floor after every multiplication): no clock, no randomness, no I/O. Never throws for
  * a schema-valid input and profile (property-tested).
@@ -364,6 +366,8 @@ export function scoreRisk(input: ScoringInput, resolved: ResolvedProfile): RiskR
         weight: w,
         codes: [...m.assertions].sort(compareText).slice(0, MAX_CONTRIBUTION_CODES),
         applied: permille(v, multiplier),
+        // risk-signals/2 (ATP-4 A2.1): over every assertion, not only the eight recorded codes.
+        confidence: contributionConfidence(m.def, m.assertions),
       });
     }
     const combine = (xs: number[]): number =>

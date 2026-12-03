@@ -1066,6 +1066,9 @@ importers:
       '@email-gateway/security-contracts':
         specifier: workspace:*
         version: link:../../packages/security-contracts
+      '@email-gateway/security-incidents':
+        specifier: workspace:*
+        version: link:../../packages/security-incidents
       '@email-gateway/threat-intel':
         specifier: workspace:*
         version: link:../../packages/threat-intel
@@ -1218,6 +1221,9 @@ importers:
       '@email-gateway/security-contracts':
         specifier: workspace:*
         version: link:../../packages/security-contracts
+      '@email-gateway/security-incidents':
+        specifier: workspace:*
+        version: link:../../packages/security-incidents
       '@email-gateway/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -2041,9 +2047,15 @@ importers:
       '@email-gateway/policy-dsl':
         specifier: workspace:*
         version: link:../policy-dsl
+      '@email-gateway/risk-scoring':
+        specifier: workspace:*
+        version: link:../risk-scoring
       '@email-gateway/security-contracts':
         specifier: workspace:*
         version: link:../security-contracts
+      '@email-gateway/security-incidents':
+        specifier: workspace:*
+        version: link:../security-incidents
 
   packages/provider-integrations:
     dependencies:
@@ -2141,6 +2153,9 @@ importers:
       '@email-gateway/logger':
         specifier: workspace:*
         version: link:../logger
+      '@email-gateway/risk-scoring':
+        specifier: workspace:*
+        version: link:../risk-scoring
       '@email-gateway/security-contracts':
         specifier: workspace:*
         version: link:../security-contracts

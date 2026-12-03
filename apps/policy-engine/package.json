@@ -26,6 +26,7 @@
     "@email-gateway/policy-runtime": "workspace:*",
     "@email-gateway/quarantine": "workspace:*",
     "@email-gateway/security-contracts": "workspace:*",
+    "@email-gateway/security-incidents": "workspace:*",
     "@email-gateway/shared-types": "workspace:*",
     "@email-gateway/url-security": "workspace:*",
     "@nestjs/common": "^11.1.6",

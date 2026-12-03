@@ -3,8 +3,8 @@
 
 import type { OperationMeta, RouteMatcher } from './operation-types';
 
-/** Snapshot facts: 514 operations, OpenAPI 3.0.0, API v1. */
-export const OPERATION_COUNT = 514;
+/** Snapshot facts: 515 operations, OpenAPI 3.0.0, API v1. */
+export const OPERATION_COUNT = 515;
 
 export const operations = {
   ApiKeysController_create_v1: {
@@ -4220,7 +4220,7 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/incidents/{incidentId}/notes',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:manage'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:manage', 'threat_incidents:manage'] }],
     public: false,
     idempotency: 'required',
     cursor: null,
@@ -4236,7 +4236,7 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/incidents',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:manage'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:manage', 'threat_incidents:manage'] }],
     public: false,
     idempotency: 'required',
     cursor: null,
@@ -4252,7 +4252,7 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/incidents/{incidentId}',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:read'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] }],
     public: false,
     idempotency: null,
     cursor: null,
@@ -4268,7 +4268,7 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/incidents',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:read'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] }],
     public: false,
     idempotency: null,
     cursor: 'v1',
@@ -4284,7 +4284,7 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/incidents/{incidentId}/messages',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:read'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] }],
     public: false,
     idempotency: null,
     cursor: 'v1',
@@ -4300,7 +4300,7 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/incidents/{incidentId}/report',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:read'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] }],
     public: false,
     idempotency: null,
     cursor: null,
@@ -4316,7 +4316,7 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/incidents/{incidentId}/timeline',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:read'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] }],
     public: false,
     idempotency: null,
     cursor: 'v1',
@@ -4332,7 +4332,7 @@ export const operations = {
     method: 'PATCH',
     path: '/api/v1/incidents/{incidentId}',
     tag: 'incidents',
-    permissions: [{ mode: 'any', permissions: ['ato:manage'] }],
+    permissions: [{ mode: 'any', permissions: ['ato:manage', 'threat_incidents:manage'] }],
     public: false,
     idempotency: 'required',
     cursor: null,
@@ -6649,6 +6649,22 @@ export const operations = {
     secretReplay: null,
     listKey: 'data',
     sort: ['-id'],
+    bffOnly: false,
+  },
+  ReportsController_atp_v1: {
+    operationId: 'ReportsController_atp_v1',
+    method: 'GET',
+    path: '/api/v1/reports/atp',
+    tag: 'reports',
+    permissions: [{ mode: 'all', permissions: ['report:read'] }],
+    public: false,
+    idempotency: null,
+    cursor: null,
+    rateClass: 'expensive',
+    returnsSecret: false,
+    secretReplay: null,
+    listKey: null,
+    sort: null,
     bffOnly: false,
   },
   ReportsController_delivery_v1: {
@@ -10366,6 +10382,7 @@ export const routeMatchers: readonly RouteMatcher<OperationId>[] = [
     segments: ['recipients', 'suppressions'],
     operationId: 'RecipientSuppressionsController_create_v1',
   },
+  { method: 'GET', segments: ['reports', 'atp'], operationId: 'ReportsController_atp_v1' },
   {
     method: 'GET',
     segments: ['reports', 'delivery'],

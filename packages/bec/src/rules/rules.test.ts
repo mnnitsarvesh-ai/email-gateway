@@ -139,7 +139,7 @@ describe('baseline', () => {
       verdict: 'clean',
       score: 0,
       codes: ['clean.below_threshold'],
-      rulesVersion: 'bec-map/1',
+      rulesVersion: 'bec-map/2',
     });
     expect(Object.keys(r.features)).toEqual(AI_FEATURE_NAMES);
   });
@@ -1031,7 +1031,7 @@ describe('shared lists', () => {
       weight: 50,
       category: 'auth',
     });
-    expect(BEC_MAPPER_CODES).toHaveLength(50 + 5 + 1 + 4);
+    expect(BEC_MAPPER_CODES).toHaveLength(50 + 5 + 1 + 4 + 5);
     expect(BEC_MAPPER_CODES).toContain('clean.below_threshold');
     expect(BEC_SUPPRESSIBLE_CODES).toHaveLength(19);
     for (const code of BEC_SUPPRESSIBLE_CODES) expect(BEC_MAPPER_CODES).toContain(code);

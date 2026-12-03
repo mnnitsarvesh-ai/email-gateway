@@ -67,6 +67,8 @@ describe('step 6.2 vocabularies', () => {
       // Step API-4 A9.2, B7.
       'dlp_detected',
       'api_mode_detect_only_ended',
+      // Step ATP-4 A9.
+      'security_incident',
     ]);
     expect(NOTIFICATION_ALERT_SEVERITY_VALUES).toEqual(['info', 'low', 'medium', 'high']);
   });
@@ -282,5 +284,28 @@ describe('notification.alert_requested.v1 (N2, §4.1)', () => {
       expect(okAlert({ severity }), severity).toBe(true);
     }
     expect(okAlert({ refs: { ...(alert.refs as object), messageId: 'abc' } })).toBe(false);
+  });
+});
+
+describe('notification.alert_requested.v1 security_incident (step ATP-4 A9)', () => {
+  const base = {
+    kind: 'security_incident',
+    severity: 'high',
+    refs: {
+      webhookEventId: '0190a6f2-7b3c-7def-8abc-0123456789ab',
+      incidentId: '0190a6f2-7b3c-7def-8abc-0123456789ac',
+    },
+    window: { from: '2026-12-03T08:00:00.000Z', to: '2026-12-03T08:15:00.000Z' },
+    counts: { suppressedBefore: 0 },
+    requestedAt: '2026-12-03T08:00:01.000Z',
+  };
+  it('requires the public event id and the incident public id', () => {
+    expect(notificationAlertRequestedV1.safeParse(base).success).toBe(true);
+    expect(
+      notificationAlertRequestedV1.safeParse({
+        ...base,
+        refs: { webhookEventId: base.refs.webhookEventId },
+      }).success,
+    ).toBe(false);
   });
 });

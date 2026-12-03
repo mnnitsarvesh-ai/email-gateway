@@ -53,6 +53,7 @@ import {
 } from '../src/modules/tenant-data/policy-tenant-data.repository';
 import {
   departmentExceptionDefinition,
+  escalateDefinition,
   quarantineDomainDefinition,
   tagAllDefinition,
 } from '../test/support/policy-fixtures';
@@ -605,6 +606,39 @@ describe('test, dry-run, scans policy section and history (P16, P22, P23)', () =
       .set(headers(analystA))
       .send({ target: { definition: tagAllDefinition() } })
       .expect(200);
+    // Step ATP-4: ESCALATE is requested (never executed by a test) and keeps the decision.
+    const escalate = await ctx.http
+      .post(`${P}/test`)
+      .set(headers(analystA))
+      .send({
+        target: { definition: escalateDefinition() },
+        facts: {
+          // A Finance recipient: the active department exception keeps the quarantine rule off.
+          recipients: [{ address: 'alice@acme.example' }],
+          resolveDirectory: true,
+          risk: {
+            rev0: {
+              score: 620,
+              level: 'high',
+              verdict: 'phishing',
+              recommendedAction: 'quarantine',
+            },
+          },
+        },
+      });
+    expect(escalate.status, JSON.stringify(escalate.body)).toBe(200);
+    // The risk recommendation decides (the floor binds); ESCALATE never changes the decision.
+    expect(escalate.body.result.disposition).toBe('quarantine');
+    expect(JSON.stringify(escalate.body.result)).toContain('"ESCALATE"');
+    const quiet = await ctx.http
+      .post(`${P}/test`)
+      .set(headers(analystA))
+      .send({
+        target: { definition: escalateDefinition() },
+        facts: { recipients: [{ address: 'alice@acme.example' }], resolveDirectory: true },
+      })
+      .expect(200);
+    expect(JSON.stringify(quiet.body.result)).not.toContain('"ESCALATE"');
     expect(await checksums(orgA)).toEqual(before);
 
     await ctx.http.post(dryRunUrl()).set(headers(readOnlyA)).send({}).expect(403);

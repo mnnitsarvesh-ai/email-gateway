@@ -1,12 +1,14 @@
 /**
  * `@email-gateway/risk-scoring` (step 5.1 R1, docs/plan/steps/15-risk-scoring.md; ADR-0041): the
- * pure, deterministic risk scorer. No I/O, no clock, no randomness, integer arithmetic only.
+ * pure, deterministic risk scorer (signal map `risk-signals/2` since step ATP-4, ADR-0115: a
+ * confidence per contribution and the derived ATP view of a stored score). No I/O, no clock, no randomness, integer arithmetic only.
  * The default weights and thresholds are engineering defaults calibrated on a synthetic dataset;
  * they are not validated detection accuracy.
  */
 export {
   RISK_SCORER_VERSION,
   RISK_SIGNAL_MAP_VERSION,
+  RISK_SIGNAL_MAP_VERSIONS,
   RISK_INPUT_VERSION,
   RISK_LEVELS,
   RISK_ACTIONS,
@@ -21,6 +23,7 @@ export {
   type RiskLevel,
   type RiskAction,
   type RiskVerdict,
+  type RiskSignalMapVersion,
 } from './vocabulary';
 export {
   RISK_SIGNAL_GROUPS,
@@ -29,6 +32,7 @@ export {
   RISK_SIGNALS,
   RISK_SIGNAL_IDS,
   RISK_INFORMATIONAL_CODES,
+  RISK_RESERVED_SIGNAL_IDS,
   ROUND_ENGINES,
   riskSignal,
   signalForAssertion,
@@ -42,6 +46,12 @@ export {
   type MessageDirection,
   type SignalWeightSource,
 } from './signals';
+export {
+  RISK_SIGNAL_CONFIDENCE,
+  RISK_ASSERTION_CONFIDENCE,
+  signalConfidence,
+  contributionConfidence,
+} from './confidence';
 export {
   RISK_HARD_BLOCKS,
   RISK_HARD_BLOCK_IDS,
@@ -103,6 +113,10 @@ export {
 } from './profile';
 export {
   riskResultSchema,
+  riskResultStrictSchema,
+  riskResultConsistencyIssues,
+  atpViewSchema,
+  atpViewOf,
   riskScoreViewSchema,
   riskResultViewSchema,
   explanationLineSchema,
@@ -116,11 +130,24 @@ export {
   type RiskScoreView,
   type RiskScoreRowJson,
   type RiskScoreRowRead,
+  type AtpView,
   type ExplanationLine,
   type ExplanationLineCode,
   type TrustStatus,
 } from './result';
 export { renderExplanation, renderLine } from './explanation';
+// The ATP view helpers of the risk score (step ATP-4 A1; defined in security-contracts).
+export {
+  ATP_SEVERITIES,
+  atpScoreOf,
+  atpSeverityOfLevel,
+  atpSeverityRank,
+  atpSeveritySchema,
+  RISK_CONFIDENCES,
+  riskConfidenceSchema,
+  type AtpSeverity,
+  type RiskConfidence,
+} from '@email-gateway/security-contracts';
 export {
   scoreRisk,
   scoringErrorResult,

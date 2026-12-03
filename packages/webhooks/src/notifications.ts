@@ -4,7 +4,9 @@ import { z } from 'zod';
 /**
  * Security alert kinds produced by the webhook-worker (N1, N2; step 8.2 D12 adds
  * `integration_unhealthy`, requested when a provider connection's health becomes `critical`;
- * step API-4 A9.2 adds `dlp_detected`, requested for `mailbox.dlp.detected`).
+ * step API-4 A9.2 adds `dlp_detected`, requested for `mailbox.dlp.detected`; step ATP-4 A9 adds
+ * `security_incident`, requested for `security.incident.created` of every category except
+ * `account_takeover`, which keeps its own notices).
  */
 export const ALERT_KINDS = [
   'threat_detected',
@@ -12,6 +14,7 @@ export const ALERT_KINDS = [
   'webhook_disabled',
   'integration_unhealthy',
   'dlp_detected',
+  'security_incident',
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
@@ -35,6 +38,8 @@ export const PREFERENCE_KINDS = [
   'ato_provider_health',
   // Step API-4 (A9.2): opt-out of the DLP detection alert.
   'dlp_detected',
+  // Step ATP-4 (A9): opt-out of the "Security incident opened" alert.
+  'security_incident',
 ] as const satisfies readonly string[];
 export type PreferenceKind = (typeof PREFERENCE_KINDS)[number];
 
@@ -49,6 +54,9 @@ export const ALERT_RECIPIENT_PERMISSION: Readonly<Record<AlertKind, string>> = O
   webhook_disabled: 'webhook:manage',
   integration_unhealthy: 'integration:read',
   dlp_detected: 'dlp:read',
+  // Step ATP-4 A9: the manage permission of the incident's category (`email_threat`, the only
+  // category this alert is requested for today).
+  security_incident: 'threat_incidents:manage',
 });
 
 /**
@@ -204,7 +212,8 @@ export function resolveNotificationSettings(stored: unknown): NotificationSettin
 }
 
 /**
- * The settings of an alert kind (enabled and throttle window). `integration_unhealthy` has no
+ * The settings of an alert kind (enabled and throttle window). `security_incident` (step ATP-4)
+ * follows `alerts.threatDetected` (its minimum severity too). `integration_unhealthy` has no
  * tenant setting: always enabled, throttled by `platform.integrationThrottleMinutes`
  * (`INTEGRATION_ALERT_THROTTLE_MINUTES`, default 60).
  */
@@ -228,6 +237,9 @@ export function alertKindSettings(
       return settings.alerts.webhookDisabled;
     case 'dlp_detected':
       return settings.alerts.dlpDetected;
+    case 'security_incident':
+      // Step ATP-4 A9: the existing threat alert settings (enabled, minimum severity, window).
+      return settings.alerts.threatDetected;
   }
 }
 

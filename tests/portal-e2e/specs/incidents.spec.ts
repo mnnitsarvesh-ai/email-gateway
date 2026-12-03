@@ -5,13 +5,17 @@
  * confirm, request `restrict_smtp_sending`, approval by a second analyst with MFA, the applied
  * restriction, roll back), a false-positive resolution with feedback (signals dismissed, a trusted
  * context added, the account rescored), a manual incident, the print report (audited), the
- * auditor's read-only view, and axe on every view. Beta incidents never appear.
+ * auditor's read-only view, and axe on every view. Beta incidents never appear. Step ATP-4: an
+ * `email_threat` incident opened through the library's ESCALATE path (seed/ato.ts
+ * `seedEmailThreatIncident`): the category filter, the message and ATP panels, assign and note,
+ * and an `ato:read`-only user who never sees it.
  */
 import { activeRestrictions, atoAccount, auditActions } from '../support/ato';
 import { signIn } from '../support/auth';
 import { expect, test } from '../support/fixtures';
 import { checkPage, expectNoSeriousA11yViolations, expectSettled } from '../support/pages';
 import { chooseOption } from '../support/policies';
+import { readState } from '../support/state';
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -27,12 +31,10 @@ test('incident list: readable categories, filters in the URL, never a beta incid
   await expect(table.getByRole('link', { name: victim.address })).toBeVisible();
   await expect(table.getByRole('link', { name: traveller.address })).toBeVisible();
   await expect(table.getByRole('link', { name: beta.address })).toHaveCount(0);
-  // The category filter offers only readable categories (8.4: account takeover).
-  await page.getByRole('combobox', { name: 'Category' }).click();
-  await expect(page.getByRole('option')).toHaveText([
-    'Every category you can read',
-    'Account takeover',
-  ]);
+  // The category filter offers only readable categories (the analyst reads both: account
+  // takeover and, since step ATP-4, email threats).
+  await page.getByRole('button', { name: /^Category/ }).click();
+  await expect(page.getByRole('menuitemcheckbox')).toHaveText(['Account takeover', 'Email threat']);
   await page.keyboard.press('Escape');
   await expectNoSeriousA11yViolations(page, '/incidents');
 
@@ -77,6 +79,16 @@ test('workflow: assign, note, investigate, confirm, request a restriction, secon
   // Investigate, then confirm with a note.
   await page.getByRole('button', { name: 'Start investigating' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Start investigating' }).click();
+  // Wait for the refreshed incident (its new row version) before the next transition: clicking
+  // on the previous render answers 409 incident_conflict.
+  await expect(timeline).toContainText('Open → Investigating');
+  await expect(
+    page
+      .getByRole('term')
+      .filter({ hasText: /^Status$/ })
+      .first()
+      .locator('xpath=following-sibling::dd[1]'),
+  ).toHaveText('Investigating');
   await expect(page.getByRole('button', { name: 'Confirm compromise' })).toBeVisible();
   await page.getByRole('button', { name: 'Confirm compromise' }).click();
   const confirm = page.getByRole('alertdialog');
@@ -244,4 +256,85 @@ test('compliance auditor: reads incidents and the report, no triage controls', a
   await page.goto('/incidents');
   await expect(page.getByRole('button', { name: 'New incident' })).toHaveCount(0);
   await expectNoSeriousA11yViolations(page, '/incidents (auditor)');
+});
+
+test('step ATP-4: an email threat incident — category filter, ATP panels, assign and note; axe', async ({
+  page,
+}) => {
+  const started = new Date(Date.now() - 1_000);
+  const { alpha, beta } = readState().atp;
+  await signIn(page, 'alphaAnalyst', { next: '/incidents?category=email_threat' });
+  const table = page.getByRole('table', { name: 'Security incidents' });
+  const row = table.getByRole('row').filter({ hasText: 'Email threat' }).first();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('link', { name: /^Message received / })).toBeVisible();
+  // Only email_threat incidents under the filter (no account address).
+  await expect(table.getByRole('link', { name: /@/ })).toHaveCount(0);
+  await expectNoSeriousA11yViolations(page, '/incidents?category=email_threat');
+
+  await page.goto(`/incidents/${alpha.incidentId}`);
+  await expect(
+    page.getByRole('heading', { level: 1, name: /^Email threat: Message received / }),
+  ).toBeVisible();
+  await expectSettled(page, '/incidents/[id] (email threat)');
+  await expect(
+    page.getByRole('heading', { level: 2, name: 'Message and ATP score' }),
+  ).toBeVisible();
+  await expect(page.locator('main')).toContainText('/ 100');
+  await expect(page.getByRole('list', { name: 'Reason codes' })).toContainText(
+    'url.phishing_high_confidence',
+  );
+  await expect(page.getByRole('link', { name: 'Open Email Details' })).toHaveAttribute(
+    'href',
+    `/messages/${alpha.messageId}`,
+  );
+  // Seeded risk rows are `risk-signals/2`: every contribution names its confidence.
+  await expect(page.getByRole('table', { name: 'Top risk contributions' })).toContainText(
+    /(High|Medium|Low) confidence/,
+  );
+  // Content-free: never the subject or an address of the message.
+  await expect(page.locator('main')).not.toContainText('@');
+  await expect(page.getByRole('list', { name: 'Incident timeline' })).toContainText(/escalated/i);
+  await expectNoSeriousA11yViolations(page, '/incidents/[id] (email threat)');
+
+  await page.getByRole('button', { name: 'Assign to me' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Assign to me' }).click();
+  await expect(
+    page
+      .getByRole('term')
+      .filter({ hasText: /^Assignee$/ })
+      .locator('xpath=following-sibling::dd[1]'),
+  ).toHaveText('You');
+  await page.getByLabel('Investigation note').fill('Recipient reported the link (e2e, ATP-4).');
+  await page.getByRole('button', { name: 'Add note' }).click();
+  await expect(page.getByRole('list', { name: 'Incident timeline' })).toContainText(
+    'Recipient reported the link (e2e, ATP-4).',
+  );
+  expect(await auditActions(started)).toEqual(
+    expect.arrayContaining(['security_incident.assigned', 'security_incident.note_added']),
+  );
+
+  // Another tenant's email threat incident looks missing.
+  await page.goto(`/incidents/${beta.incidentId}`);
+  await expect(page.getByText(/Page not found/i).first()).toBeVisible();
+});
+
+test('step ATP-4: a user holding only ato:read never sees email threat incidents', async ({
+  page,
+}) => {
+  const { alpha } = readState().atp;
+  const victim = atoAccount('victim');
+  await signIn(page, 'alphaAtoReader', { next: '/incidents' });
+  const table = page.getByRole('table', { name: 'Security incidents' });
+  await expect(table.getByRole('link', { name: victim.address })).toBeVisible();
+  await expect(table.getByRole('link', { name: /^Message received / })).toHaveCount(0);
+  // One readable category: the single select offers account takeover only.
+  await page.getByRole('combobox', { name: 'Category' }).click();
+  await expect(page.getByRole('option')).toHaveText([
+    'Every category you can read',
+    'Account takeover',
+  ]);
+  await page.keyboard.press('Escape');
+  await page.goto(`/incidents/${alpha.incidentId}`);
+  await expect(page.getByText(/Page not found/i).first()).toBeVisible();
 });

@@ -23,6 +23,8 @@ import {
   ACTION_OF_DISPOSITION,
   ALERT_SEVERITIES,
   dispositionRank,
+  ESCALATE_SEVERITIES,
+  type EscalateSeverity,
   POLICY_DSL_VERSION,
   POLICY_EVALUATOR_VERSION,
   POLICY_HOLD_DISPOSITIONS,
@@ -116,6 +118,18 @@ const strongerWarn = (a: WarnLevel, b: WarnLevel): WarnLevel =>
   WARN_LEVELS.indexOf(b) > WARN_LEVELS.indexOf(a) ? b : a;
 const strongerAlert = (a: AlertSeverity, b: AlertSeverity): AlertSeverity =>
   ALERT_SEVERITIES.indexOf(b) > ALERT_SEVERITIES.indexOf(a) ? b : a;
+/** Highest explicit ESCALATE severity (`null` = none explicit: the ATP severity applies). */
+export const strongerEscalate = (
+  a: EscalateSeverity | null,
+  b: EscalateSeverity | null,
+): EscalateSeverity | null =>
+  a === null
+    ? b
+    : b === null
+      ? a
+      : ESCALATE_SEVERITIES.indexOf(b) > ESCALATE_SEVERITIES.indexOf(a)
+        ? b
+        : a;
 const refs = (rules: readonly CompiledRule[]) =>
   uniqueOrdered(rules.map((r) => r.ref)).slice(0, POLICY_LIMITS.ruleRefsPerAction);
 
@@ -307,6 +321,8 @@ export function evaluatePolicy(
   };
   const archive: CompiledRule[] = [];
   const alert = { severity: null as AlertSeverity | null, rules: [] as CompiledRule[] };
+  // Step ATP-4 A5: one message-level escalation request (highest explicit severity, else null).
+  const escalate = { severity: null as EscalateSeverity | null, rules: [] as CompiledRule[] };
   for (const rule of matched) {
     for (const a of rule.nonTerminal) {
       switch (a.type) {
@@ -340,6 +356,10 @@ export function evaluatePolicy(
           alert.severity =
             alert.severity === null ? a.severity : strongerAlert(alert.severity, a.severity);
           alert.rules.push(rule);
+          break;
+        case 'ESCALATE':
+          escalate.severity = strongerEscalate(escalate.severity, a.severity ?? null);
+          escalate.rules.push(rule);
           break;
       }
     }
@@ -500,6 +520,17 @@ export function evaluatePolicy(
       params: { severity: alert.severity, notify: settings.alerts.enabled },
       origin: 'tenant_rule',
       ruleRefs: refs(alert.rules),
+      applicability: 'applies',
+    });
+  }
+  if (escalate.rules.length > 0) {
+    // ATP-4 A5: requested whatever the disposition (it never relaxes); the policy-engine opens or
+    // links the message's email_threat incident in the evaluation transaction.
+    actions.push({
+      type: 'ESCALATE',
+      params: { severity: escalate.severity },
+      origin: 'tenant_rule',
+      ruleRefs: refs(escalate.rules),
       applicability: 'applies',
     });
   }

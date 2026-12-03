@@ -152,7 +152,7 @@ export function reportMarkdown(scored: readonly ScoredFixture[]): string {
   lines.push('## Dataset');
   lines.push('');
   lines.push(
-    'Every fixture is a `risk-input/1` built by `buildScoringInput` from round rows that use only codes and outcomes the real verdict maps (`rspamd-map/2`, `attachment-map/1`, `url-map/1`, `bec-map/1`, `dlp-map/1`) can produce; `dataset.test.ts` validates every code against its engine code list and the outcome/code consistency rules. The rows carry no addresses, domains, URLs or text. Each fixture is labelled with its class and an expected level band, written by hand from the design rationale below before scoring. The labels describe what the defaults are designed to do with a case; they are not ground truth about real mail.',
+    'Every fixture is a `risk-input/1` built by `buildScoringInput` from round rows that use only codes and outcomes the real verdict maps (`rspamd-map/2`, `attachment-map/1`, `url-map/2`, `bec-map/2`, `dlp-map/1`) can produce; `dataset.test.ts` validates every code against its engine code list and the outcome/code consistency rules. The rows carry no addresses, domains, URLs or text. Each fixture is labelled with its class and an expected level band, written by hand from the design rationale below before scoring. The labels describe what the defaults are designed to do with a case; they are not ground truth about real mail.',
   );
   lines.push('');
   lines.push(
@@ -203,6 +203,16 @@ export function reportMarkdown(scored: readonly ScoredFixture[]): string {
           'spoof',
           classCount(scored, 'spoof'),
           'tenant-domain spoofs under `p=reject` and `p=quarantine`, DMARC reject spoofs of other domains',
+        ],
+        [
+          'qr',
+          classCount(scored, 'qr'),
+          'step ATP-4: URLs decoded from QR codes alone, with other URL-structure evidence, and QR URL threats',
+        ],
+        [
+          'sender_ti',
+          classCount(scored, 'sender_ti'),
+          'step ATP-4: sender threat-intelligence hits of the BEC engine (malicious, suspicious, low confidence, lookup outage), alone and with a URL feed hit of the same listed domain',
         ],
       ],
     ),
@@ -256,7 +266,7 @@ export function reportMarkdown(scored: readonly ScoredFixture[]): string {
     ),
   );
   lines.push('');
-  lines.push('Verdicts (`bulk` is never produced by `risk-signals/1`):');
+  lines.push('Verdicts (`bulk` is never produced by `risk-signals/1` or `/2`):');
   lines.push('');
   lines.push(
     table(
@@ -351,6 +361,18 @@ export function reportMarkdown(scored: readonly ScoredFixture[]): string {
   );
   lines.push(
     '- The gaps (200, 250, 250) leave room for the bounded tenant thresholds (R10: `low` 50–250, `medium` 200–450, `high` 400–700, `critical` 650–950, ≥ 50 apart).',
+  );
+  lines.push('');
+  lines.push('## `risk-signals/2` (step ATP-4, ADR-0115)');
+  lines.push('');
+  lines.push(
+    '- Thresholds and the platform profile are unchanged (not tuned). The classes `qr` and `sender_ti` were appended to the dataset; the earlier classes are byte-identical, and their scores, levels and verdicts are unchanged because no fixture of them carries `url.from_qr` or a sender TI code.',
+  );
+  lines.push(
+    '- `qr_url_present` (40, `url_structure`) keeps a QR marker alone below `low`; with other URL-structure evidence it adds within the capped group. `sender_ti_malicious` (600, `url_threat`) reaches `high` alone without a hard block and counts once with a URL feed hit of the same listed domain (max group); `sender_ti_suspicious` (200, `reputation_domain`) likewise with a suspicious domain feed hit.',
+  );
+  lines.push(
+    '- Every contribution carries a confidence (high/medium/low); it never changes points, so it does not appear in these tables.',
   );
   lines.push('');
   lines.push('## Weight rationale (design R3)');

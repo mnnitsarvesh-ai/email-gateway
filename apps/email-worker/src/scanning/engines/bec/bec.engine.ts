@@ -48,6 +48,7 @@ import type { PartPrefixSource, PartSource } from '../../parts/part-reader';
 import { parseComplete } from '../url/url-rows';
 import type { AiEntry, BecAiLayer } from './ai-layer';
 import type { BecMetrics } from './bec-metrics';
+import type { SenderIntel, SenderIntelOutcome } from './sender-intel';
 import {
   type BecBodyRef,
   type BecReadScope,
@@ -99,6 +100,11 @@ export interface BecEngineOptions {
    * organizations with `ato_detection`. Absent = false.
    */
   outboundObservations?: boolean;
+  /**
+   * Step ATP-4 A3: the sender threat-intelligence check of inbound mail (null/absent = not
+   * checked, e.g. unit tests of the rule path). Its codes never change the deterministic verdict.
+   */
+  senderIntel?: SenderIntel | null;
   /** Readiness details (versions and modes only). */
   readiness: Record<string, string>;
   metrics: BecMetrics;
@@ -168,8 +174,10 @@ function storedAssessment(entry: AiEntry, effect: string | null): Record<string,
  * 2. reads the stored text and HTML bodies (org prefix; full reads SHA-256-verified; a body
  *    above BEC_TEXT_MAX_BYTES read as a prefix and marked incomplete);
  * 3. reads the communication history when the tenant enabled it (B12);
- * 4. evaluates `bec-map/1` (`@email-gateway/bec`), runs the AI layer (B9/B10) and aggregates with
- *    the invariant;
+ * 4. evaluates `bec-map/2` (`@email-gateway/bec`), runs the AI layer (B9/B10) and aggregates with
+ *    the invariant; for inbound mail it also checks the sender against threat intelligence (step
+ *    ATP-4 A3: engine-level `bec.sender.ti_*` codes and `evidence.senderIntel`; a lookup failure is
+ *    `bec.sender.ti_unavailable`, never an attempt failure, never a change of the verdict);
  * 5. returns the definite result with the `bec_scan_results` row and (round 0 of an initial scan)
  *    the history upserts as child rows (B14). Outbound/internal mail is `skipped`
  *    (`bec.not_inbound`) with the history pair updates only; for organizations with the
@@ -530,11 +538,23 @@ export class BecEngine implements ScanEngineAdapter {
       { now, deadline: Deadline.after(options.limits.textTimeoutMs) },
     );
 
-    // 6. AI layer (B9/B10): never an attempt failure.
-    const ai = await options.ai.run(
-      { organizationId: ctx.organizationId, rules, tenant, settings },
-      signal,
-    );
+    // 6. AI layer (B9/B10): never an attempt failure. Step ATP-4 A3: the sender TI batch runs
+    // alongside it (engine-level codes only; never an attempt failure either).
+    const [ai, senderIntel] = await Promise.all([
+      options.ai.run({ organizationId: ctx.organizationId, rules, tenant, settings }, signal),
+      options.senderIntel
+        ? options.senderIntel.check(
+            ctx.organizationId,
+            {
+              clientIp: ctx.envelope.clientIp,
+              envelopeFrom: parseEnvelopeAddress(ctx.envelope.envelopeFrom),
+              headerFrom: fromMailbox,
+            },
+            signal,
+          )
+        : Promise.resolve(null),
+    ]);
+    if (senderIntel !== null) options.metrics.senderIntel(senderIntel.evidence.status);
     // B12 (review round 1): only an authenticated From with a final verdict below suspicious
     // makes the sender "known"; spoofed or flagged mail never warms up the history.
     const finalVerdict = ai ? ai.combined.verdict : rules.verdict;
@@ -548,7 +568,7 @@ export class BecEngine implements ScanEngineAdapter {
       fingerprint,
       inboundEligible,
     );
-    return this.result(ctx, rules, ai, updates, elapsed, ids);
+    return this.result(ctx, rules, ai, updates, elapsed, ids, null, senderIntel);
   }
 
   /**
@@ -611,15 +631,21 @@ export class BecEngine implements ScanEngineAdapter {
     elapsed: () => number,
     ids: Record<string, string | number>,
     observations: OutboundObservations | null = null,
+    senderIntel: SenderIntelOutcome | null = null,
   ): EngineScanOutcome {
     const { metrics, data } = this.options;
     const settings = ctx.settings as BecEffectiveSettings;
     const verdict = ai ? ai.combined.verdict : rules.verdict;
     const score = ai ? ai.combined.score : rules.score;
-    const reasonCodes = [...new Set([...rules.codes, ...(ai?.combined.codes ?? [])])].slice(
-      0,
-      MAX_REASON_CODES,
-    );
+    // Step ATP-4 A3: the sender TI codes (≤ 2) always fit; rule and AI codes fill the rest.
+    const senderCodes = senderIntel?.codes ?? [];
+    const reasonCodes = [
+      ...[...new Set([...rules.codes, ...(ai?.combined.codes ?? [])])].slice(
+        0,
+        MAX_REASON_CODES - senderCodes.length,
+      ),
+      ...senderCodes,
+    ];
     const entries = ai?.entries ?? [];
     const applied = entries
       .map((e, i) => ({ e, effect: ai!.combined.effects[i] ?? 'none' }))
@@ -708,6 +734,7 @@ export class BecEngine implements ScanEngineAdapter {
     // threshold columns, step 4.4 §12 WP4 deviation 2).
     const evidence = {
       thresholds: { suspicious: settings.suspiciousScore, malicious: settings.maliciousScore },
+      ...(senderIntel !== null ? { senderIntel: senderIntel.evidence } : {}),
     };
     const parsed = normalizedEngineResultSchema.safeParse({ ...base, outcome: verdict });
     if (!parsed.success) {

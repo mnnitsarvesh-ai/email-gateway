@@ -19,7 +19,12 @@ import {
   type SignalCandidate,
 } from '@email-gateway/ato-detection';
 import type { Prisma, PrismaClient } from '@email-gateway/database';
-import { IncidentCategoryRegistry, IncidentStore } from '@email-gateway/security-incidents';
+import {
+  emailThreatIncidentHandler,
+  IncidentCategoryRegistry,
+  IncidentStore,
+  openOrLinkEmailThreatIncident,
+} from '@email-gateway/security-incidents';
 
 type Tx = Prisma.TransactionClient;
 
@@ -362,4 +367,42 @@ export async function seedAto(
     alpha: await seedOrganization(p, store, orgs.alpha.id, orgs.alpha.domain, ALPHA_ATO_PLAN),
     beta: await seedOrganization(p, store, orgs.beta.id, orgs.beta.domain, BETA_ATO_PLAN),
   };
+}
+
+/**
+ * Step ATP-4 (A5, A6): an `email_threat` incident about one seeded message, opened through the
+ * library exactly as the policy-engine's ESCALATE does (origin `policy`, created by the system,
+ * the message linked, the `atp.escalated` event). Content-free: ids, codes and enums only.
+ */
+export async function seedEmailThreatIncident(
+  p: PrismaClient,
+  organizationId: bigint,
+  message: { id: bigint; receivedAt: Date; publicId: string },
+  options: { severity: 'low' | 'medium' | 'high' | 'critical'; riskVerdict: string },
+): Promise<string> {
+  const store = new IncidentStore({
+    registry: new IncidentCategoryRegistry([emailThreatIncidentHandler()]),
+  });
+  const result = await p.$transaction(
+    (t) =>
+      openOrLinkEmailThreatIncident(store, t, {
+        organizationId,
+        message,
+        requestedSeverity: null,
+        atpSeverity: options.severity,
+        riskVerdict: options.riskVerdict,
+        riskReasonCodes: ['url.phishing_high_confidence'],
+        policyPublicId: randomUUID(),
+        ruleId: 'escalate-high-atp',
+        evaluationSeq: 0,
+        detectedAt: new Date(),
+      }),
+    { timeout: 120_000, maxWait: 30_000 },
+  );
+  return result.incident.publicId;
+}
+
+/** Step ATP-4 A7: the ATP severity of a risk score under the platform bands (300/550/800). */
+export function platformAtpSeverity(score: number): 'low' | 'medium' | 'high' | 'critical' {
+  return score >= 800 ? 'critical' : score >= 550 ? 'high' : score >= 300 ? 'medium' : 'low';
 }

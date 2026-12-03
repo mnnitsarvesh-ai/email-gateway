@@ -71,8 +71,11 @@ import {
   roundOutcome,
   type SnapshotLookup,
   type SnapshotRepository,
+  atpSeverityOfInput,
+  escalateMessage,
   wrongRead,
 } from '@email-gateway/policy-runtime';
+import type { IncidentStore } from '@email-gateway/security-incidents';
 
 /** `message_idempotency.consumer` of the `email.policy.evaluate` consumer (P13, topology v9). */
 export const POLICY_EVALUATE_CONSUMER = 'policy-engine.evaluate';
@@ -119,6 +122,8 @@ export type EvaluationOutcome =
       /** Q22 banner outcome (null: no banner requested). */
       banner: string | null;
       notifications: number;
+      /** Step ATP-4 A5: the executed ESCALATE (null: none requested). */
+      escalation: 'opened' | 'linked' | null;
     };
 
 /** The step 5.3 quarantine side of the evaluation (Q2, Q5, Q6, Q22, Q23). */
@@ -144,6 +149,11 @@ export interface EvaluationDeps {
   copies: PolicyCopyWriter;
   quarantine: EvaluationQuarantineDeps;
   metrics: Pick<PolicyMetrics, 'inconsistentReads' | 'inputErrors' | 'lifecycle'>;
+  /**
+   * Step ATP-4 A5: the incident store (registry with the `email_threat` handler) that executes
+   * ESCALATE in the evaluation transaction.
+   */
+  incidents: IncidentStore;
   logger: Logger;
   /** Budget of the policy copy upload (half the transaction budget). */
   copyTimeoutMs: number;
@@ -266,11 +276,14 @@ export function storedStatuses(
  *    under `ifNotRewritten = quarantine` re-evaluates once with that skip reason;
  * 6. the `policy_execution_logs` row (`evaluation_seq` = round, `recipient_split`,
  *    `recipient_decisions`; the unique key is the backstop);
- * 7. `email_messages.final_verdict`, `final_action` (`partial` for a split), `risk_score`;
+ * 7. `email_messages.final_verdict`, `final_action` (`partial` for a split), `risk_score` and (step
+ *    ATP-4 A7) `atp_severity` of the deciding risk revision;
  * 8. the disposition edge (Q5: E10 `policy_partial` / E11 / E12 / E13);
  * 9. recipients (Q5: quarantined / discarded / pending with their `final_action`) and the
  *    quarantine entries of the held recipients (Q6: entries, `policy_review` requests, actions,
  *    `quarantine.created` events, `approval_requested` notifications);
+ * 9b. step ATP-4 A5: a merged ESCALATE opens or links the message's `email_threat` incident
+ *    (`escalateMessage`; its `security.incident.*` outbox rows commit with the evaluation);
  * 10. outbox rows (P15; approvals for the allowed recipients only) and `email_events` rows.
  */
 export class PolicyEvaluationService {
@@ -586,6 +599,8 @@ export class PolicyEvaluationService {
         finalVerdict: result.finalVerdict,
         finalAction: outcome.finalAction,
         riskScore: result.riskScore,
+        // Step ATP-4 A7: the ATP severity of the same deciding revision (null without risk).
+        atpSeverity: atpSeverityOfInput(input),
       },
     });
     if (updated.count !== 1) wrongRead(this.sink, 'message_update', 'one row expected');
@@ -660,6 +675,22 @@ export class PolicyEvaluationService {
       notifications = createdEntries.notifications;
     }
 
+    // 9b. Step ATP-4 A5: ESCALATE → the message's email_threat incident, same transaction.
+    const escalated = await escalateMessage(this.deps.incidents, tx, {
+      organizationId,
+      messageId: ref.messageId,
+      receivedAt: ref.receivedAt,
+      evaluation,
+      input,
+      evaluationSeq: ref.round,
+      now: evaluatedAt,
+    });
+    if (escalated === 'not_applicable') {
+      // Impossible while this transaction holds the message row: retry from scratch.
+      return wrongRead(this.sink, 'message', 'escalation without the message row');
+    }
+    const escalation = escalated === 'none' ? null : escalated.result;
+
     // 10. Outbox and email_events rows.
     const approvals = await this.writeOutbox(tx, {
       event,
@@ -685,6 +716,7 @@ export class PolicyEvaluationService {
         approvals,
         entries: entries.length,
         superseded,
+        escalation,
       },
       'policy evaluated',
     );
@@ -705,6 +737,7 @@ export class PolicyEvaluationService {
       urlRewrite: urlRewriteMetric,
       banner: bannerOutcome,
       notifications,
+      escalation,
     };
   }
 

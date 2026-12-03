@@ -21,6 +21,8 @@ import {
 import { isCalendarDate, isValidTimeZone, parseHhMm } from './time';
 import {
   ALERT_SEVERITIES,
+  ESCALATE_SEVERITIES,
+  type EscalateSeverity,
   isDispositionAction,
   POLICY_ACTION_TYPES,
   POLICY_DIRECTIONS,
@@ -92,7 +94,8 @@ export type PolicyAction =
   | { type: 'WARN'; level: WarnLevel; text?: string; subjectPrefix?: string }
   | { type: 'URL_REWRITE'; ifNotRewritten?: UrlRewriteFallback }
   | { type: 'ARCHIVE' }
-  | { type: 'ALERT'; severity: AlertSeverity };
+  | { type: 'ALERT'; severity: AlertSeverity }
+  | { type: 'ESCALATE'; severity?: EscalateSeverity };
 
 export interface PolicyRule {
   id: string;
@@ -673,6 +676,7 @@ const ACTION_KEYS: Readonly<Record<string, readonly string[]>> = {
   WARN: ['type', 'level', 'text', 'subjectPrefix'],
   URL_REWRITE: ['type', 'ifNotRewritten'],
   ALERT: ['type', 'severity'],
+  ESCALATE: ['type', 'severity'],
 };
 
 function checkAction(c: Collector, a: unknown, at: readonly Segment[]): string | null {
@@ -739,6 +743,15 @@ function checkAction(c: Collector, a: unknown, at: readonly Segment[]): string |
         c.add([...at, 'severity'], 'value_required', 'Missing severity');
       else if (!(ALERT_SEVERITIES as readonly unknown[]).includes(a.severity)) {
         c.add([...at, 'severity'], 'value_invalid', 'Expected info, warning or critical');
+      }
+      break;
+    case 'ESCALATE':
+      // Step ATP-4 A5: optional; absent = the message's ATP severity at execution.
+      if (
+        a.severity !== undefined &&
+        !(ESCALATE_SEVERITIES as readonly unknown[]).includes(a.severity)
+      ) {
+        c.add([...at, 'severity'], 'value_invalid', 'Expected low, medium, high or critical');
       }
       break;
     default:

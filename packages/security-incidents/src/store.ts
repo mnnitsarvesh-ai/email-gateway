@@ -929,6 +929,51 @@ export class IncidentStore {
     await this.audit(tx, row, 'security_incident.report_exported', actor, {}, sourceIp);
   }
 
+  // ---------------------------------------------------------------- retention
+
+  /**
+   * Retention purge of one category (step ATP-4 A10, design §7, product-owner decision D5):
+   * deletes at most `limit` closed incidents (`false_positive`, `resolved`) resolved before
+   * `before`, oldest first, with their timeline events and evidence links (foreign keys
+   * `ON DELETE CASCADE`; category detail tables cascade too). Active incidents are never purged.
+   * Organizations with any active legal hold (`archive_legal_holds.status = 'active'`) are
+   * skipped (fail-safe, coarse; a failed hold read fails the purge). Returns the deleted count.
+   */
+  async purgeClosedIncidents(
+    tx: IncidentTx,
+    input: { category: SecurityIncidentCategory; before: Date; limit: number },
+  ): Promise<{ deleted: number; heldOrganizations: number }> {
+    if (!(SECURITY_INCIDENT_CATEGORIES as readonly string[]).includes(input.category)) {
+      throw new IncidentError('incident_category_unknown', 'Unknown incident category');
+    }
+    const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 10_000);
+    const holds = await tx.archiveLegalHold.findMany({
+      where: { status: 'active' },
+      distinct: ['organizationId'],
+      select: { organizationId: true },
+    });
+    const held = holds.map((h) => h.organizationId);
+    const rows = await tx.securityIncident.findMany({
+      where: {
+        category: input.category,
+        status: { in: ['false_positive', 'resolved'] },
+        resolvedAt: { lt: input.before },
+        ...(held.length > 0 ? { organizationId: { notIn: held } } : {}),
+      },
+      orderBy: [{ resolvedAt: 'asc' }, { id: 'asc' }],
+      take: limit,
+      select: { id: true },
+    });
+    if (rows.length === 0) return { deleted: 0, heldOrganizations: held.length };
+    const ids = rows.map((r) => r.id);
+    await tx.securityIncidentEvent.deleteMany({ where: { incidentId: { in: ids } } });
+    await tx.securityIncidentLink.deleteMany({ where: { incidentId: { in: ids } } });
+    const deleted = await tx.securityIncident.deleteMany({
+      where: { id: { in: ids }, category: input.category },
+    });
+    return { deleted: deleted.count, heldOrganizations: held.length };
+  }
+
   /**
    * One audit row (resource type `security_incident`, resource id = public id), mirroring
    * `AuditService.record`.

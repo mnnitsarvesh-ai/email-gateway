@@ -427,6 +427,8 @@ export const KIND_LABELS: Record<Kind, string> = {
   ato_digest: 'Account takeover daily and weekly digests',
   ato_provider_health: 'Account takeover identity provider unhealthy',
   dlp_detected: 'DLP detected in API-mode copies',
+  // Step ATP-4 A9: incidents of every category except account takeover (its own notices).
+  security_incident: 'Security incidents opened (email threats)',
 };
 
 export const preferencesSchema = z
@@ -446,9 +448,10 @@ export const preferencesSchema = z
           'ato_digest',
           'ato_provider_health',
           'dlp_detected',
+          'security_incident',
         ]),
       )
-      .max(12),
+      .max(13),
     quarantineDigestOptOut: z.boolean(),
   })
   .strict();

@@ -1,5 +1,6 @@
 'use client';
 
+import { replaceEqualDeep, useQueryClient } from '@tanstack/react-query';
 import { FileTextIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useMemo, useState } from 'react';
@@ -21,7 +22,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError } from '@/lib/api/errors';
-import { useApiMutation, useApiQuery, useCursorList } from '@/lib/api/hooks';
+import { queryKeyFor, useApiMutation, useApiQuery, useCursorList } from '@/lib/api/hooks';
 import { useCan, useMe } from '@/lib/auth/me';
 import { RouteGate } from '@/lib/auth/route-gate';
 import { humanize } from '@/lib/format';
@@ -61,11 +62,57 @@ const INVALIDATES = [
   'AtoAccountsController_list_v1',
 ] as const;
 
+/**
+ * Replica lag (ADR-0014): the incident reads run on the replica, so a refetch right after a write
+ * can still answer the previous state. The views are refetched once more after this delay.
+ */
+export const REPLICA_SETTLE_MS = 1_500;
+
+/**
+ * The detail cache keeps the newer of two snapshots of the same incident (by `rowVersion`): a
+ * lagging replica read never replaces the writer's answer of a PATCH (which would leave the page
+ * on the previous state and answer the next change `409 incident_conflict`).
+ */
+export function newerIncidentSnapshot(previous: unknown, next: unknown): unknown {
+  const p = previous as Partial<IncidentDetail> | undefined;
+  const n = next as Partial<IncidentDetail> | undefined;
+  if (
+    p &&
+    n &&
+    p.id === n.id &&
+    typeof p.rowVersion === 'number' &&
+    typeof n.rowVersion === 'number' &&
+    n.rowVersion < p.rowVersion
+  ) {
+    return previous;
+  }
+  return replaceEqualDeep(previous, next);
+}
+
+/**
+ * After a write of the incident: the detail from the writer's answer (when the operation returns
+ * it), and one more refetch of the replica-backed views once the replica has settled.
+ */
+function useIncidentWritten(incidentId: string) {
+  const queryClient = useQueryClient();
+  return (detail: IncidentDetail | null) => {
+    if (detail) {
+      queryClient.setQueryData(
+        queryKeyFor('IncidentsController_get_v1', { path: { incidentId } }),
+        detail,
+      );
+    }
+    setTimeout(() => {
+      for (const id of INVALIDATES) void queryClient.invalidateQueries({ queryKey: [id] });
+    }, REPLICA_SETTLE_MS);
+  };
+}
+
 function IncidentContent({ incidentId }: { incidentId: string }) {
   const query = useApiQuery(
     'IncidentsController_get_v1',
     { path: { incidentId } },
-    { retry: false },
+    { retry: false, structuralSharing: newerIncidentSnapshot },
   );
   if (query.isLoading) return <LoadingState label="Loading the incident" />;
   if (query.error instanceof ApiError && query.error.status === 404) return <NotFoundView />;
@@ -180,9 +227,11 @@ function WorkflowSection({ incident }: { incident: IncidentDetail }) {
   const [severity, setSeverity] = useState<IncidentSeverity>(incident.severity);
   const resolutionId = useId();
   const severityId = useId();
+  const written = useIncidentWritten(incident.id);
   const update = useApiMutation('IncidentsController_update_v1', {
     invalidates: INVALIDATES,
     successMessage: 'Incident updated',
+    onSuccess: (detail) => written(detail),
   });
   const closed = incident.status === 'false_positive' || incident.status === 'resolved';
   const base = { expectedRowVersion: incident.rowVersion };
@@ -384,9 +433,11 @@ function WorkflowSection({ incident }: { incident: IncidentDetail }) {
 function NoteForm({ incident }: { incident: IncidentDetail }) {
   const id = useId();
   const [note, setNote] = useState('');
+  const written = useIncidentWritten(incident.id);
   const add = useApiMutation('IncidentsController_addNote_v1', {
     invalidates: ['IncidentsController_timeline_v1', 'IncidentsController_get_v1'],
     successMessage: 'Note added',
+    onSuccess: () => written(null),
   });
   const trimmed = note.trim();
   return (

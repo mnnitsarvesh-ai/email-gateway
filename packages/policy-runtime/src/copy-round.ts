@@ -21,7 +21,9 @@ import { InconsistentPolicyReadError } from './errors';
 import { durationUsOf, policyExecutionLogData } from './execution-log';
 import type { FactsRepository } from './facts.repository';
 import { type AtoFactsSource, buildInputWithDirectory } from './input-builder';
+import { escalateMessage } from './escalation';
 import { roundOutcome } from './round-outcome';
+import type { IncidentStore } from '@email-gateway/security-incidents';
 import type { SnapshotLookup, SnapshotRepository } from './snapshot.repository';
 
 /**
@@ -223,6 +225,39 @@ export function policyOutcomeOf(
 }
 
 /**
+ * Step ATP-4 A5 (ADR-0116): whether the ESCALATE of a detect evaluation was executed — the
+ * caller opened or linked the message's `email_threat` incident for the copy's `email_messages`
+ * row inside its ledger transaction (`executed`, the mailbox-worker's copies role) or not
+ * (`not_applicable`: no ESCALATE applies, the message row is missing, or no incident store).
+ */
+export type CopyEscalationOutcome = 'executed' | 'not_applicable';
+
+/**
+ * Step ATP-4 A5: executes the ESCALATE of a detect evaluation for the copy's `email_messages`
+ * row in the caller's ledger transaction (the same helper as the policy-engine) and returns the
+ * outcome to pass to `detectRowData`: `executed` when an incident was opened or linked,
+ * `not_applicable` when the evaluation has no ESCALATE or the message row is not there.
+ */
+export async function escalateCopyRound(
+  tx: Prisma.TransactionClient,
+  store: IncidentStore,
+  evaluated: CopyRoundEvaluated,
+  ref: CopyRoundRef,
+  now: Date,
+): Promise<CopyEscalationOutcome> {
+  const result = await escalateMessage(store, tx, {
+    organizationId: ref.organizationId,
+    messageId: ref.messageId,
+    receivedAt: ref.receivedAt,
+    evaluation: evaluated.perRecipient,
+    input: evaluated.input,
+    evaluationSeq: ref.round,
+    now,
+  });
+  return typeof result === 'object' ? 'executed' : 'not_applicable';
+}
+
+/**
  * A5: the stored status of one action of a detect evaluation — `not_applicable` when the
  * evaluator says it does not apply, else the post-delivery status of its type in the copy's
  * direction (an ALERT whose tenant alerts are off stays `recorded`, as inline).
@@ -230,8 +265,12 @@ export function policyOutcomeOf(
 export function detectActionStatus(
   action: PolicyEvaluationResult['actions'][number],
   direction: 'inbound' | 'outbound' | 'internal',
+  escalation: CopyEscalationOutcome = 'not_applicable',
 ): PolicyActionStatus {
   if (action.applicability === 'not_applicable') return 'not_applicable';
+  // Step ATP-4 A5: ESCALATE is `requested` only when the caller executed it for the copy's
+  // email_messages row in the same transaction (`escalateCopyRound`); otherwise not applicable.
+  if (action.type === 'ESCALATE') return escalation === 'executed' ? 'requested' : 'not_applicable';
   const status = postDeliveryStatusOf(action.type, direction).status;
   if (action.type === 'ALERT' && status === 'requested' && action.params.notify !== true) {
     return 'recorded';
@@ -259,6 +298,7 @@ export function detectRowData(
   evaluated: CopyRoundEvaluated,
   ref: CopyRoundRef,
   now: Date,
+  escalation: CopyEscalationOutcome = 'not_applicable',
 ): DetectRowData {
   const evaluation = evaluated.perRecipient;
   const stored: PolicyEvaluationResult = { ...evaluation.message, delivery: null };
@@ -267,7 +307,7 @@ export function detectRowData(
     throw new RangeError('detect row round does not match the copy round');
   }
   const row = evaluationResultToRow(stored, {
-    actionStatuses: stored.actions.map((a) => detectActionStatus(a, direction)),
+    actionStatuses: stored.actions.map((a) => detectActionStatus(a, direction, escalation)),
     deliveredObject: 'none',
     objectKey: null,
     policyVersionIds: evaluated.meta.policyVersionIds,

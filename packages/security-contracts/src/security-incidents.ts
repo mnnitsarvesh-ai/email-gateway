@@ -5,18 +5,25 @@ import { z } from 'zod';
  * threat protection (ATP-4) (docs/plan/steps/24-account-takeover-core.md D24, §3.1; ADR-0075).
  * Each list equals the matching Prisma enum of `security_incidents`, `security_incident_links`
  * (a test compares them with `schema.prisma`) and is **append-only**: a later step appends
- * values (for example ATP-4's categories `message_threat`, `threat_campaign`), never renames or
- * removes one, and consumers ignore values they do not know. The state machine, store and
+ * values (step ATP-4 appended category `email_threat`, subject type `message` and origin `policy`,
+ * docs/plan/steps/44-atp-score-response-incidents.md A6, ADR-0116), never renames or removes one,
+ * and consumers ignore values they do not know. The state machine, store and
  * category handlers live in `@email-gateway/security-incidents`.
  */
 
-/** Incident categories (`security_incidents.category`). 8.4: account takeover only. */
-export const SECURITY_INCIDENT_CATEGORIES = ['account_takeover'] as const;
+/**
+ * Incident categories (`security_incidents.category`). 8.4: account takeover; ATP-4: e-mail
+ * threats escalated by a policy `ESCALATE` action or opened by an analyst.
+ */
+export const SECURITY_INCIDENT_CATEGORIES = ['account_takeover', 'email_threat'] as const;
 export type SecurityIncidentCategory = (typeof SECURITY_INCIDENT_CATEGORIES)[number];
 export const securityIncidentCategorySchema = z.enum(SECURITY_INCIDENT_CATEGORIES);
 
-/** Subject types (`security_incidents.subject_type`): what the incident is about. */
-export const SECURITY_INCIDENT_SUBJECT_TYPES = ['ato_account'] as const;
+/**
+ * Subject types (`security_incidents.subject_type`): what the incident is about. ATP-4 `message`:
+ * one `email_messages` row (`subject_ref_time` = `received_at`).
+ */
+export const SECURITY_INCIDENT_SUBJECT_TYPES = ['ato_account', 'message'] as const;
 export type SecurityIncidentSubjectType = (typeof SECURITY_INCIDENT_SUBJECT_TYPES)[number];
 export const securityIncidentSubjectTypeSchema = z.enum(SECURITY_INCIDENT_SUBJECT_TYPES);
 
@@ -25,8 +32,11 @@ export const SECURITY_INCIDENT_LINK_TYPES = ['message', 'ato_signal', 'ato_auth_
 export type SecurityIncidentLinkType = (typeof SECURITY_INCIDENT_LINK_TYPES)[number];
 export const securityIncidentLinkTypeSchema = z.enum(SECURITY_INCIDENT_LINK_TYPES);
 
-/** How an incident was opened (`security_incidents.origin`). */
-export const SECURITY_INCIDENT_ORIGINS = ['detection', 'manual'] as const;
+/**
+ * How an incident was opened (`security_incidents.origin`). ATP-4 `policy`: a tenant policy's
+ * `ESCALATE` action executed by the policy-engine.
+ */
+export const SECURITY_INCIDENT_ORIGINS = ['detection', 'manual', 'policy'] as const;
 export type SecurityIncidentOrigin = (typeof SECURITY_INCIDENT_ORIGINS)[number];
 export const securityIncidentOriginSchema = z.enum(SECURITY_INCIDENT_ORIGINS);
 

@@ -40,6 +40,10 @@ import {
 } from './reports.repository';
 import {
   ACTION_KEYS,
+  ATP_REPORT_INCIDENT_SEVERITIES,
+  ATP_REPORT_SEVERITY_KEYS,
+  type AtpReport,
+  type AtpReportQuery,
   type DeliveryReport,
   type DeliveryReportQuery,
   PROCESSING_DEFINITION,
@@ -53,6 +57,8 @@ import {
   type TrafficReportQuery,
   type UrlClicksReport,
   type UrlClicksReportQuery,
+  SANDBOX_REPORT_VERDICT_KEYS,
+  SANDBOX_SUBMISSION_STATUSES,
   VERDICT_KEYS,
   zeroCounts,
 } from './reports.schemas';
@@ -216,6 +222,66 @@ export class ReportsService {
         messages: { total: messages, verdicts, actions },
         outcomes: outcomePairs(outcomes),
         quarantine: { total: entries, reasons, primaryEngines },
+      };
+    });
+  }
+
+  /**
+   * The advanced threat protection summary (step ATP-4 A8): messages by ATP severity, BEC,
+   * malicious URLs, sandbox submissions by outcome, QR analysis, `email_threat` incidents (active
+   * now and detected in the window) and the campaigns placeholder (ATP-5). Same window rules as
+   * the threats report (aligned to whole hours, default 7 days, at most
+   * `REPORTS_MAX_RANGE_DAYS`); one statement per source, organization first and partition-pruned.
+   * Counts and codes only: no message content.
+   */
+  atp(scope: TenantScope, query: AtpReportQuery, now: Date = new Date()): Promise<AtpReport> {
+    const window = resolveReportWindow(query, {
+      granularity: 'hour',
+      maxDays: this.config.REPORTS_MAX_RANGE_DAYS,
+      defaultMs: DEFAULT_REPORT_RANGE_MS.day,
+      now,
+    });
+    const params = { from: window.from.toISOString(), to: window.to.toISOString() };
+    return this.executor.run(scope, 'atp', params, async () => {
+      const [severityRows, bec, maliciousUrls, sandboxRows, qr, activeRows, openedInWindow] =
+        await Promise.all([
+          this.repository.atpSeverity(scope, window),
+          this.repository.atpBec(scope, window),
+          this.repository.atpMaliciousUrls(scope, window),
+          this.repository.atpSandbox(scope, window),
+          this.repository.atpQr(scope, window),
+          this.repository.atpActiveIncidents(scope),
+          this.repository.atpOpenedIncidents(scope, window),
+        ]);
+      const severity = { total: 0, ...zeroCounts(ATP_REPORT_SEVERITY_KEYS) };
+      for (const row of severityRows) {
+        severity.total += row.count;
+        severity[row.severity ?? 'unscored'] += row.count;
+      }
+      const statuses = zeroCounts(SANDBOX_SUBMISSION_STATUSES);
+      const verdicts = zeroCounts(SANDBOX_REPORT_VERDICT_KEYS);
+      let submissions = 0;
+      for (const row of sandboxRows) {
+        submissions += row.count;
+        statuses[row.status] += row.count;
+        verdicts[row.verdict ?? 'none'] += row.count;
+      }
+      const active = { total: 0, ...zeroCounts(ATP_REPORT_INCIDENT_SEVERITIES) };
+      for (const row of activeRows) {
+        active.total += row.count;
+        active[row.severity] += row.count;
+      }
+      return {
+        from: window.from.toISOString(),
+        to: window.to.toISOString(),
+        generatedAt: new Date().toISOString(),
+        severity,
+        bec: { messages: bec },
+        maliciousUrls,
+        sandbox: { submissions, statuses, verdicts },
+        qr,
+        incidents: { active, openedInWindow },
+        campaigns: { available: false, availableFrom: 'ATP-5' },
       };
     });
   }

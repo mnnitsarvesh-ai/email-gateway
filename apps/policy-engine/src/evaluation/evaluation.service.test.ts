@@ -35,6 +35,7 @@ import {
   PolicyEvaluationService,
   type TriggerPayload,
 } from './evaluation.service';
+import { createEvaluationIncidentStore } from './evaluation.module';
 import type { CreatedEntry } from '../quarantine/store-writer';
 
 const RECEIVED = '2026-11-10T09:59:00.000Z';
@@ -298,6 +299,7 @@ function harness(
     metrics,
     logger: createLogger({ service: 't', level: 'silent' }),
     copyTimeoutMs: 60_000,
+    incidents: createEvaluationIncidentStore(),
     now: () => NOW,
     transition: transition,
     resolveObject: vi.fn((): Promise<DeliveryObject> =>
@@ -360,6 +362,8 @@ describe('PolicyEvaluationService: scanned round → ALLOW (P13 steps 1–8)', (
       finalVerdict: 'clean',
       finalAction: 'deliver',
       riskScore: 40,
+      // Step ATP-4 A7: the ATP severity of the deciding revision (level low → low).
+      atpSeverity: 'low',
     });
 
     const decided = policyDecidedV1.parse(outboxOf(writes, EventTypes.PolicyDecided)[0]!.payload);

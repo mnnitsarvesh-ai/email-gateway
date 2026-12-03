@@ -25,7 +25,8 @@ import {
   signal,
   summaryOf,
 } from '@/features/ato/test-data';
-import { IncidentPage } from './incident-page';
+import { messageDetail } from '@/features/messages/test-data';
+import { IncidentPage, newerIncidentSnapshot } from './incident-page';
 import { IncidentsPage } from './incidents-page';
 import { IncidentReportPage } from './report-page';
 
@@ -249,6 +250,46 @@ describe('Incident details (/incidents/[incidentId])', () => {
     });
   });
 
+  it('keeps the writer’s answer of a change when the replica still answers the previous state (read-after-write)', async () => {
+    const bodies: unknown[] = [];
+    const investigating = incident({
+      status: 'investigating',
+      rowVersion: 5,
+      allowedTransitions: incident().allowedTransitions.filter((t) => t.to !== 'investigating'),
+    });
+    // The replica lags: every GET answers the pre-write snapshot (row version 4).
+    mockIncident({
+      IncidentsController_update_v1: ({ body }) => {
+        bodies.push(body);
+        return okJson(bodies.length === 1 ? investigating : { ...investigating, rowVersion: 6 });
+      },
+    });
+    const { user } = renderWithProviders(<IncidentPage incidentId={INCIDENT_ID} />);
+    await user.click(await screen.findByRole('button', { name: 'Start investigating' }));
+    let dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Start investigating' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    // The PATCH answer (row version 5) stays on screen after the stale refetch.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Start investigating' })).not.toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Assign to me' }));
+    dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Assign to me' }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({ expectedRowVersion: 5 });
+  });
+
+  it('newerIncidentSnapshot keeps the higher row version of the same incident', () => {
+    const v4 = incident();
+    const v5 = incident({ rowVersion: 5, status: 'investigating' });
+    expect(newerIncidentSnapshot(v5, v4)).toBe(v5);
+    expect(newerIncidentSnapshot(v4, v5)).toEqual(v5);
+    expect(newerIncidentSnapshot(undefined, v4)).toEqual(v4);
+    const other = incident({ id: 'another', rowVersion: 1 });
+    expect(newerIncidentSnapshot(v5, other)).toEqual(other);
+  });
+
   it('resolves as a false positive with feedback (dismiss signals, a trusted context)', async () => {
     const bodies: unknown[] = [];
     mockIncident({
@@ -422,5 +463,172 @@ describe('Incident report (/incidents/[incidentId]/report)', () => {
     );
     expect(screen.getByRole('button', { name: 'Print or save as PDF' })).toBeInTheDocument();
     await expectNoAxeViolations(container);
+  });
+});
+
+// ---------------------------------------------------------------- step ATP-4: email_threat
+
+const THREAT_MESSAGE = '01933c3a-1b2c-7d4e-8f00-00000000a001';
+
+function threatIncident(overrides: Parameters<typeof incident>[0] = {}) {
+  return incident({
+    category: 'email_threat',
+    subject: {
+      type: 'message',
+      id: THREAT_MESSAGE,
+      display: 'Message received 2026-11-18T08:50:00.000Z',
+    },
+    origin: 'policy',
+    titleCode: 'atp.phishing',
+    reasonCodes: ['url.phishing_high_confidence'],
+    detectorVersion: 'policy-escalate/1',
+    evidence: { message: 1 },
+    detail: {
+      messageId: THREAT_MESSAGE,
+      atp: { score: 82, severity: 'critical', confidence: 'high' },
+      message: {
+        messageId: THREAT_MESSAGE,
+        available: true,
+        receivedAt: '2026-11-18T08:50:00.000Z',
+        direction: 'inbound',
+        finalVerdict: 'phishing',
+        finalAction: 'quarantine',
+        riskScore: 820,
+        atpSeverity: 'critical',
+      },
+      risk: {
+        status: 'scored',
+        score: 820,
+        level: 'critical',
+        verdict: 'phishing',
+        recommendedAction: 'quarantine',
+        signalMap: 'risk-signals/2',
+        revision: 0,
+        atp: { score: 82, severity: 'critical', confidence: 'high' },
+        hardBlocks: [],
+        contributions: [
+          { signal: 'url_known_phishing', group: 'url_threat', applied: 600, confidence: 'high' },
+          { signal: 'qr_url_present', group: 'url_structure', applied: 40, confidence: null },
+        ],
+      },
+    },
+    ...overrides,
+  });
+}
+
+describe('step ATP-4: email_threat incidents', () => {
+  it('shows the message and ATP panels with confidences and the Email Details link; axe', async () => {
+    mockIncident({}, threatIncident());
+    const { container } = renderWithProviders(<IncidentPage incidentId={INCIDENT_ID} />, {
+      me: makeMe({ role: 'security_analyst' }),
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Message and ATP score', level: 2 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('82 / 100')).toBeInTheDocument();
+    expect(screen.getAllByText('Critical').length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Open Email Details' })).toHaveAttribute(
+      'href',
+      `/messages/${THREAT_MESSAGE}`,
+    );
+    expect(screen.getByRole('list', { name: 'Reason codes' })).toHaveTextContent(
+      'url.phishing_high_confidence',
+    );
+    const contributions = screen.getByRole('table', { name: 'Top risk contributions' });
+    expect(within(contributions).getByText('High confidence')).toBeInTheDocument();
+    expect(within(contributions).getByText('Not recorded')).toBeInTheDocument();
+    // Content-free: no ATO panels, no address.
+    expect(screen.queryByRole('heading', { name: 'Account and scores' })).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/@/);
+    await expectNoAxeViolations(container);
+  });
+
+  it('lists both categories for a reader of both and filters by email_threat in the URL', async () => {
+    const queries: URLSearchParams[] = [];
+    mockApi({
+      IncidentsController_list_v1: ({ url }) => {
+        queries.push(url.searchParams);
+        return okJson(
+          page([
+            incidentSummary({
+              id: '0193b0a0-2222-7a00-8000-0000000000e1',
+              category: 'email_threat',
+              subject: {
+                type: 'message',
+                id: THREAT_MESSAGE,
+                display: 'Message received 2026-11-18T08:50:00.000Z',
+              },
+              origin: 'policy',
+            }),
+          ]),
+        );
+      },
+    });
+    renderWithProviders(<IncidentsPage />, {
+      route: '/incidents?category=email_threat',
+      role: 'security_analyst',
+    });
+    const table = await screen.findByRole('table', { name: 'Security incidents' });
+    expect(within(table).getByText(/Email threat/)).toBeInTheDocument();
+    expect(
+      within(table).getByRole('link', { name: 'Message received 2026-11-18T08:50:00.000Z' }),
+    ).toBeInTheDocument();
+    expect(queries[0]?.get('category')).toBe('email_threat');
+  });
+
+  it('an ato:read-only user cannot filter by email_threat (dropped from the URL)', async () => {
+    const queries: URLSearchParams[] = [];
+    mockApi({
+      IncidentsController_list_v1: ({ url }) => {
+        queries.push(url.searchParams);
+        return okJson(page([]));
+      },
+    });
+    renderWithProviders(<IncidentsPage />, {
+      route: '/incidents?category=email_threat',
+      me: makeMe({ role: 'compliance_auditor', permissions: ['ato:read'] }),
+    });
+    expect(await screen.findByText('No incidents')).toBeInTheDocument();
+    expect(queries[0]?.get('category')).toBeNull();
+  });
+
+  it('opens a manual email_threat incident from a message id (contract)', async () => {
+    const bodies: unknown[] = [];
+    mockApi({
+      IncidentsController_list_v1: () => okJson(page([])),
+      MessagesController_detail_v1: ({ params }) =>
+        params.messageId === THREAT_MESSAGE
+          ? okJson(messageDetail())
+          : apiErrorJson(404, 'message_not_found', 'Not found'),
+      IncidentsController_create_v1: ({ body }) => {
+        bodies.push(body);
+        return okJson(threatIncident({ origin: 'manual' }), 201);
+      },
+    });
+    const { user } = renderWithProviders(<IncidentsPage />, {
+      route: '/incidents',
+      role: 'security_analyst',
+    });
+    await user.click(await screen.findByRole('button', { name: 'New incident' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Category' }));
+    await user.click(await screen.findByRole('option', { name: 'Email threat' }));
+    await user.type(within(dialog).getByLabelText('Message id'), 'not-a-uuid');
+    expect(within(dialog).getByText('Enter a message id (a UUID).')).toBeInTheDocument();
+    await user.clear(within(dialog).getByLabelText('Message id'));
+    await user.type(within(dialog).getByLabelText('Message id'), THREAT_MESSAGE);
+    await user.click(
+      await within(dialog).findByRole('button', { name: /Use the message received/ }),
+    );
+    await user.type(within(dialog).getByLabelText(/Why/), 'Reported by the recipient as phishing');
+    await user.click(within(dialog).getByRole('button', { name: 'Open incident' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expectRequestMatchesContract('IncidentsController_create_v1', bodies[0]);
+    expect(bodies[0]).toEqual({
+      category: 'email_threat',
+      subject: { type: 'message', id: THREAT_MESSAGE },
+      severity: 'medium',
+      reason: 'Reported by the recipient as phishing',
+    });
   });
 });

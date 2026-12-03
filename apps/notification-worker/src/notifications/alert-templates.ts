@@ -32,7 +32,9 @@ import { type RenderedNotice, safeText } from './templates';
  * count and the same detections link (never a matched value); API-mode detect-only period ended
  * → the remediation policy's scope (organization or the tenant's domain name), whether it was a
  * reminder or the automatic switch to enforce, the policy mode now, the count of simulated
- * actions of the scope read at send time and `/api-mode?tab=remediation`.
+ * actions of the scope read at send time and `/api-mode?tab=remediation`. Step ATP-4 (A9,
+ * ADR-0116): security incident opened → the category label, severity, origin, reason codes, status
+ * now and `/incidents/<id>` (never the message, its subject or addresses, an indicator value).
  *
  * **Never** a subject, a body, a sender or recipient address, a URL found in mail, a file name,
  * an endpoint URL or a secret. Free text from the database (organization and subscription names)
@@ -212,6 +214,36 @@ export interface ReportReceivedAlertFacts extends AlertCommonFacts {
   };
 }
 
+/** Display labels of the incident categories (append-only, ADR-0075). */
+export const INCIDENT_CATEGORY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  account_takeover: 'Account takeover',
+  email_threat: 'E-mail threat (advanced threat protection)',
+});
+
+/** Display text of the incident origins. */
+const INCIDENT_ORIGIN_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  detection: 'automatic detection',
+  manual: 'opened by an analyst',
+  policy: 'policy ESCALATE action',
+});
+
+export interface SecurityIncidentAlertFacts extends AlertCommonFacts {
+  kind: 'security_incident';
+  incident: {
+    /** `security_incidents.public_id`. */
+    incidentPublicId: string;
+    category: string;
+    /** Incident severity at opening (`low`…`critical`). */
+    incidentSeverity: string;
+    origin: string;
+    /** Reason codes of the opening (≤ 16, dotted codes only). */
+    reasonCodes: string[];
+    /** `security_incidents.status` when the alert is sent. */
+    statusNow: string;
+    detectedAt: string;
+  };
+}
+
 export type AlertFacts =
   | ThreatAlertFacts
   | DnsAlertFacts
@@ -222,7 +254,8 @@ export type AlertFacts =
   | PurgeApprovalAlertFacts
   | ReportReceivedAlertFacts
   | DlpAlertFacts
-  | DetectOnlyEndedAlertFacts;
+  | DetectOnlyEndedAlertFacts
+  | SecurityIncidentAlertFacts;
 
 /**
  * Alert kinds this worker renders: the `@email-gateway/webhooks` kinds plus the step 8.6
@@ -272,6 +305,7 @@ const KIND_TITLE: Readonly<Record<SecurityAlertKind, string>> = {
   api_mode_report_received: 'API-mode user reports waiting for triage',
   dlp_detected: 'Sensitive data detected (DLP, API mode)',
   api_mode_detect_only_ended: 'API-mode detect-only period ended',
+  security_incident: 'Security incident opened',
 };
 
 const KIND_SUBJECT: Readonly<Record<SecurityAlertKind, string>> = {
@@ -285,6 +319,7 @@ const KIND_SUBJECT: Readonly<Record<SecurityAlertKind, string>> = {
   api_mode_report_received: 'reported messages need triage',
   dlp_detected: 'sensitive data detected',
   api_mode_detect_only_ended: 'detect-only period ended',
+  security_incident: 'security incident opened',
 };
 
 /** Display text of the protection modes of API-mode detections (step API-4 A8.2). */
@@ -449,6 +484,23 @@ function body(facts: AlertFacts): string[] {
           ? 'The message was already sent: outbound detections are recorded, never removed from a mailbox.'
           : 'The message was already delivered; remediation follows the API-mode remediation policy.',
         ...(id ? [`Details: ${detectionsLink(facts.portalUrl, id)}`] : []),
+      ];
+    }
+    case 'security_incident': {
+      // Step ATP-4 A9: codes, levels, times and the incident link only.
+      const i = facts.incident;
+      const id = publicId(i.incidentPublicId);
+      const codes = i.reasonCodes.filter((c) => CHECK_CODE.test(c)).slice(0, 16);
+      return [
+        `Category: ${INCIDENT_CATEGORY_LABELS[i.category] ?? code(i.category)}`,
+        `Incident severity: ${code(i.incidentSeverity)}`,
+        `Opened by: ${INCIDENT_ORIGIN_TEXT[i.origin] ?? 'unknown'}`,
+        `Reason codes: ${codes.length > 0 ? [...new Set(codes)].join(', ') : 'none'}`,
+        `Detected: ${instant(i.detectedAt)}`,
+        `Status now: ${code(i.statusNow)}`,
+        `First incident of the window: ${id || 'unknown'}`,
+        '',
+        ...(id ? [`Triage: ${facts.portalUrl}/incidents/${id}`] : []),
       ];
     }
     case 'api_mode_detect_only_ended': {

@@ -6,6 +6,7 @@ import type {
 } from '@email-gateway/database';
 import { DELIVERY_STATUSES, MESSAGE_STATES } from '@email-gateway/event-contracts';
 import { QUARANTINE_STATES } from '@email-gateway/quarantine';
+import { ATP_SEVERITIES } from '@email-gateway/security-contracts';
 import { normalizeDomainInput, normalizeUrl } from '@email-gateway/url-security';
 import { z } from 'zod';
 import { defineListQuery } from '../../../http/listing/list-query';
@@ -90,6 +91,8 @@ export const MessageListQuerySchema = defineListQuery({
     headerFrom: { type: 'string', maxLength: 320 },
     recipient: { type: 'email', maxLength: 320 },
     riskScore: { type: 'int', min: 0, max: RISK_SCORE_MAX, range: true },
+    // Step ATP-4 A7: `email_messages.atp_severity` (residual filter, no index).
+    atpSeverity: { type: 'enum', values: ATP_SEVERITIES, maxValues: 4 },
     hasAttachments: { type: 'bool' },
     internetMessageId: { type: 'string', maxLength: 998 },
     subject: { type: 'string', maxLength: 998 },
@@ -192,6 +195,11 @@ export const MESSAGE_LIST_PARAMETERS: Record<string, string> = {
   'riskScore.lte': 'Risk score at most (0-1000)',
   'riskScore.gt': 'Risk score above (0-1000)',
   'riskScore.lt': 'Risk score below (0-1000)',
+  atpSeverity:
+    'ATP severity (step ATP-4): `low`, `medium`, `high`, `critical`; comma list. Matches the ' +
+    'severity stored at policy evaluation (`atp_severity`); messages evaluated before ATP-4 have ' +
+    'none and never match. A residual filter (never drives the search; bounded by the scan ' +
+    'budget)',
   hasAttachments: '`true` or `false`',
   internetMessageId:
     'Message-ID, angle brackets optional (matched on its first 255 characters without `<` and ' +
@@ -255,6 +263,16 @@ export const MessageListItemSchema = z.object({
   finalVerdict: z.enum(MESSAGE_VERDICTS).nullable(),
   finalAction: z.enum(MESSAGE_ACTIONS).nullable(),
   riskScore: z.number().int().min(0).max(RISK_SCORE_MAX).nullable().describe('0-1000'),
+  atp: z
+    .object({
+      score: z.number().int().min(0).max(100).describe('`floor(riskScore / 10)`, 0-100'),
+      severity: z
+        .enum(ATP_SEVERITIES)
+        .nullable()
+        .describe('Severity under your risk profile bands; null for messages before step ATP-4'),
+    })
+    .nullable()
+    .describe('Step ATP-4: the ATP view of the risk score; null without a risk score'),
   domainId: z.uuid().nullable().describe('Public id of the domain, or null'),
 });
 export type MessageListItem = z.output<typeof MessageListItemSchema>;

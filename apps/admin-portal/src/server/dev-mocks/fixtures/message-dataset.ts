@@ -795,7 +795,28 @@ export function roundFor(m: MessageDetail, round: number, random: SeededRandom):
             ? [{ id: 'hb.malware_attachment', verdict: 'malware', action: 'block' }]
             : [],
         reasonCodes: verdict === 'clean' ? [] : [`risk.${verdict ?? 'unknown'}`],
-        contributions: [],
+        // Step ATP-4: `risk-signals/2` rows carry a confidence per contribution (synthetic).
+        contributions:
+          verdict === 'clean' || verdict === null
+            ? []
+            : [
+                {
+                  signal: verdict === 'bec' ? 'sender_ti_malicious' : 'url_known_phishing',
+                  group: 'url_threat',
+                  weight: 600,
+                  applied: Math.min(score, 600),
+                  codes: [verdict === 'bec' ? 'bec:bec.sender.ti_malicious' : 'url:url.phishing'],
+                  confidence: 'high',
+                },
+                {
+                  signal: 'qr_url_present',
+                  group: 'url_structure',
+                  weight: 40,
+                  applied: 40,
+                  codes: ['url:url.from_qr'],
+                  confidence: 'medium',
+                },
+              ],
         groups: [],
         engines: [],
         failures: [],
@@ -815,7 +836,7 @@ export function roundFor(m: MessageDetail, round: number, random: SeededRandom):
         },
         versions: {
           scorer: 'risk-score/1',
-          signalMap: 'risk-signals/1',
+          signalMap: 'risk-signals/2',
           input: 'risk-input/1',
           profile: {
             source: 'platform',
@@ -827,6 +848,11 @@ export function roundFor(m: MessageDetail, round: number, random: SeededRandom):
         inputSha256: sha(`${m.id}:risk:${round}`),
         revision: 0,
         createdAt: new Date(started + 2_500).toISOString(),
+        atp: {
+          score: Math.floor(score / 10),
+          severity: level,
+          confidence: verdict === 'clean' || verdict === null ? null : 'high',
+        },
       },
     ],
     policy: evaluationFor(m, scanId, round),
@@ -1011,6 +1037,7 @@ function buildDataset(anchor: number): FixtureMessage[] {
             ? `${random.pick(ROLE_LOCALS)}@${envelopeFrom.slice(envelopeFrom.indexOf('@') + 1)}`
             : envelopeFrom;
     const lifecycleRound = verdict !== null && i % 11 === 0 ? 1 : 0;
+    const riskScore = riskFor(verdict, random);
     const detail: MessageDetail = {
       id,
       receivedAt,
@@ -1026,7 +1053,9 @@ function buildDataset(anchor: number): FixtureMessage[] {
       sizeBytes: random.int(4_000, 9_000_000),
       finalVerdict: verdict,
       finalAction: action,
-      riskScore: riskFor(verdict, random),
+      riskScore,
+      // Step ATP-4: every seventh message predates ATP-4 (no severity recorded).
+      atp: atpFor(riskScore, i % 7 === 3),
       domainId: null,
       internetMessageId:
         i % 89 === 7
@@ -1124,6 +1153,24 @@ export function quarantineStatesOf(message: FixtureMessage): readonly string[] {
   return message.recipientRows.flatMap((r) => (r.quarantine ? [r.quarantine] : []));
 }
 
+/**
+ * The ATP view of a dataset message (step ATP-4 A7): `floor(score / 10)` and the severity under
+ * the platform bands (300 / 550 / 800); `legacy` messages have no recorded severity.
+ */
+function atpFor(score: number | null, legacy: boolean): MessageDetail['atp'] {
+  if (score === null) return null;
+  const severity = legacy
+    ? null
+    : score >= 800
+      ? 'critical'
+      : score >= 550
+        ? 'high'
+        : score >= 300
+          ? 'medium'
+          : 'low';
+  return { score: Math.floor(score / 10), severity };
+}
+
 /** The message as `GET /messages/{id}` returns it to an organization (subject withheld, E5). */
 export function messageDetailView(message: FixtureMessage, organizationId: string): MessageDetail {
   return {
@@ -1157,6 +1204,7 @@ export function messageListItem(
     finalVerdict: d.finalVerdict,
     finalAction: d.finalAction,
     riskScore: d.riskScore,
+    atp: d.atp,
     domainId: d.domainId,
   };
 }

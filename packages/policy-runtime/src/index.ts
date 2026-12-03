@@ -12,7 +12,9 @@
  *   (`roundOutcome`) and the shared `policy_execution_logs` row mapping
  *   (`policyExecutionLogData`);
  * - the copy-round runner: `evaluateCopyRound`, `policyOutcomeOf` (the remediation decision's
- *   policy lane facts) and `detectRowData` (the detect row).
+ *   policy lane facts) and `detectRowData` (the detect row);
+ * - step ATP-4 (A5, ADR-0116): the ESCALATE execution (`escalateMessage`, `escalateCopyRound`)
+ *   and the message's ATP severity (`atpSeverityOfInput`).
  *
  * No Nest, no RabbitMQ, no logger: callers wire metrics through the sinks and observers.
  */
@@ -26,3 +28,4 @@ export * from './input-builder';
 export * from './round-outcome';
 export * from './execution-log';
 export * from './copy-round';
+export * from './escalation';

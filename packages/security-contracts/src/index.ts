@@ -19,7 +19,9 @@
  * ADR-0070, ADR-0075) the account takeover vocabulary and subject keys and the vocabulary of the
  * security incident model shared by ATO and ATP, and (step ATP-1
  * docs/plan/steps/39-atp-threat-intelligence.md §6.1, TI5; ADR-0108/0109) the threat-intelligence
- * vocabularies and the confidence and source-trust gate.
+ * vocabularies and the confidence and source-trust gate, and (step ATP-4
+ * docs/plan/steps/44-atp-score-response-incidents.md A1, A2; ADR-0115) the ATP view of the risk
+ * score (severities, score and severity helpers) and the risk contribution confidences.
  *
  * Engines classify, policy decides (§2.0 invariant 8): nothing here rejects, quarantines or
  * delivers. The adapter interface itself lives with the adapters (email-worker
@@ -40,3 +42,4 @@ export * from './rspamd';
 export * from './ato';
 export * from './security-incidents';
 export * from './threat-intel';
+export * from './atp';

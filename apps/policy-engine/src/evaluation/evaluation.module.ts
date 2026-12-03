@@ -13,6 +13,12 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import {
+  emailThreatIncidentHandler,
+  IncidentCategoryRegistry,
+  IncidentStore,
+} from '@email-gateway/security-incidents';
+import {
+  AdvisoryLocks,
   AMQP_MESSAGING_METRICS,
   AmqpConnection,
   ConfirmPublisher,
@@ -30,19 +36,43 @@ import { QuarantineMetrics } from '../metrics/quarantine-metrics';
 import { QuarantineSettingsRepository } from '../quarantine/settings.repository';
 import { QuarantineStoreWriter } from '../quarantine/store-writer';
 import { PolicyEvaluationService } from './evaluation.service';
+import { AtpIncidentRetention } from './incident-retention';
 import { createPolicyEvaluateFeed, PolicyEvaluateConsumer } from './policy-evaluate.consumer';
 
-/** Starts the consumer after bootstrap and stops it before the clients close. */
+/** The retention job's advisory locks (a dedicated connection; tests override it). */
+export const RETENTION_LOCKS = Symbol('ATP_INCIDENT_RETENTION_LOCKS');
+
+/**
+ * Step ATP-4 A5: the incident store of the evaluation (category `email_threat`; the policy-engine
+ * opens and links those incidents only).
+ */
+export function createEvaluationIncidentStore(): IncidentStore {
+  return new IncidentStore({
+    registry: new IncidentCategoryRegistry([emailThreatIncidentHandler()]),
+  });
+}
+
+/**
+ * Starts the consumer and the ATP incident retention job after bootstrap and stops them before
+ * the clients close.
+ */
 @Injectable()
 export class EvaluationRuntime implements OnApplicationBootstrap, OnModuleDestroy {
-  constructor(@Inject(PolicyEvaluateConsumer) private readonly consumer: PolicyEvaluateConsumer) {}
+  constructor(
+    @Inject(PolicyEvaluateConsumer) private readonly consumer: PolicyEvaluateConsumer,
+    @Inject(AtpIncidentRetention) private readonly retention: AtpIncidentRetention,
+    @Inject(RETENTION_LOCKS) private readonly locks: AdvisoryLocks,
+  ) {}
 
   onApplicationBootstrap(): void {
     this.consumer.start();
+    this.retention.start();
   }
 
   async onModuleDestroy(): Promise<void> {
     await this.consumer.stop();
+    await this.retention.stop();
+    await this.locks.close().catch(() => undefined);
   }
 }
 
@@ -50,7 +80,8 @@ export class EvaluationRuntime implements OnApplicationBootstrap, OnModuleDestro
  * The evaluation pipeline (role `evaluate`, step 5.2 P13; step 5.3 Q2–Q6, Q22, Q23):
  * `email.policy.evaluate` → `PolicyEvaluationService` (facts, snapshot, directory, per-recipient
  * evaluation, policy copy with banner and URL rewrite, decision row, lifecycle, recipients,
- * quarantine entries, outbox) with the P24 and Q29 metrics. Needs the global `AmqpModule`,
+ * quarantine entries, outbox; step ATP-4: ESCALATE incidents and `atp_severity`) with the P24 and
+ * Q29 metrics, and the leader-locked retention of closed `email_threat` incidents (ATP-4 A10). Needs the global `AmqpModule`,
  * `S3Module`, `MetricsModule` and `PolicyEngineCoreModule`.
  */
 @Module({})
@@ -59,6 +90,29 @@ export class EvaluationModule {
     return {
       module: EvaluationModule,
       providers: [
+        { provide: IncidentStore, useFactory: createEvaluationIncidentStore },
+        // GET_LOCK on its own connection, like the quarantine sweeper.
+        { provide: RETENTION_LOCKS, useFactory: () => new AdvisoryLocks(config.DATABASE_URL) },
+        {
+          provide: AtpIncidentRetention,
+          useFactory: (
+            prisma: PrismaService,
+            locks: AdvisoryLocks,
+            store: IncidentStore,
+            metrics: PolicyMetrics,
+          ) =>
+            new AtpIncidentRetention({
+              prisma,
+              locks,
+              store,
+              metrics,
+              logger,
+              retentionDays: config.POLICY_ATP_INCIDENT_RETENTION_DAYS,
+              intervalMs: config.POLICY_ATP_INCIDENT_RETENTION_INTERVAL_MS,
+              txTimeoutMs: config.POLICY_DB_TX_TIMEOUT_MS,
+            }),
+          inject: [PrismaService, RETENTION_LOCKS, IncidentStore, PolicyMetrics],
+        },
         {
           provide: PolicyEvaluationService,
           useFactory: (
@@ -71,8 +125,10 @@ export class EvaluationModule {
             settings: QuarantineSettingsRepository,
             copyFacts: CopyFactsReader,
             urlRewrite: PolicyUrlRewriteConfig,
+            incidents: IncidentStore,
           ) =>
             new PolicyEvaluationService({
+              incidents,
               facts,
               // Step 8.4 D23: ATO facts of authenticated outbound/internal senders.
               atoFacts: atoFactsRepositoryFor(metrics),
@@ -104,6 +160,7 @@ export class EvaluationModule {
             QuarantineSettingsRepository,
             CopyFactsReader,
             URL_REWRITE_CONFIG,
+            IncidentStore,
           ],
         },
         {

@@ -267,7 +267,7 @@ export type PolicyEvaluationResult = z.infer<typeof policyEvaluationResultSchema
  * delivered policy copy, `recorded` when nothing is written (headers suppressed or disabled),
  * `not_applicable` when not delivered; URL_REWRITE `enforced` (rewritten copy or quarantine
  * raise) or `recorded`; ARCHIVE `requested`; ALERT `requested` (`recorded` when alerts are
- * disabled). The engine replaces TAG/WARN `enforced` by `recorded` when the copy is refused
+ * disabled); ESCALATE `requested` (step ATP-4; `not_applicable` where no incident can be opened). The engine replaces TAG/WARN `enforced` by `recorded` when the copy is refused
  * (deterministic size limits), and never reports `enforced` for an effect it did not perform.
  */
 export function intendedActionStatuses(result: PolicyEvaluationResult): ActionStatus[] {
@@ -297,6 +297,9 @@ export function intendedActionStatuses(result: PolicyEvaluationResult): ActionSt
         return 'requested';
       case 'ALERT':
         return a.params.notify === true ? 'requested' : 'recorded';
+      case 'ESCALATE':
+        // Step ATP-4 A5: the engine opens or links the incident in the evaluation transaction.
+        return 'requested';
       default:
         return 'recorded';
     }

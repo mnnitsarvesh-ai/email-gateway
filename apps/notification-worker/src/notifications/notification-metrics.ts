@@ -22,7 +22,8 @@ export type AlertSuppressionReason = 'opt_out' | 'disabled' | 'invalid_contact';
  * `notification_ato_messages_total{kind,audience,result}`; step AI-R D8 adds
  * `notification_assistant_report_emails_total{result}`; step API-3 C12 adds
  * `notification_report_feedback_messages_total{kind,result}`; step API-4 adds the alert kinds
- * `dlp_detected` and `api_mode_detect_only_ended` to the `kind` label values. Bounded labels;
+ * `dlp_detected`, `api_mode_detect_only_ended` and (step ATP-4) `security_incident` to the `kind`
+ * label values. Bounded labels;
  * never a tenant or address.
  */
 export class NotificationMetrics {
@@ -48,7 +49,7 @@ export class NotificationMetrics {
     );
     this.alertMessages = metrics.counter(
       'notification_alert_messages_total',
-      'Security alert events handled (step 6.2 N4), by kind (threat_detected, domain_dns_failed, webhook_disabled, integration_unhealthy, journal_intake_silent, api_mode_unhealthy, api_mode_purge_approval, api_mode_report_received, dlp_detected, api_mode_detect_only_ended) and result (sent, no_recipients, disabled, failed)',
+      'Security alert events handled (step 6.2 N4), by kind (threat_detected, domain_dns_failed, webhook_disabled, integration_unhealthy, journal_intake_silent, api_mode_unhealthy, api_mode_purge_approval, api_mode_report_received, dlp_detected, api_mode_detect_only_ended, security_incident) and result (sent, no_recipients, disabled, failed)',
       ['kind', 'result'],
     );
     this.alertsSuppressed = metrics.counter(

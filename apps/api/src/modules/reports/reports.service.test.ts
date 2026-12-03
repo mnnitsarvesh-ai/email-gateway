@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { systemScope } from '../../auth-contracts/tenant-scope';
 import { InMemoryKeyValueStore } from '../../../test/support/in-memory-key-value-store';
@@ -10,6 +11,7 @@ import {
   PROCESSING_LATENCY_BOUNDS_MS,
 } from './domain/latency-histogram';
 import {
+  AtpReportSchema,
   DeliveryReportSchema,
   ProcessingReportSchema,
   ThreatsReportSchema,
@@ -420,5 +422,120 @@ describe('top-domains report (step 7.1 §3.3)', () => {
     expect(domainVerdicts).toHaveBeenCalledTimes(1);
     await service.topDomains(scope, { limit: 3 }, now);
     expect(domainVerdicts).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ATP report (step ATP-4 A8)', () => {
+  const atpRepo = (over: Partial<ReportsRepository> = {}) => ({
+    atpSeverity: vi.fn(() =>
+      Promise.resolve([
+        { severity: 'low' as const, count: 90 },
+        { severity: 'high' as const, count: 4 },
+        { severity: 'critical' as const, count: 1 },
+        { severity: null, count: 5 },
+      ]),
+    ),
+    atpBec: vi.fn(() => Promise.resolve(2)),
+    atpMaliciousUrls: vi.fn(() => Promise.resolve({ messages: 3, results: 5 })),
+    atpSandbox: vi.fn(() =>
+      Promise.resolve([
+        { status: 'completed' as const, verdict: 'malicious' as const, count: 2 },
+        { status: 'completed' as const, verdict: 'clean' as const, count: 6 },
+        { status: 'pending' as const, verdict: null, count: 1 },
+      ]),
+    ),
+    atpQr: vi.fn(() => Promise.resolve({ decoded: 7, threats: 2 })),
+    atpActiveIncidents: vi.fn(() =>
+      Promise.resolve([
+        { severity: 'high' as const, count: 2 },
+        { severity: 'critical' as const, count: 1 },
+      ]),
+    ),
+    atpOpenedIncidents: vi.fn(() => Promise.resolve(4)),
+    ...over,
+  });
+
+  it('aggregates every section, zero-fills and matches its schema', async () => {
+    const repo = atpRepo();
+    const service = setup(repo);
+    const report = await service.atp(scope, {}, now);
+    expect(AtpReportSchema.parse(report)).toEqual(report);
+    expect(report.from).toBe('2026-11-05T10:00:00.000Z');
+    expect(report.to).toBe('2026-11-12T11:00:00.000Z');
+    expect(report.severity).toEqual({
+      total: 100,
+      low: 90,
+      medium: 0,
+      high: 4,
+      critical: 1,
+      unscored: 5,
+    });
+    expect(report.bec).toEqual({ messages: 2 });
+    expect(report.maliciousUrls).toEqual({ messages: 3, results: 5 });
+    expect(report.sandbox).toEqual({
+      submissions: 9,
+      statuses: { pending: 1, submitted: 0, completed: 8, failed: 0, expired: 0, skipped: 0 },
+      verdicts: {
+        clean: 6,
+        suspicious: 0,
+        malicious: 2,
+        unknown: 0,
+        error: 0,
+        timeout: 0,
+        none: 1,
+      },
+    });
+    expect(report.qr).toEqual({ decoded: 7, threats: 2 });
+    expect(report.incidents).toEqual({
+      active: { total: 3, low: 0, medium: 0, high: 2, critical: 1 },
+      openedInWindow: 4,
+    });
+    expect(report.campaigns).toEqual({ available: false, availableFrom: 'ATP-5' });
+    expect(repo.atpSeverity).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({ granularity: 'hour' }),
+    );
+  });
+
+  it('is cached per organization and window (one computation for equal queries)', async () => {
+    const repo = atpRepo();
+    const service = setup(repo);
+    await service.atp(scope, {}, now);
+    await service.atp(scope, {}, new Date(now.getTime() + 60_000));
+    expect(repo.atpSeverity).toHaveBeenCalledTimes(1);
+    await service.atp(systemScope(8n), {}, now);
+    expect(repo.atpSeverity).toHaveBeenCalledTimes(2);
+  });
+
+  it('an empty organization is all zeros', async () => {
+    const service = setup(
+      atpRepo({
+        atpSeverity: vi.fn(() => Promise.resolve([])),
+        atpBec: vi.fn(() => Promise.resolve(0)),
+        atpMaliciousUrls: vi.fn(() => Promise.resolve({ messages: 0, results: 0 })),
+        atpSandbox: vi.fn(() => Promise.resolve([])),
+        atpQr: vi.fn(() => Promise.resolve({ decoded: 0, threats: 0 })),
+        atpActiveIncidents: vi.fn(() => Promise.resolve([])),
+        atpOpenedIncidents: vi.fn(() => Promise.resolve(0)),
+      }),
+    );
+    const report = await service.atp(scope, {}, now);
+    expect(report.severity.total).toBe(0);
+    expect(report.sandbox.submissions).toBe(0);
+    expect(report.incidents.active.total).toBe(0);
+  });
+
+  it('rejects a window longer than REPORTS_MAX_RANGE_DAYS and an inverted one', () => {
+    const service = setup(atpRepo());
+    expect(() => service.atp(scope, { from: new Date('2026-09-01T00:00:00.000Z') }, now)).toThrow(
+      BadRequestException,
+    );
+    expect(() =>
+      service.atp(
+        scope,
+        { from: new Date('2026-11-12T10:00:00.000Z'), to: new Date('2026-11-12T09:00:00.000Z') },
+        now,
+      ),
+    ).toThrow();
   });
 });

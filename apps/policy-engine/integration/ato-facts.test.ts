@@ -107,6 +107,42 @@ describe('ATO policy facts in the delivery gate (step 8.4 D23)', () => {
     });
   });
 
+  it('an email_threat incident (step ATP-4) never becomes an ATO fact, even with the same ref id', async () => {
+    const org = await fx.organization('ato-email-threat');
+    await fx.enableAto(org, 'monitor');
+    const accountId = await fx.atoAccount(org, 'bob@corp.example', { score: 12, level: 'low' });
+    const accountRow = await fx.prisma.atoAccount.findUniqueOrThrow({
+      where: { id: accountId },
+      select: { publicId: true },
+    });
+    // A critical, active ATP incident whose subject ref id equals the ATO account id.
+    await fx.prisma.securityIncident.create({
+      data: {
+        organizationId: org,
+        category: 'email_threat',
+        subjectType: 'message',
+        subjectRefId: accountId,
+        subjectRefTime: new Date(),
+        subjectPublicId: accountRow.publicId,
+        origin: 'policy',
+        severity: 'critical',
+        status: 'open',
+        reasonCodes: [],
+        detectedAt: new Date(),
+        createdByType: 'system',
+      },
+    });
+    await fx.publish(org, 'hold high-risk senders', HOLD_HIGH_RISK);
+    const { row } = await evaluateOutbound(org);
+    expect(row.disposition).toBe('allow');
+    expect(row.atoFacts).toMatchObject({
+      accountKnown: true,
+      riskLevel: 'low',
+      incidentSeverity: null,
+      incidentStatus: null,
+    });
+  });
+
   it('an unmonitored sender of an ATO-enabled organization is accountKnown false, score 0, low', async () => {
     const other = await fx.organization('ato-unmonitored');
     await fx.enableAto(other);

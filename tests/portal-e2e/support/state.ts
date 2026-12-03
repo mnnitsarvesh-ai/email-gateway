@@ -68,6 +68,8 @@ export const USER_KEYS = [
   'thetaReadOnly',
   'platformTi',
   'platformAdmin',
+  // Step ATP-4: an alpha user holding only `ato:read` (custom role): never sees email_threat.
+  'alphaAtoReader',
 ] as const;
 export type UserKey = (typeof USER_KEYS)[number];
 
@@ -187,6 +189,15 @@ export interface E2eState {
       suspiciousLogins: number;
       suspiciousOutbound: number;
     };
+  };
+  /**
+   * Step ATP-4: `email_threat` incidents opened through the library's ESCALATE path (alpha: about
+   * the details phish message; beta: the isolation target) and the ATP severities written on
+   * the seeded messages (platform bands of their risk score).
+   */
+  atp: {
+    alpha: { incidentId: string; messageId: string };
+    beta: { incidentId: string };
   };
   /** Step AI-1: the assistant tenant delta (seed/assistant.ts). */
   assistant: {

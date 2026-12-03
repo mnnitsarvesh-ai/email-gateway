@@ -236,12 +236,18 @@ describe('catalogView', () => {
       'attachments',
       'urls',
       'risk',
+      // Step ATP-4: atp.*, qr.*, ti.* and attachment.static_codes.
+      'threat_protection',
       'dlp',
       'bec',
       'account_takeover',
       'scan',
       'time',
     ]);
+    expect(
+      catalog.fields.filter((f) => f.group === 'threat_protection').map((f) => f.name),
+    ).toEqual(expect.arrayContaining(['atp.score', 'atp.severity', 'ti.match', 'qr.present']));
+    expect(catalog.actions).toContain('ESCALATE');
     // Step 8.4 D23: the four strict-only ATO fields.
     const ato = catalog.fields.filter((f) => f.strictOnly);
     expect(ato.map((f) => f.name)).toEqual([

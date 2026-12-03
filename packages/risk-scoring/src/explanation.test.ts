@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Prng } from '../scripts/prng';
 import {
+  atpSeverityOfLevel,
+  atpViewOf,
   canonicalJson,
   EXPLANATION_LINE_CODES,
   type ExplanationLine,
@@ -152,8 +154,72 @@ describe('row mapping (R11)', () => {
       const createdAt = new Date(Date.UTC(2026, 10, 10, 10, rng.int(0, 59)));
       const view = rowJsonToRiskView({ ...stored, revision, createdAt });
       expect(riskScoreViewSchema.parse(view)).toEqual(view);
-      expect(view).toEqual({ ...result, revision, createdAt: createdAt.toISOString() });
+      expect(view).toEqual({
+        ...result,
+        revision,
+        createdAt: createdAt.toISOString(),
+        atp: atpViewOf(result),
+      });
     }
+  });
+
+  it('reads a stored risk-signals/1 row (no confidence) with atp.confidence null', () => {
+    const result = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'suspicious', ['url.new_domain'])),
+      PLATFORM,
+    );
+    const row = riskResultToRowJson(result);
+    const v1 = {
+      ...row,
+      signalMapVersion: 'risk-signals/1',
+      contributions: row.contributions.map(({ confidence: _c, ...rest }) => rest),
+    };
+    const view = rowJsonToRiskView({ ...v1, revision: 0, createdAt: new Date() });
+    expect(view.versions.signalMap).toBe('risk-signals/1');
+    expect(view.contributions.every((c) => c.confidence === undefined)).toBe(true);
+    expect(view.atp).toEqual({
+      score: Math.floor(result.score / 10),
+      severity: atpSeverityOfLevel(result.level),
+      confidence: null,
+    });
+    expect(riskScoreViewSchema.parse(view)).toEqual(view);
+    // A /1 row carrying a confidence, or a /2 row without one, is inconsistent.
+    expect(() =>
+      rowJsonToRiskView({
+        ...row,
+        signalMapVersion: 'risk-signals/1',
+        revision: 0,
+        createdAt: new Date(),
+      }),
+    ).toThrow();
+    expect(() =>
+      rowJsonToRiskView({
+        ...v1,
+        signalMapVersion: 'risk-signals/2',
+        revision: 0,
+        createdAt: new Date(),
+      }),
+    ).toThrow();
+    expect(() =>
+      riskResultToRowJson({
+        ...result,
+        versions: { ...result.versions, signalMap: 'risk-signals/1' },
+      }),
+    ).toThrow();
+  });
+
+  it('derives the ATP view from the top contribution with points (ATP-4 A1)', () => {
+    const result = scoreRisk(
+      build(withCodes(cleanRows(), 'url', 'malicious', ['url.feed_malicious', 'url.new_domain'])),
+      PLATFORM,
+    );
+    expect(result.versions.signalMap).toBe('risk-signals/2');
+    const atp = atpViewOf(result);
+    expect(atp.score).toBe(Math.floor(result.score / 10));
+    expect(atp.severity).toBe('critical');
+    expect(atp.confidence).toBe('high');
+    const clean = scoreRisk(build(cleanRows()), PLATFORM);
+    expect(atpViewOf(clean)).toEqual({ score: 0, severity: 'low', confidence: null });
   });
 
   it('refuses a malformed row', () => {

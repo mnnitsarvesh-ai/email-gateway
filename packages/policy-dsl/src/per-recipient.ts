@@ -1,5 +1,5 @@
 import { leavesOf, type CompiledNode } from './conditions';
-import { evaluatePolicy } from './evaluate';
+import { evaluatePolicy, strongerEscalate } from './evaluate';
 import { renderExplanation } from './explanation';
 import type { PolicyInput } from './input';
 import type { PolicySplitCode } from './reason-codes';
@@ -14,6 +14,8 @@ import type { PolicyTenantSettings } from './settings';
 import type { CompiledSnapshot } from './snapshot';
 import {
   ALERT_SEVERITIES,
+  ESCALATE_SEVERITIES,
+  type EscalateSeverity,
   dispositionRank,
   POLICY_LIMITS,
   POLICY_TAG_HEADER,
@@ -114,6 +116,11 @@ export interface MergedDeliveryActions {
   archive: { ruleRefs: string[] } | null;
   /** ALERT over all recipients (highest severity). */
   alert: { severity: AlertSeverity; notify: boolean; ruleRefs: string[] } | null;
+  /**
+   * ESCALATE over all recipients (step ATP-4 A5): one message-level request with the highest
+   * explicit severity (`null` = the message's ATP severity applies).
+   */
+  escalate: { severity: EscalateSeverity | null; ruleRefs: string[] } | null;
 }
 
 const sortedUnique = (values: Iterable<string>): string[] =>
@@ -239,7 +246,9 @@ export function releaseDeliveryEdits(
 function sideEffects(results: readonly PolicyEvaluationResult[]): {
   archive: MergedDeliveryActions['archive'];
   alert: MergedDeliveryActions['alert'];
+  escalate: MergedDeliveryActions['escalate'];
 } {
+  const escalation = mergeEscalations(results);
   const archiveRefs: string[] = [];
   let archive = false;
   let severity: AlertSeverity | null = null;
@@ -266,15 +275,42 @@ function sideEffects(results: readonly PolicyEvaluationResult[]): {
   return {
     archive: archive ? { ruleRefs: capRefs(archiveRefs) } : null,
     alert: severity !== null ? { severity, notify, ruleRefs: capRefs(alertRefs) } : null,
+    escalate: escalation,
   };
+}
+
+/**
+ * Step ATP-4 A5: the ESCALATE actions of several results (recipients) merged into one
+ * message-level request: the highest explicit severity, `null` when none is explicit.
+ */
+export function mergeEscalations(
+  results: ReadonlyArray<Pick<PolicyEvaluationResult, 'actions'>>,
+): MergedDeliveryActions['escalate'] {
+  let found = false;
+  let severity: EscalateSeverity | null = null;
+  const refs: string[] = [];
+  for (const r of results) {
+    for (const a of r.actions) {
+      if (a.type !== 'ESCALATE') continue;
+      found = true;
+      const s = a.params.severity;
+      const explicit =
+        typeof s === 'string' && (ESCALATE_SEVERITIES as readonly string[]).includes(s)
+          ? (s as EscalateSeverity)
+          : null;
+      severity = strongerEscalate(severity, explicit);
+      refs.push(...a.ruleRefs);
+    }
+  }
+  return found ? { severity, ruleRefs: capRefs(refs) } : null;
 }
 
 function mergedActions(
   delivered: readonly PolicyEvaluationResult[],
   all: readonly PolicyEvaluationResult[],
 ): MergedDeliveryActions {
-  const { archive, alert } = sideEffects(all);
-  if (delivered.length === 0) return { edits: null, delivery: null, archive, alert };
+  const { archive, alert, escalate } = sideEffects(all);
+  if (delivered.length === 0) return { edits: null, delivery: null, archive, alert, escalate };
   const edits = mergeEdits(
     delivered.map((r) => ({ actions: r.actions, direction: r.round.direction })),
     null,
@@ -292,7 +328,7 @@ function mergedActions(
       policyAttempt: null,
     },
   };
-  return { edits, delivery, archive, alert };
+  return { edits, delivery, archive, alert, escalate };
 }
 
 // ---------------------------------------------------------------------------------------------

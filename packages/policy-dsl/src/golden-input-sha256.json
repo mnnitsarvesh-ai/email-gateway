@@ -15,5 +15,6 @@
   "docs:9: require URL rewriting": "d066a06315008e068e5bc5e44a1615baf98904a8625a223fdc0e9e1406d74383",
   "docs:10: archive legal team mail": "e98cd1fbd8268547257bdff22521b5c227d771983dcdc726c1633c6fd27a8a69",
   "docs:11: alert on hard blocks": "dcb6fddb36cfc5298b98a8aab58701be73783cbe5489c0e476422918ff921aff",
-  "docs:12: what is refused": "5d775a4e8e62717b8265b204f053236319b996b96c2545f4924627cae0820372"
+  "docs:12: what is refused": "5d775a4e8e62717b8265b204f053236319b996b96c2545f4924627cae0820372",
+  "docs:13: escalate high-severity threats (step ATP-4)": "d66b22090d12d73dbbc87597a288657eb87206b94cd3af1630e556a6235208da"
 }

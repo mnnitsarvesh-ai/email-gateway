@@ -1,4 +1,10 @@
 import { RISK_ACTIONS, RISK_LEVELS } from '@email-gateway/risk-scoring';
+import {
+  ATTACHMENT_STATIC_CODES,
+  atpScoreOf,
+  atpSeverityOfLevel,
+  MAX_REASON_CODES,
+} from '@email-gateway/security-contracts';
 import type { RE2JS } from 're2js';
 import {
   regexSpecOf,
@@ -9,6 +15,8 @@ import {
 } from './definition';
 import {
   POLICY_FIELDS,
+  TI_MATCH_LEVELS,
+  type TiMatchLevel,
   type PolicyFieldDefinition,
   type PolicyFieldName,
   type PolicyFieldScope,
@@ -266,6 +274,121 @@ export function presentRevisions(input: PolicyInput): Array<{ revision: 0 | 1; f
   return out;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Step ATP-4 A4: advanced threat protection facts (derived from policy-input/1 only)
+// ---------------------------------------------------------------------------------------------
+
+const STATIC_CODES: ReadonlySet<string> = new Set(ATTACHMENT_STATIC_CODES);
+
+/** TI level of a URL or attachment reason code (ATP-1 TI6–TI8 codes), or undefined. */
+const CONTENT_TI_LEVEL: Readonly<Record<string, TiMatchLevel>> = Object.freeze({
+  'url.feed_malicious': 'malicious',
+  'url.tenant_indicator_malicious': 'malicious',
+  'url.feed_suspicious': 'suspicious',
+  'url.tenant_indicator_suspicious': 'suspicious',
+  'url.intel_low_confidence': 'informational',
+  'malware.known_hash': 'malicious',
+  'hash.known_suspicious': 'suspicious',
+  'hash.intel_low_confidence': 'informational',
+});
+const TENANT_URL_CODES = new Set([
+  'url.tenant_indicator_malicious',
+  'url.tenant_indicator_suspicious',
+]);
+/** Sender TI codes of the BEC engine (ATP-4 A3), carried by the round's reason codes. */
+const SENDER_TI_LEVEL: Readonly<Record<string, TiMatchLevel>> = Object.freeze({
+  'bec.sender.ti_malicious': 'malicious',
+  'bec.sender.ti_suspicious': 'suspicious',
+  'bec.sender.ti_low_confidence': 'informational',
+});
+const SENDER_TENANT_CODE = 'bec.sender.ti_tenant_indicator';
+
+const stronger = (a: TiMatchLevel, b: TiMatchLevel): TiMatchLevel =>
+  TI_MATCH_LEVELS.indexOf(b) > TI_MATCH_LEVELS.indexOf(a) ? b : a;
+
+/**
+ * The ATP facts (A4) with Kleene semantics: a value that could hide a stronger one is unknown.
+ * - `atp.*`: from the risk block (score: maximum over revisions; severity: the maximum level,
+ *   which is the deciding revision's level); unknown without a risk row.
+ * - `qr.present`: any link with `url.from_qr`; unknown when a link has no result or the list is
+ *   capped. `qr.url_threat` / `qr.decode_incomplete` (engine-level codes of the url final): from
+ *   the round's reason codes; unknown for an unscanned round or a capped code list (32 codes).
+ * - `ti.sender_match`: the BEC engine's sender codes in the round's reason codes; unknown without
+ *   a BEC row; `none` otherwise (outbound/internal included) unless the code list is capped.
+ * - `ti.match`: the strongest level over link codes, attachment codes and the sender; `malicious`
+ *   is definite; any weaker value is unknown when a source is incomplete (unscanned round, capped
+ *   lists, a link/attachment without a result, a capped round code list, no BEC row inbound).
+ * - `ti.tenant_indicator`: a tenant link code or the sender tenant marker; else unknown when a
+ *   source is incomplete, else false.
+ */
+function atpFacts(input: PolicyInput): Record<string, FactValue> {
+  const revs = presentRevisions(input).map((r) => r.facts);
+  const scanned = input.scan.outcome !== 'not_scanned';
+  const roundCodes = new Set(input.scan.reasonCodes);
+  const roundComplete = scanned && input.scan.reasonCodes.length < MAX_REASON_CODES;
+  const roundFlag = (code: string): boolean | null =>
+    roundCodes.has(code) ? true : roundComplete ? false : null;
+
+  let qrPresent = false;
+  let urlsComplete = !input.urls.truncated;
+  let content: TiMatchLevel = 'none';
+  let tenant = false;
+  for (const u of input.urls.items) {
+    if (u.reasonCodes === null) {
+      urlsComplete = false;
+      continue;
+    }
+    for (const c of u.reasonCodes) {
+      if (c === 'url.from_qr') qrPresent = true;
+      const level = CONTENT_TI_LEVEL[c];
+      if (level) content = stronger(content, level);
+      if (TENANT_URL_CODES.has(c)) tenant = true;
+    }
+  }
+  let attachmentsComplete = !input.attachments.truncated;
+  for (const a of input.attachments.items) {
+    if (a.reasonCodes === null) {
+      attachmentsComplete = false;
+      continue;
+    }
+    for (const c of a.reasonCodes) {
+      const level = CONTENT_TI_LEVEL[c];
+      if (level) content = stronger(content, level);
+    }
+  }
+
+  let sender: TiMatchLevel | null = null;
+  if (input.bec !== null) {
+    let level: TiMatchLevel = 'none';
+    for (const [code, l] of Object.entries(SENDER_TI_LEVEL)) {
+      if (roundCodes.has(code)) level = stronger(level, l);
+    }
+    sender = level !== 'none' || roundComplete ? level : null;
+    if (roundCodes.has(SENDER_TENANT_CODE)) tenant = true;
+  }
+  const senderKnown = sender !== null || input.direction !== 'inbound';
+  const best = stronger(content, sender ?? 'none');
+  const complete = scanned && urlsComplete && attachmentsComplete && senderKnown;
+
+  return {
+    'atp.score': revs.length ? atpScoreOf(Math.max(...revs.map((r) => r.score))) : null,
+    'atp.severity': revs.length
+      ? atpSeverityOfLevel(
+          maxBy(
+            revs.map((r) => r.level),
+            RISK_LEVELS,
+          )!,
+        )
+      : null,
+    'qr.present': qrPresent ? true : urlsComplete ? false : null,
+    'qr.url_threat': roundFlag('qr.url_threat'),
+    'qr.decode_incomplete': roundFlag('qr.decode_incomplete'),
+    'ti.match': best === 'malicious' || complete ? best : null,
+    'ti.sender_match': sender,
+    'ti.tenant_indicator': tenant ? true : complete ? false : null,
+  };
+}
+
 /** Facts of one input, keyed by field name (P3 semantics). */
 export function buildFacts(input: PolicyInput): Facts {
   const env = input.sender.envelope;
@@ -351,6 +474,7 @@ export function buildFacts(input: PolicyInput): Facts {
     'ato.risk_level': input.ato?.riskLevel,
     'ato.incident_severity': input.ato?.incidentSeverity,
     'ato.incident_status': input.ato?.incidentStatus,
+    ...atpFacts(input),
   };
   return {
     message,
@@ -377,6 +501,9 @@ export function buildFacts(input: PolicyInput): Facts {
           'attachment.sha256': a.sha256,
           'attachment.verdict': a.verdict,
           'attachment.reason_codes': a.reasonCodes,
+          // Step ATP-4 A4: the static codes among them (unknown without a result).
+          'attachment.static_codes':
+            a.reasonCodes === null ? null : a.reasonCodes.filter((c) => STATIC_CODES.has(c)),
           'attachment.is_archive': a.isArchive,
           'attachment.encrypted': a.encrypted,
           'attachment.type_mismatch': a.typeMismatch,

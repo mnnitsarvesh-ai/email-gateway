@@ -1,6 +1,12 @@
 import type { Counter, Gauge, Histogram, MetricsService } from '@email-gateway/common';
 import { OUTBOUND_OBSERVATION_STATUSES } from '@email-gateway/bec';
-import { BEC_AI_STATUSES, BEC_REASON_CODES, BEC_VERDICTS } from '@email-gateway/security-contracts';
+import {
+  BEC_AI_STATUSES,
+  BEC_REASON_CODES,
+  BEC_SENDER_TI_STATUSES,
+  type BecSenderTiStatus,
+  BEC_VERDICTS,
+} from '@email-gateway/security-contracts';
 import { CIRCUIT_STATE_VALUE, type CircuitState } from '../../circuit-breaker';
 
 /**
@@ -68,6 +74,7 @@ export class BecMetrics {
   readonly historyRowsDeleted: Counter;
   readonly historySweeperErrors: Counter;
   readonly outboundObservations: Counter<'status'>;
+  readonly senderIntelChecks: Counter<'status'>;
 
   /** One instance per registry (the engine, the repository hook and the sweeper share it). */
   static for(registry: MetricsService): BecMetrics {
@@ -148,6 +155,12 @@ export class BecMetrics {
       'Outbound observations of the bec engine for account takeover detection (step 8.4 D6), by status (complete, incomplete, unavailable)',
       ['status'],
     );
+    this.senderIntelChecks = metrics.counter(
+      'scan_bec_sender_intel_total',
+      'Sender threat-intelligence checks of inbound mail (step ATP-4 A3), by status (checked, unavailable, no_keys)',
+      ['status'],
+    );
+    for (const status of BEC_SENDER_TI_STATUSES) this.senderIntelChecks.inc({ status }, 0);
     // Zero series so the alert rules see them before the first event.
     for (const status of OUTBOUND_OBSERVATION_STATUSES)
       this.outboundObservations.inc({ status }, 0);
@@ -216,5 +229,10 @@ export class BecMetrics {
 
   outboundObservation(status: (typeof OUTBOUND_OBSERVATION_STATUSES)[number]): void {
     this.outboundObservations.inc({ status });
+  }
+
+  /** Step ATP-4 A3: one sender TI check (lookup counts are `ti_lookup_total{consumer="bec"}`). */
+  senderIntel(status: BecSenderTiStatus): void {
+    this.senderIntelChecks.inc({ status });
   }
 }

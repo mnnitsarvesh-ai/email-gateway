@@ -51,6 +51,14 @@ export const policyConfigShape = {
   POLICY_COPY_MAX_MESSAGE_BYTES: int.min(1_048_576).max(52_428_800).default(26_214_400),
   /** A header block larger than this gets no policy copy (TAG/WARN recorded, P21). */
   POLICY_COPY_MAX_HEADER_BYTES: int.min(16_384).max(1_048_576).default(262_144),
+  /**
+   * Step ATP-4 A10 (product-owner decision D5, approved 2026-12-03): closed `email_threat`
+   * incidents (false_positive/resolved) are purged this many days after their resolution, with
+   * their events and links; organizations under an active legal hold are skipped.
+   */
+  POLICY_ATP_INCIDENT_RETENTION_DAYS: int.min(30).max(3650).default(730),
+  /** Step ATP-4 A10: interval of the leader-locked retention job (evaluate role). */
+  POLICY_ATP_INCIDENT_RETENTION_INTERVAL_MS: int.min(60_000).max(86_400_000).default(3_600_000),
 };
 
 /**

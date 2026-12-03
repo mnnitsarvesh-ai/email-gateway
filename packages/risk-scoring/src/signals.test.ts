@@ -282,8 +282,9 @@ describe('step ATP-2 additive placements (QR9)', () => {
     expect([...qr.directions].sort()).toEqual(['inbound', 'internal']);
     expect(signalForAssertion('url:qr.url_threat')?.id).toBe('qr_url_threat');
     expect(signalForAssertion('url:qr.decode_incomplete')?.id).toBe('coverage_limits');
-    expect(signalForAssertion('url:url.from_qr')).toBeUndefined();
-    expect(isInformationalAssertion('url', 'url.from_qr')).toBe(true);
+    // risk-signals/2 (ATP-4 A2.2): the per-URL QR marker became the signal qr_url_present.
+    expect(signalForAssertion('url:url.from_qr')?.id).toBe('qr_url_present');
+    expect(isInformationalAssertion('url', 'url.from_qr')).toBe(false);
     const coverage = RISK_SIGNALS.find((s) => s.id === 'coverage_limits')!;
     expect([coverage.group, coverage.weight]).toEqual(['coverage', 60]);
   });

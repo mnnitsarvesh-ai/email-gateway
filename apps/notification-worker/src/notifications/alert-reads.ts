@@ -42,6 +42,17 @@ export interface StoredAlertEvent {
   envelope: WebhookEnvelope;
 }
 
+/** Step ATP-4 A9: the incident facts of a `security_incident` alert. */
+export interface AlertSecurityIncident {
+  publicId: string;
+  category: string;
+  severity: string;
+  origin: string;
+  status: string;
+  reasonCodes: string[];
+  detectedAt: Date;
+}
+
 export interface AlertDomain {
   id: bigint;
   publicId: string;
@@ -599,6 +610,45 @@ export class SecurityAlertReads {
     return { count, capped: count >= SIMULATED_COUNT_CAP };
   }
 
+  /**
+   * A security incident of the organization by public id (step ATP-4 A9): category, severity,
+   * origin, status and codes only — never the subject's content or a note.
+   */
+  async securityIncident(
+    tx: Tx,
+    organizationId: bigint,
+    publicId: string,
+  ): Promise<AlertSecurityIncident | null> {
+    const row = await tx.securityIncident.findFirst({
+      where: { publicId, organizationId },
+      select: {
+        publicId: true,
+        organizationId: true,
+        category: true,
+        severity: true,
+        origin: true,
+        status: true,
+        reasonCodes: true,
+        detectedAt: true,
+      },
+    });
+    if (row === null) return null;
+    if (row.publicId !== publicId || row.organizationId !== organizationId) {
+      throw new InconsistentNotificationReadError('security_incident');
+    }
+    return {
+      publicId: row.publicId,
+      category: row.category,
+      severity: row.severity,
+      origin: row.origin,
+      status: row.status,
+      reasonCodes: Array.isArray(row.reasonCodes)
+        ? row.reasonCodes.filter((c): c is string => typeof c === 'string')
+        : [],
+      detectedAt: row.detectedAt,
+    };
+  }
+
   /** A journal intake source of the organization by public id (step 8.6 D9). */
   intakeSource(
     tx: Tx,
@@ -715,5 +765,8 @@ export function alertScopeKey(
     // Step API-4 B7: one window per remediation policy (the mailbox-worker's scope key).
     case 'api_mode_detect_only_ended':
       return scope.remediationPolicyPublicId ?? ALERT_SCOPE_NONE;
+    // Step ATP-4 A9: one window per organization (as threats; the webhook-worker's scope key).
+    case 'security_incident':
+      return ALERT_SCOPE_NONE;
   }
 }

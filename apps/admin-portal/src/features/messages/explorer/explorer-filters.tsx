@@ -8,6 +8,7 @@ import { SearchChipInput, type SearchChip } from '@/components/search-chip-input
 import { Button } from '@/components/ui/button';
 import { useApiQuery } from '@/lib/api/hooks';
 import { FilterMultiSelect, FilterSelect, FilterText, optionsOf } from '../controls';
+import { ATP_SEVERITIES, ATP_SEVERITY_LABELS } from '../atp';
 import { messageHref } from '../links';
 import {
   DELIVERY_STATUSES,
@@ -126,6 +127,14 @@ export function ExplorerFilters({
         {can.domains ? (
           <DomainFilter value={state.domainId} onChange={(domainId) => setState({ domainId })} />
         ) : null}
+        <FilterMultiSelect
+          label="ATP severity"
+          values={state.atpSeverity}
+          options={ATP_SEVERITIES.map((s) => ({ value: s, label: ATP_SEVERITY_LABELS[s] }))}
+          onChange={(atpSeverity) =>
+            setState({ atpSeverity: atpSeverity as ExplorerState['atpSeverity'] })
+          }
+        />
         <FilterSelect
           label="Risk score band"
           value={band ? bandLabel(band) : undefined}

@@ -45,6 +45,7 @@ import {
   InconsistentBecReadError,
 } from './bec-store';
 import { BecEngine } from './bec.engine';
+import { SenderIntel, type SenderIntelQuery } from './sender-intel';
 import type { BudgetResult } from './bec-metrics';
 
 const logger = createLogger({ service: 'test', level: 'silent' });
@@ -232,6 +233,7 @@ function build(
     llm?: CountingProvider | null;
     textMaxBytes?: number;
     outboundObservations?: boolean;
+    senderIntel?: SenderIntel | null;
   } = {},
 ) {
   const store = new FakeStore();
@@ -278,6 +280,7 @@ function build(
     platformExtraDomains: [],
     urlSettings,
     outboundObservations: options.outboundObservations ?? false,
+    senderIntel: options.senderIntel ?? null,
     readiness: { localModel: 'bec-lr/1' },
     metrics,
     logger,
@@ -312,7 +315,7 @@ function ctx(
       open: () => Promise.resolve(Readable.from([])),
     },
     settings: s,
-    settingsVersion: 'bec-map/1;p=000000000000;t=none',
+    settingsVersion: 'bec-map/2;p=000000000000;t=none',
     ...overrides,
   };
 }
@@ -383,7 +386,7 @@ describe('BecEngine (step 4.4 B4)', () => {
     const row = out.childRows!.bec!.result;
     expect(row).toMatchObject({
       lifecycleRound: 0,
-      rulesVersion: 'bec-map/1',
+      rulesVersion: 'bec-map/2',
       lexiconVersion: data.lexicon.version,
       textVersion: 'bec-text/1',
       deterministicVerdict: 'malicious',
@@ -418,6 +421,106 @@ describe('BecEngine (step 4.4 B4)', () => {
     expect(text).toMatch(
       /scan_bec_ai_total\{layer="local",mode="shadow",status="ok",effect="none"[^}]*\} 1/,
     );
+  });
+
+  it('adds the sender TI codes and evidence without changing the deterministic verdict (ATP-4 A3)', async () => {
+    const calls: string[] = [];
+    const query: SenderIntelQuery = (kind, hashes) => {
+      calls.push(kind);
+      return Promise.resolve(
+        kind === 'domain'
+          ? [
+              {
+                scope: 'platform' as const,
+                severity: 'high',
+                confidence: 95,
+                trust: 'authoritative' as const,
+                valueSha256: hashes[0]!,
+              },
+            ]
+          : [],
+      );
+    };
+    const senderIntel = new SenderIntel({
+      query,
+      thresholds: { maliciousMin: 80, suspiciousMin: 40 },
+      metrics: { gate: () => undefined },
+      timeoutMs: 1_000,
+    });
+    const withTi = build({ senderIntel });
+    const plain = build();
+    withText(withTi.store, withTi.parts, CEO_TEXT);
+    withText(plain.store, plain.parts, CEO_TEXT);
+    const s = settings({ ai: { llm: 'off', localModel: 'shadow' } });
+    const out = definite(await run(withTi.engine, ctx({}, s)));
+    const base = definite(await run(plain.engine, ctx({}, s)));
+    expect(out.result.reasonCodes).toContain('bec.sender.ti_malicious');
+    expect(base.result.reasonCodes).not.toContain('bec.sender.ti_malicious');
+    expect(out.result.outcome).toBe(base.result.outcome);
+    expect(out.childRows!.bec!.result.deterministicVerdict).toBe(
+      base.childRows!.bec!.result.deterministicVerdict,
+    );
+    expect(out.childRows!.bec!.result.deterministicScore).toBe(
+      base.childRows!.bec!.result.deterministicScore,
+    );
+    expect(normalizedEngineResultSchema.safeParse(out.result).success).toBe(true);
+    expect(out.evidence).toEqual({
+      thresholds: { suspicious: 40, malicious: 80 },
+      senderIntel: {
+        v: 1,
+        status: 'checked',
+        keys: 3,
+        hits: [{ keyKind: 'domain', gate: 'malicious', scope: 'platform' }],
+      },
+    });
+    expect(JSON.stringify(out.evidence)).not.toContain('gmail');
+    expect([...new Set(calls)].sort()).toEqual(['cidr', 'domain', 'email', 'ip']);
+    expect(await withTi.registry.metrics()).toMatch(
+      /scan_bec_sender_intel_total\{status="checked"[^}]*\} 1/,
+    );
+  });
+
+  it('a sender TI outage is informational and the attempt still succeeds', async () => {
+    const senderIntel = new SenderIntel({
+      query: () => Promise.reject(new Error('mysql down')),
+      thresholds: { maliciousMin: 80, suspiciousMin: 40 },
+      metrics: { gate: () => undefined },
+      timeoutMs: 1_000,
+    });
+    const b = build({ senderIntel });
+    withText(b.store, b.parts, CEO_TEXT);
+    const out = definite(
+      await run(b.engine, ctx({}, settings({ ai: { llm: 'off', localModel: 'shadow' } }))),
+    );
+    expect(out.result.outcome).toBe('malicious');
+    expect(out.result.reasonCodes).toContain('bec.sender.ti_unavailable');
+    expect(out.evidence?.senderIntel).toEqual({ v: 1, status: 'unavailable', keys: 3, hits: [] });
+  });
+
+  it('outbound mail is never looked up (BEC skips outbound)', async () => {
+    let called = false;
+    const senderIntel = new SenderIntel({
+      query: () => {
+        called = true;
+        return Promise.resolve([]);
+      },
+      thresholds: { maliciousMin: 80, suspiciousMin: 40 },
+      metrics: { gate: () => undefined },
+      timeoutMs: 1_000,
+    });
+    const b = build({ senderIntel });
+    b.store.headers = { From: ['Finance <finance@acmecorp.test>'] };
+    const out = definite(
+      await run(
+        b.engine,
+        ctx({
+          direction: 'outbound',
+          envelope: { ...ctx().envelope, envelopeFrom: 'finance@acmecorp.test' },
+        }),
+      ),
+    );
+    expect(out.result.outcome).toBe('skipped');
+    expect(called).toBe(false);
   });
 
   it('a missing or failed upstream result is recorded as not available, never clean', async () => {

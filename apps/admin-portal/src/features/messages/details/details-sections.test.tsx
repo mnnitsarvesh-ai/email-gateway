@@ -314,6 +314,39 @@ describe('Email details: section details', () => {
     expect(screen.getByText('Rspamd symbols of round 1')).toBeInTheDocument();
   });
 
+  it('step ATP-4 risk: the ATP score and severity; no confidence column for risk-signals/1 rows', async () => {
+    const { container } = renderSection('risk', { query: 'round=0' });
+    expect(await screen.findByText('87 / 100')).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Signal contributions' });
+    expect(within(table).queryByRole('columnheader', { name: 'Confidence' })).toBeNull();
+    expect(screen.queryByText('ATP confidence')).not.toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+
+  it('step ATP-4 risk: risk-signals/2 rows show the confidence of each contribution', async () => {
+    const round = fullRound();
+    const v2 = {
+      ...round,
+      risk: round.risk.map((revision) => ({
+        ...revision,
+        versions: { ...revision.versions, signalMap: 'risk-signals/2' as const },
+        atp: { score: 87, severity: 'critical' as const, confidence: 'high' as const },
+        contributions: revision.contributions.map((c) => ({ ...c, confidence: 'high' as const })),
+      })),
+    };
+    renderSection('risk', {
+      query: 'round=0',
+      overrides: {
+        MessageScansController_scansOf_v1: () =>
+          okJson({ messageId: MESSAGE_ID, data: [v2], nextCursor: null }),
+      },
+    });
+    const table = await screen.findByRole('table', { name: 'Signal contributions' });
+    expect(within(table).getByRole('columnheader', { name: 'Confidence' })).toBeInTheDocument();
+    expect(within(table).getByText('High confidence')).toBeInTheDocument();
+    expect(screen.getByText('ATP confidence')).toBeInTheDocument();
+  });
+
   it('scan sections: a requested round that is not loaded is stated', async () => {
     renderSection('risk', { query: 'round=7' });
     expect(await screen.findByText(/Round 7 is not among the loaded rounds/)).toBeInTheDocument();

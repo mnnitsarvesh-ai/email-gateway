@@ -60,7 +60,7 @@ describe('clean round', () => {
     expect(r.reasonCodes).toEqual(['risk.level.none', 'risk.profile.platform']);
     expect(r.versions).toEqual({
       scorer: 'risk-score/1',
-      signalMap: 'risk-signals/1',
+      signalMap: 'risk-signals/2',
       input: 'risk-input/1',
       profile: {
         source: 'platform',

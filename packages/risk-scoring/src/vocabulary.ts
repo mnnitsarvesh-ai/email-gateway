@@ -6,7 +6,15 @@ import { z } from 'zod';
  * input and profile versions; a changed algorithm, map or input shape is a new id, never an edit.
  */
 export const RISK_SCORER_VERSION = 'risk-score/1';
-export const RISK_SIGNAL_MAP_VERSION = 'risk-signals/1';
+/**
+ * The signal map new scorings use: `risk-signals/2` since step ATP-4 (ADR-0115: a confidence per
+ * contribution, `qr_url_present`, sender TI). Stored `risk-signals/1` rows keep their version and
+ * stay readable (`RISK_SIGNAL_MAP_VERSIONS`); they carry no confidence.
+ */
+export const RISK_SIGNAL_MAP_VERSION = 'risk-signals/2';
+/** Every signal-map version a stored result may carry (the result and view schemas accept both). */
+export const RISK_SIGNAL_MAP_VERSIONS = ['risk-signals/1', 'risk-signals/2'] as const;
+export type RiskSignalMapVersion = (typeof RISK_SIGNAL_MAP_VERSIONS)[number];
 export const RISK_INPUT_VERSION = 'risk-input/1';
 
 /** Risk levels, least to most severe (Prisma `RiskLevel`). */
@@ -19,7 +27,7 @@ export const RISK_ACTIONS = ['deliver', 'tag', 'require_approval', 'quarantine',
 export type RiskAction = (typeof RISK_ACTIONS)[number];
 export const riskActionSchema = z.enum(RISK_ACTIONS);
 
-/** The Prisma `MessageVerdict` values (`bulk` is never produced by `risk-signals/1`). */
+/** The Prisma `MessageVerdict` values (`bulk` is never produced by `risk-signals/1` or `/2`). */
 export const RISK_VERDICTS = [
   'clean',
   'spam',

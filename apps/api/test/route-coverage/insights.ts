@@ -50,6 +50,13 @@ export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
     integration: `${INT}/insights-reports.test.ts`,
     crossTenant: ISOLATION,
   },
+  // Step ATP-4 A8 (docs/plan/steps/44-atp-score-response-incidents.md).
+  {
+    route: 'get /api/v1/reports/atp',
+    e2e: `${E2E}/insights-reports.e2e.test.ts`,
+    integration: `${INT}/insights-reports.test.ts`,
+    crossTenant: ISOLATION,
+  },
   {
     route: 'get /api/v1/reports/url-clicks',
     e2e: `${E2E}/insights-reports.e2e.test.ts`,

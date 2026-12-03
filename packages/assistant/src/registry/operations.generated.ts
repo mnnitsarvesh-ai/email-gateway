@@ -3,7 +3,7 @@
 // (or the API and its OpenAPI snapshot), then run the command again.
 import type { NotApplicableOperation, OperationTool } from './types';
 
-export const REGISTRY_VERSION = '4145d6d33965d2a2';
+export const REGISTRY_VERSION = '9de75bed7cedfe4b';
 
 export const OPERATION_TOOLS: readonly OperationTool[] = [
   {
@@ -8181,6 +8181,11 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
                   'bec.ai.corroborated',
                   'bec.ai.disagrees',
                   'bec.ai.unavailable',
+                  'bec.sender.ti_malicious',
+                  'bec.sender.ti_suspicious',
+                  'bec.sender.ti_low_confidence',
+                  'bec.sender.ti_unavailable',
+                  'bec.sender.ti_tenant_indicator',
                 ],
               },
             },
@@ -13075,14 +13080,17 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
         },
         category: {
           type: 'string',
-          description: 'Categories (comma list), e.g. `account_takeover`',
+          description: 'Categories (comma list): `account_takeover`, `email_threat`',
         },
         status: { type: 'string', description: 'Statuses (comma list)' },
         severity: { type: 'string', description: 'Severities (comma list)' },
         assignee: { type: 'string', description: '`me`, `unassigned` or a user public id' },
-        subjectType: { type: 'string', description: 'Subject type, e.g. `ato_account`' },
+        subjectType: { type: 'string', description: 'Subject type: `ato_account` or `message`' },
         subjectId: { type: 'string', description: 'Subject public id' },
-        origin: { type: 'string', description: '`detection` or `manual`' },
+        origin: {
+          type: 'string',
+          description: '`detection`, `manual` or `policy` (a policy `ESCALATE` action)',
+        },
         detectedFrom: {
           type: 'string',
           format: 'date-time',
@@ -13116,7 +13124,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
       'detectedTo',
     ],
     hasBody: false,
-    requirement: { mode: 'any', permissions: ['ato:read'] },
+    requirement: { mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: null,
@@ -13148,7 +13156,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     module: 'incidents',
     summary: 'Open a manual security incident',
     description:
-      'Opens an incident of `category` for `subject` (ATO: `{ type: "ato_account", id: <account public id> }`), e.g. after a user report, with an optional `severity` (default `medium`) and a reason (10-4000 characters, the opening timeline note). One active incident per subject and category (`409 incident…',
+      'Opens an incident of `category` for `subject` (ATO: `{ type: "ato_account", id: <account public id> }`; `email_threat`: `{ type: "message", id: <message public id> }`, the message is linked to the incident), e.g. after a user report, with an optional `severity` (default `medium`) and a reason (10-4…',
     inputSchema: {
       type: 'object',
       properties: {
@@ -13188,7 +13196,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: [],
     queryParams: [],
     hasBody: true,
-    requirement: { mode: 'any', permissions: ['ato:manage'] },
+    requirement: { mode: 'any', permissions: ['ato:manage', 'threat_incidents:manage'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: 'required',
@@ -13233,7 +13241,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: ['incidentId'],
     queryParams: [],
     hasBody: false,
-    requirement: { mode: 'any', permissions: ['ato:read'] },
+    requirement: { mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: null,
@@ -13328,7 +13336,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: ['incidentId'],
     queryParams: [],
     hasBody: true,
-    requirement: { mode: 'any', permissions: ['ato:manage'] },
+    requirement: { mode: 'any', permissions: ['ato:manage', 'threat_incidents:manage'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: 'required',
@@ -13385,7 +13393,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: ['incidentId'],
     queryParams: ['limit', 'cursor', 'sort'],
     hasBody: false,
-    requirement: { mode: 'any', permissions: ['ato:read'] },
+    requirement: { mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: null,
@@ -13414,7 +13422,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     module: 'incidents',
     summary: 'Add an investigation note to a security incident',
     description:
-      'A free note (1-4000 characters; never message content) on the timeline. Audited `security_incident.note_added` (the length only). Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`…',
+      'A free note (1-4000 characters; never message content) on the timeline. Audited `security_incident.note_added` (the length only). Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the catego…',
     inputSchema: {
       type: 'object',
       properties: {
@@ -13443,7 +13451,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: ['incidentId'],
     queryParams: [],
     hasBody: true,
-    requirement: { mode: 'any', permissions: ['ato:manage'] },
+    requirement: { mode: 'any', permissions: ['ato:manage', 'threat_incidents:manage'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: 'required',
@@ -13488,7 +13496,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: ['incidentId'],
     queryParams: [],
     hasBody: false,
-    requirement: { mode: 'any', permissions: ['ato:read'] },
+    requirement: { mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: null,
@@ -13553,7 +13561,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     pathParams: ['incidentId'],
     queryParams: ['limit', 'cursor', 'sort'],
     hasBody: false,
-    requirement: { mode: 'any', permissions: ['ato:read'] },
+    requirement: { mode: 'any', permissions: ['ato:read', 'threat_incidents:read'] },
     platformOnly: false,
     orgScope: 'own_organization',
     idempotency: null,
@@ -14243,6 +14251,11 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
         'riskScore.lte': { type: 'string', description: 'Risk score at most (0-1000)' },
         'riskScore.gt': { type: 'string', description: 'Risk score above (0-1000)' },
         'riskScore.lt': { type: 'string', description: 'Risk score below (0-1000)' },
+        atpSeverity: {
+          type: 'string',
+          description:
+            'ATP severity (step ATP-4): `low`, `medium`, `high`, `critical`; comma list. Matches the severity stored at policy evaluation (`atp_severity`); messages evaluated before ATP-4 have none and never match. A residual filter (never drives the search; bounded by the scan budget)',
+        },
         hasAttachments: { type: 'string', description: '`true` or `false`' },
         internetMessageId: {
           type: 'string',
@@ -14312,6 +14325,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
       'riskScore.lte',
       'riskScore.gt',
       'riskScore.lt',
+      'atpSeverity',
       'hasAttachments',
       'internetMessageId',
       'subject',
@@ -14381,7 +14395,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     enabled: true,
     status: 'IMPLEMENTED',
     portalRoute: '/messages/{messageId}',
-    portalPages: ['/messages', '/policies', '/quarantine'],
+    portalPages: ['/incidents', '/messages', '/policies', '/quarantine'],
     display: { resourceType: 'message' },
     untrustedFields: [
       'subject',
@@ -14843,7 +14857,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
           type: 'object',
           properties: {
             optOut: {
-              maxItems: 12,
+              maxItems: 13,
               type: 'array',
               items: {
                 type: 'string',
@@ -14860,6 +14874,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
                   'ato_digest',
                   'ato_provider_health',
                   'dlp_detected',
+                  'security_incident',
                 ],
               },
               description:
@@ -20823,6 +20838,59 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     portalRoute: '/mail-servers',
     portalPages: [],
     display: { resourceType: 'recipient_suppression' },
+    untrustedFields: [],
+    bind: {},
+    redactParams: [],
+    limitations: null,
+    testedBy: 'apps/api/integration/assistant-tools.test.ts',
+  },
+  {
+    name: 'reports_atp',
+    operationId: 'ReportsController_atp_v1',
+    method: 'GET',
+    pathTemplate: '/api/v1/reports/atp',
+    module: 'reports',
+    summary: 'Advanced threat protection report',
+    description:
+      'Step ATP-4: messages by ATP severity (recorded at policy evaluation under your risk profile bands; `unscored` = none recorded, e.g. messages before ATP-4), messages with the final verdict `bec`, messages with malicious URL results and the number of those results, sandbox submissions by status and v…',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from: {
+          description: 'Inclusive start (ISO 8601); floored to the bucket boundary (UTC)',
+          type: 'string',
+          format: 'date-time',
+          pattern:
+            '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+        },
+        to: {
+          description: 'Exclusive end (ISO 8601), default now; ceiled to the bucket boundary',
+          type: 'string',
+          format: 'date-time',
+          pattern:
+            '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+        },
+      },
+      additionalProperties: false,
+    },
+    pathParams: [],
+    queryParams: ['from', 'to'],
+    hasBody: false,
+    requirement: { mode: 'all', permissions: ['report:read'] },
+    platformOnly: false,
+    orgScope: 'own_organization',
+    idempotency: null,
+    rateClass: 'expensive',
+    cursor: null,
+    access: 'read',
+    risk: 'read',
+    confirm: 'none',
+    phase: 'AI-1',
+    enabled: true,
+    status: 'IMPLEMENTED',
+    portalRoute: '/reports',
+    portalPages: ['/dashboard', '/reports'],
+    display: { resourceType: 'report' },
     untrustedFields: [],
     bind: {},
     redactParams: [],

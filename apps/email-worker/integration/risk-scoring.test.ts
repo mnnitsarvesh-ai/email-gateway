@@ -1,7 +1,12 @@
 import { MetricsService, uuidv7 } from '@email-gateway/common';
 import type { MessageRiskScore, Prisma } from '@email-gateway/database';
 import { EventTypes, threatLateSignalV1 } from '@email-gateway/event-contracts';
-import { canonicalJson, resolveProfile, sha256Hex } from '@email-gateway/risk-scoring';
+import {
+  canonicalJson,
+  resolveProfile,
+  rowJsonToRiskView,
+  sha256Hex,
+} from '@email-gateway/risk-scoring';
 import type { AuthResults, EngineOutcome } from '@email-gateway/security-contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DeadlineSweeper } from '../src/scanning/deadline-sweeper';
@@ -266,7 +271,8 @@ describe('risk scoring in the round completion (step 5.1 R13)', () => {
       profileVersionId: null,
       profileIdText: 'rsk-default/1',
       scorerVersion: 'risk-score/1',
-      signalMapVersion: 'risk-signals/1',
+      // Step ATP-4 (ADR-0115): new scorings use the signal map risk-signals/2.
+      signalMapVersion: 'risk-signals/2',
       inputVersion: 'risk-input/1',
     });
     expect(row!.inputSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -426,6 +432,78 @@ describe('risk scoring in the round completion (step 5.1 R13)', () => {
     expect(row).toMatchObject({ revision: 0, status: 'scored', recommendedAction: 'quarantine' });
     expect(row!.reasonCodes as string[]).toContain('risk.engine.rspamd.timeout');
     expect(await scanRow(scan)).toMatchObject({ status: 'timed_out', verdict: 'unknown' });
+  });
+});
+
+describe('risk-signals/2 rows (step ATP-4 A1, A2; ADR-0115)', () => {
+  type StoredContribution = { signal: string; applied: number; confidence?: string };
+
+  it('every contribution carries its confidence; the view derives the ATP score, severity and top confidence', async () => {
+    const org = await fx.organization('atp-v2');
+    const message = await fx.message(org, { eml: Buffer.from('x'), upload: false });
+    const scan = await openRound(message);
+    await finalize(scan, rspamdFinal('spam', ['spam.score', 'auth.dmarc_reject']));
+    const [row] = await rows(scan.scanId, scan.receivedAt);
+    expect(row).toMatchObject({ signalMapVersion: 'risk-signals/2', status: 'scored' });
+    const contributions = row!.contributions as StoredContribution[];
+    const bySignal = new Map(contributions.map((c) => [c.signal, c]));
+    // Heuristic spam score medium, the deterministic DMARC reject high (A2.1).
+    expect(bySignal.get('spam_score')?.confidence).toBe('medium');
+    expect(bySignal.get('auth_dmarc_reject')?.confidence).toBe('high');
+    for (const c of contributions) expect(['low', 'medium', 'high']).toContain(c.confidence);
+    const view = rowJsonToRiskView(row!);
+    const top = contributions.find((c) => c.applied > 0)!;
+    expect(view.atp).toEqual({
+      score: Math.floor(row!.score / 10),
+      severity: row!.level === 'none' ? 'low' : row!.level,
+      confidence: top.confidence,
+    });
+  });
+
+  it('the same input scores byte-identically, confidence included (determinism on the writer)', async () => {
+    const org = await fx.organization('atp-v2-det');
+    const results = [];
+    for (let i = 0; i < 2; i += 1) {
+      const message = await fx.message(org, { eml: Buffer.from('x'), upload: false });
+      const scan = await openRound(message);
+      await finalize(scan, rspamdFinal('spam', ['spam.score', 'auth.dmarc_reject']));
+      const [row] = await rows(scan.scanId, scan.receivedAt);
+      results.push(row!);
+    }
+    const [a, b] = results;
+    // The input hash covers the message identity; the scoring output must not differ.
+    for (const column of ['contributions', 'groups', 'reasonCodes', 'hardBlocks'] as const) {
+      expect(canonicalJson(b![column]), column).toBe(canonicalJson(a![column]));
+    }
+    expect([b!.score, b!.level, b!.verdict]).toEqual([a!.score, a!.level, a!.verdict]);
+  });
+
+  it('a stored risk-signals/1 row (no confidence) still parses; its ATP confidence is null', async () => {
+    const org = await fx.organization('atp-v1-row');
+    const message = await fx.message(org, { eml: Buffer.from('x'), upload: false });
+    const scan = await openRound(message);
+    await finalize(scan, rspamdFinal('spam', ['spam.score']));
+    const [row] = await rows(scan.scanId, scan.receivedAt);
+    // Rewrite the row as a pre-ATP-4 release stored it: version /1, no confidence.
+    const legacy = (row!.contributions as StoredContribution[]).map(
+      ({ confidence: _confidence, ...rest }) => rest,
+    );
+    await fx.prisma.messageRiskScore.update({
+      where: { id_receivedAt: { id: row!.id, receivedAt: row!.receivedAt } },
+      data: { signalMapVersion: 'risk-signals/1', contributions: legacy },
+    });
+    const [stored] = await rows(scan.scanId, scan.receivedAt);
+    const view = rowJsonToRiskView(stored!);
+    expect(view.versions.signalMap).toBe('risk-signals/1');
+    expect(view.atp).toEqual({
+      score: Math.floor(stored!.score / 10),
+      severity: stored!.level === 'none' ? 'low' : stored!.level,
+      confidence: null,
+    });
+    // A /1 row that claims a confidence is inconsistent and refused.
+    expect(() => rowJsonToRiskView({ ...stored!, contributions: row!.contributions })).toThrow(
+      RangeError,
+    );
   });
 });
 

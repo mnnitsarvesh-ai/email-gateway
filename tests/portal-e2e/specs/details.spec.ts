@@ -6,7 +6,8 @@
  * the audit history section and on the writer; the sanitized preview requested only after the
  * explicit click; a quarantine action with an Idempotency-Key, the approval request and its
  * approval by a second MFA administrator; a rescan; cross-tenant isolation of the page, every
- * section's api, saved views and the reveal operations.
+ * section's api, saved views and the reveal operations. Step ATP-4: the risk section shows the
+ * ATP score and severity and the confidence of each contribution (seeded `risk-signals/2` rows).
  */
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
@@ -75,7 +76,8 @@ const PHISH_MARKERS: Record<string, Array<string | RegExp>> = {
   urls: ['login.lookalike-alpha.e2e-portal.test'],
   attachments: ['password-reset.html'],
   dlp: [],
-  risk: ['rsk-default/1'],
+  // Step ATP-4: the ATP score (0–100) and the confidence of each `risk-signals/2` contribution.
+  risk: ['rsk-default/1', 'risk-signals/2', /^\d{1,3} \/ 100$/, /^(High|Medium|Low) confidence$/],
   policy: ['pol-default/1'],
   delivery: [],
   // An organization admin decides on entries: their recipients are in clear (§2 E8).

@@ -522,6 +522,8 @@ export class Fixtures {
         // Step API-4: detect rows, scan rounds, tenant policies, departments, domain settings.
         await this.prisma
           .$executeRaw`DELETE FROM policy_execution_logs WHERE organization_id IN (${inIds})`;
+        // Step ATP-4 A5: email_threat incidents of ESCALATE rules (events and links cascade).
+        await this.prisma.securityIncident.deleteMany({ where });
         await this.prisma.dlpScanResult.deleteMany({ where });
         await this.prisma.emailAuthResult.deleteMany({ where });
         await this.prisma.scanEngineResult.deleteMany({ where });

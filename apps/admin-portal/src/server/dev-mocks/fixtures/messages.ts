@@ -174,6 +174,8 @@ const FILTER_KEYS = [
   'riskScore.lte',
   'riskScore.gt',
   'riskScore.lt',
+  // Step ATP-4 A7: residual filter on the recorded ATP severity.
+  'atpSeverity',
 ] as const;
 type FilterKey = (typeof FILTER_KEYS)[number];
 
@@ -218,8 +220,10 @@ function messageIdKey(value: string): string {
 const domainOf = (address: string) =>
   address.includes('@') ? address.slice(address.lastIndexOf('@') + 1).toLowerCase() : null;
 
+const ATP_SEVERITY_VALUES = ['low', 'medium', 'high', 'critical'];
+
 interface ParsedFilters {
-  lists: Partial<Record<'direction' | 'status' | 'verdict' | 'action', string[]>>;
+  lists: Partial<Record<'direction' | 'status' | 'verdict' | 'action' | 'atpSeverity', string[]>>;
   text: Partial<
     Record<
       | 'domainId'
@@ -286,6 +290,15 @@ export function parseMessageFilters(
         else if (values.some((v) => !allowed.includes(v)))
           issues.push(`${path}: must be one of ${allowed.join(', ')}`);
         else filters.lists[name] = values;
+        break;
+      }
+      case 'atpSeverity': {
+        const values = value.split(',').filter(Boolean);
+        if (values.length === 0) issues.push(`${path}: must not be empty`);
+        else if (values.length > 4) issues.push(`${path}: at most 4 values`);
+        else if (values.some((v) => !ATP_SEVERITY_VALUES.includes(v)))
+          issues.push(`${path}: must be one of ${ATP_SEVERITY_VALUES.join(', ')}`);
+        else filters.lists.atpSeverity = values;
         break;
       }
       case 'domainId':
@@ -421,6 +434,10 @@ function matchesFilter(
               ? d.finalAction
               : d.finalVerdict;
       return actual !== null && values.includes(actual);
+    }
+    case 'atpSeverity': {
+      const severity = d.atp?.severity ?? null;
+      return severity !== null && (f.lists.atpSeverity ?? []).includes(severity);
     }
     case 'domainId':
       return messageDetailView(m, organizationId).domainId === f.text.domainId;

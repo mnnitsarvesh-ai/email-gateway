@@ -10,8 +10,10 @@ import {
 import type { RiskVerdict } from './vocabulary';
 
 /**
- * The versioned signal map `risk-signals/1` (step 5.1 R3, docs/plan/steps/15-risk-scoring.md;
- * ADR-0041 decision 2), as data. A **signal** is one fact about the message; it lists the
+ * The versioned signal map `risk-signals/2` (step 5.1 R3, docs/plan/steps/15-risk-scoring.md;
+ * ADR-0041 decision 2; step ATP-4 A2, ADR-0115: `risk-signals/1` plus the signals
+ * `qr_url_present`, `sender_ti_malicious`, `sender_ti_suspicious` and a confidence per
+ * contribution, `./confidence`), as data. A **signal** is one fact about the message; it lists the
  * `engine:code` pairs that assert it (several engines asserting the same fact raise it once),
  * its group, its weight (integer points on 0–1000), whether trust may reduce it (R7) and the
  * directions it applies to. A **group** combines the weights of its fired signals with one rule
@@ -198,7 +200,7 @@ export const engineFailedSignal = (engine: EngineName): string => `engine_failed
 /** Signal id of a required engine's `unknown` result (R6). */
 export const engineUnknownSignal = (engine: EngineName): string => `engine_unknown_${engine}`;
 
-/** The default signal map `risk-signals/1` (R3 table, in table order). */
+/** The default signal map `risk-signals/2` (R3 table in table order, ATP-4 signals in their groups). */
 export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   // auth_dmarc (max)
   sig('auth_dmarc_reject', 'auth_dmarc', ['rspamd:auth.dmarc_reject'], 300, N, IN),
@@ -273,6 +275,10 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     ALL,
   ),
   sig('domain_new', 'reputation_domain', ['url:url.new_domain'], 80, T, ALL),
+  // risk-signals/2 (step ATP-4 A2.4, ADR-0115): the sender (client IP, envelope/header-From
+  // address or domain) is a `suspicious` TI hit of the BEC engine. Shares the max group of the
+  // URL/domain feed hits, so one listed domain seen as sender and as link counts once.
+  sig('sender_ti_suspicious', 'reputation_domain', ['bec:bec.sender.ti_suspicious'], 200, N, IN),
   // url_threat (max)
   sig(
     'url_known_phishing',
@@ -298,6 +304,10 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     N,
     ALL,
   ),
+  // risk-signals/2 (step ATP-4 A2.4): the sender is a `malicious` TI hit (feed gate or the
+  // tenant's own high/critical indicator). No hard block (A2: none added); max group of the URL
+  // feed hits (de-duplication, GA B14.21).
+  sig('sender_ti_malicious', 'url_threat', ['bec:bec.sender.ti_malicious'], 600, N, IN),
   sig(
     'url_tenant_blocked',
     'url_threat',
@@ -419,6 +429,9 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   sig('url_suspicious_tld', 'url_structure', ['url:url.tld_high_risk'], 100, T, ALL),
   sig('url_heuristics_combined', 'url_structure', ['url:url.heuristics_combined'], 120, T, ALL),
   sig('url_executable_path', 'url_structure', ['url:url.path_executable_file'], 150, N, ALL),
+  // risk-signals/2 (step ATP-4 A2.2, ADR-0113 decision 4): a URL decoded from a QR code. Below
+  // `low` (100) on its own; adds to other URL-structure evidence (GA §3.5).
+  sig('qr_url_present', 'url_structure', ['url:url.from_qr'], 40, T, IN),
   // phishing_content (max)
   sig(
     'phish_link_mismatch_auth',
@@ -748,12 +761,19 @@ export function riskSignal(id: string): RiskSignalDefinition | undefined {
   return SIGNAL_BY_ID.get(id);
 }
 
+/**
+ * Signal ids reserved for later revisions of the map (step ATP-4 A2.5, ADR-0115), never in
+ * `RISK_SIGNALS` (no unreachable signal) and never reused: `campaign_member` (group
+ * `phishing_content`, weight set by ATP-5 campaign detection).
+ */
+export const RISK_RESERVED_SIGNAL_IDS: readonly string[] = Object.freeze(['campaign_member']);
+
 /** `engine:code` → signal id (code-asserted and input-derived assertions). */
 const SIGNAL_BY_ASSERTION: ReadonlyMap<string, RiskSignalDefinition> = (() => {
   const map = new Map<string, RiskSignalDefinition>();
   for (const signal of RISK_SIGNALS) {
     for (const code of signal.codes) {
-      if (map.has(code)) throw new Error(`Assertion mapped twice in risk-signals/1: ${code}`);
+      if (map.has(code)) throw new Error(`Assertion mapped twice in risk-signals/2: ${code}`);
       map.set(code, signal);
     }
   }
@@ -769,14 +789,16 @@ export function signalForAssertion(assertion: string): RiskSignalDefinition | un
  * Codes that contribute 0 (R3 "Informational"), as `engine:code`. Built from the engine code
  * lists so that it stays complete: the `clean.*` codes, `URL_INFORMATIONAL_CODES` except
  * `url.fetch_skipped_limit` (coverage), `url.none`, `attachment.none`, the ATP-1 low-confidence
- * intelligence codes `url.intel_low_confidence` and `hash.intel_low_confidence` (TI8), the ATP-2
- * QR marker `url.from_qr` (QR9), the ATP-3 low-confidence static codes, `hash.first_seen`, the
+ * intelligence codes `url.intel_low_confidence` and `hash.intel_low_confidence` (TI8), the ATP-3
+ * low-confidence static codes, `hash.first_seen`, the
  * informational heuristic/document/download URL codes and the informational `html.*` codes (SA12),
  * `bayes.ham`,
  * `fuzzy.unknown`, `auth.dmarc_fail_arc_trusted`, the Rspamd `engine.*` codes (their effect is the
  * `unknown` status), the attachment `engine.*` attempt-failure codes (their effect is the
  * `failed` status, R6), `bec.trusted_sender` (trust is R7), `bec.feedback_suppressed`,
- * `bec.not_inbound`, the AI codes `bec.ai.*` (R9), every DLP code (DLP enters through its row:
+ * `bec.not_inbound`, the AI codes `bec.ai.*` (R9), the ATP-4 sender TI codes below the
+ * `suspicious` gate (`bec.sender.ti_low_confidence`), the lookup outage
+ * `bec.sender.ti_unavailable` and the tenant-indicator marker, every DLP code (DLP enters through its row:
  * action, severity, coverage) and every sandbox code (the sandbox enters through its outcome).
  */
 export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
@@ -808,8 +830,6 @@ export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
   // Step ATP-1 (TI6/TI7/TI8): platform intelligence below the suspicious gate never contributes.
   'url:url.intel_low_confidence',
   'attachment:hash.intel_low_confidence',
-  // Step ATP-2 (QR9): the per-URL QR marker is informational (the QR evidence is qr.url_threat).
-  'url:url.from_qr',
   // Step ATP-3 (SA12): low static codes (except static.analysis_partial: coverage), the first
   // seen hash, informational heuristics, the document source, truncated downloads, HTML structure.
   ...attachmentStaticCodesOf('low').map((c) => `attachment:${c}`),
@@ -831,6 +851,11 @@ export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
   'bec:bec.feedback_suppressed',
   'bec:bec.not_inbound',
   ...BEC_REASON_CODES.filter((c) => c.startsWith('bec.ai.')).map((c) => `bec:${c}`),
+  // Step ATP-4 (A2.3, A3): a sender hit below the suspicious gate, a TI outage (the BEC result is
+  // kept; never scored as a failure) and the marker that the deciding hit is a tenant indicator.
+  'bec:bec.sender.ti_low_confidence',
+  'bec:bec.sender.ti_unavailable',
+  'bec:bec.sender.ti_tenant_indicator',
   // dlp: every code (the row is authoritative)
   ...DLP_REASON_CODES.map((c) => `dlp:${c}`),
   // sandbox: every code (the outcome is authoritative)

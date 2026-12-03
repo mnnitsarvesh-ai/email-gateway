@@ -27,6 +27,8 @@ const API_CONNECTION = '0192f0c4-cccc-7ddd-8eee-0000000000a1';
 const CLAWBACK = '0192f0c4-dddd-7eee-8fff-0000000000c1';
 const REMEDIATION_POLICY = '0192f0c4-eeee-7fff-8000-0000000000d1';
 const WINDOW = { from: '2026-11-13T09:00:00.000Z', to: '2026-11-13T10:00:00.000Z' };
+const INCIDENT = '0192f0c4-ffff-7000-8111-0000000000e1';
+const INCIDENT_MESSAGE = '0192f0c4-ffff-7000-8111-0000000000e2';
 
 let preferenceRows: Array<{ organizationId: bigint; userId: bigint; preferences: unknown }> = [];
 const tx = {
@@ -50,27 +52,29 @@ function alert(
   const refs: NotificationAlertRequestedV1['refs'] =
     kind === 'threat_detected'
       ? { webhookEventId: threatStored().eventId, messageId: '501', receivedAt: RECEIVED }
-      : kind === 'dlp_detected'
-        ? {
-            webhookEventId: mailboxStored('mailbox.dlp.detected').eventId,
-            messageId: '501',
-            receivedAt: RECEIVED,
-          }
-        : kind === 'api_mode_detect_only_ended'
-          ? { remediationPolicyId: REMEDIATION_POLICY }
-          : kind === 'domain_dns_failed'
-            ? { webhookEventId: dnsStored().eventId, domainId: '31' }
-            : kind === 'integration_unhealthy'
-              ? { webhookEventId: integrationStored().eventId, connectionId: CONNECTION }
-              : kind === 'journal_intake_silent'
-                ? { intakeSourceId: INTAKE_SOURCE }
-                : kind === 'api_mode_unhealthy'
-                  ? { apiModeConnectionId: API_CONNECTION }
-                  : kind === 'api_mode_purge_approval'
-                    ? { clawbackId: CLAWBACK }
-                    : kind === 'api_mode_report_received'
-                      ? {}
-                      : { subscriptionId: SUBSCRIPTION };
+      : kind === 'security_incident'
+        ? { webhookEventId: incidentStored().eventId, incidentId: INCIDENT }
+        : kind === 'dlp_detected'
+          ? {
+              webhookEventId: mailboxStored('mailbox.dlp.detected').eventId,
+              messageId: '501',
+              receivedAt: RECEIVED,
+            }
+          : kind === 'api_mode_detect_only_ended'
+            ? { remediationPolicyId: REMEDIATION_POLICY }
+            : kind === 'domain_dns_failed'
+              ? { webhookEventId: dnsStored().eventId, domainId: '31' }
+              : kind === 'integration_unhealthy'
+                ? { webhookEventId: integrationStored().eventId, connectionId: CONNECTION }
+                : kind === 'journal_intake_silent'
+                  ? { intakeSourceId: INTAKE_SOURCE }
+                  : kind === 'api_mode_unhealthy'
+                    ? { apiModeConnectionId: API_CONNECTION }
+                    : kind === 'api_mode_purge_approval'
+                      ? { clawbackId: CLAWBACK }
+                      : kind === 'api_mode_report_received'
+                        ? {}
+                        : { subscriptionId: SUBSCRIPTION };
   return {
     eventId: EVENT_ID,
     eventType: 'notification.alert_requested.v1',
@@ -145,6 +149,38 @@ function mailboxStored(
   };
 }
 
+/** A stored `security.incident.created` of an email_threat incident (step ATP-4 A9). */
+function incidentStored(category = 'email_threat'): StoredAlertEvent {
+  const built = buildEnvelope({
+    type: 'security.incident.created',
+    occurredAt: '2026-11-13T09:14:03.000Z',
+    organizationPublicId: ORG_PUBLIC,
+    sourceEventId: SOURCE_EVENT,
+    data: {
+      incident: {
+        id: INCIDENT,
+        category,
+        status: 'open',
+        severity: 'critical',
+        origin: 'policy',
+        detectedAt: '2026-11-13T09:14:02.000Z',
+        reasonCodes: ['url.feed_malicious', 'bec.sender.ti_malicious'],
+      },
+      subject: { type: 'message', id: INCIDENT_MESSAGE },
+    } as never,
+  });
+  return {
+    eventId: built.envelope.id,
+    eventType: 'security.incident.created',
+    occurredAt: new Date('2026-11-13T09:14:03.000Z'),
+    severity: 'high',
+    messageId: null,
+    messageReceivedAt: null,
+    domainId: null,
+    envelope: built.envelope,
+  };
+}
+
 function dnsStored(): StoredAlertEvent {
   const built = buildEnvelope({
     type: 'domain.dns.failed',
@@ -199,6 +235,8 @@ interface SetupOptions {
   /** The remediation policy row of the detect-only alert. */
   policy?: Partial<AlertRemediationPolicy> | null;
   simulated?: { count: number; capped: boolean };
+  /** The incident row of the security_incident alert (null = purged). */
+  incident?: { category?: string; status?: string } | null;
 }
 
 const HOLDERS: Record<string, Array<{ id: bigint; email: string }>> = {
@@ -219,6 +257,10 @@ const HOLDERS: Record<string, Array<{ id: bigint; email: string }>> = {
   'dlp:read': [
     { id: 21n, email: 'dlp@acme.example' },
     { id: 22n, email: 'dlp-optout@acme.example' },
+  ],
+  'threat_incidents:manage': [
+    { id: 23n, email: 'soc@acme.example' },
+    { id: 24n, email: 'soc-optout@acme.example' },
   ],
 };
 
@@ -262,10 +304,26 @@ function setup(options: SetupOptions = {}) {
         dnsStored(),
         integrationStored(),
         mailboxStored('mailbox.dlp.detected'),
+        incidentStored(),
         ...(options.stored ?? []),
       ];
       return Promise.resolve(stored.find((e) => e.eventId === eventId) ?? null);
     }),
+    securityIncident: vi.fn((_tx: unknown, _org: bigint, publicId: string) =>
+      Promise.resolve(
+        publicId === INCIDENT && options.incident !== null
+          ? {
+              publicId: INCIDENT,
+              category: options.incident?.category ?? 'email_threat',
+              severity: 'critical',
+              origin: 'policy',
+              status: options.incident?.status ?? 'investigating',
+              reasonCodes: ['url.feed_malicious', 'bec.sender.ti_malicious'],
+              detectedAt: new Date('2026-11-13T09:14:02.000Z'),
+            }
+          : null,
+      ),
+    ),
     messageIngestSource: vi.fn(() =>
       Promise.resolve(options.ingestSource === undefined ? 'gateway' : options.ingestSource),
     ),
@@ -1175,6 +1233,65 @@ describe('AlertNotificationHandler API-mode detections (step API-4 A9.2)', () =>
     await expect(
       missing.handler.handle(alert('dlp_detected', { refs: { messageId: '501' } }), tx),
     ).rejects.toThrow('alert_refs_missing');
+  });
+});
+
+describe('AlertNotificationHandler security_incident (step ATP-4 A9)', () => {
+  it('threat_incidents:manage holders minus opt-outs, category, severity, codes, incident link; no content', async () => {
+    const s = setup({ contact: null });
+    preferenceRows = [
+      { organizationId: 7n, userId: 24n, preferences: { optOut: ['security_incident'] } },
+    ];
+    expect(await s.handler.handle(alert('security_incident'), tx)).toBe('sent');
+    expect(s.reads.holders).toHaveBeenCalledWith(tx, 7n, 'threat_incidents:manage', 50, null);
+    expect(s.reads.securityIncident).toHaveBeenCalledWith(tx, 7n, INCIDENT);
+    const mail = s.sent[0]!;
+    expect(mail.recipients).toEqual(['soc@acme.example']);
+    expect(mail.subject).toBe('[Email Gateway] Security alert (high): security incident opened');
+    expect(mail.text).toContain('Alert: Security incident opened');
+    expect(mail.text).toContain('Category: E-mail threat (advanced threat protection)');
+    expect(mail.text).toContain('Incident severity: critical');
+    expect(mail.text).toContain('Opened by: policy ESCALATE action');
+    expect(mail.text).toContain('Reason codes: url.feed_malicious, bec.sender.ti_malicious');
+    expect(mail.text).toContain('Status now: investigating');
+    expect(mail.text).toContain(`https://portal.example/incidents/${INCIDENT}`);
+    expect(mail.text).not.toContain(INCIDENT_MESSAGE);
+    assertContentFree(mail.text);
+    expect(s.reads.windowEventCount).toHaveBeenCalledWith(
+      tx,
+      7n,
+      'security_incident',
+      '-',
+      new Date(WINDOW.from),
+    );
+    expect(s.counts).toEqual([{ kind: 'security_incident', result: 'sent' }]);
+  });
+
+  it('switched off or under alerts.threatDetected.minSeverity → disabled', async () => {
+    const off = setup({ settings: { alerts: { threatDetected: { enabled: false } } } });
+    expect(await off.handler.handle(alert('security_incident'), tx)).toBe('disabled');
+    const high = setup({ settings: { alerts: { threatDetected: { minSeverity: 'high' } } } });
+    expect(await high.handler.handle(alert('security_incident', { severity: 'medium' }), tx)).toBe(
+      'disabled',
+    );
+    expect(off.sent).toEqual([]);
+    expect(high.sent).toEqual([]);
+  });
+
+  it('missing refs, a purged incident or an account takeover incident dead-letter', async () => {
+    const missing = setup();
+    await expect(
+      missing.handler.handle(alert('security_incident', { refs: { incidentId: INCIDENT } }), tx),
+    ).rejects.toThrow('alert_refs_missing');
+    const purged = setup({ incident: null });
+    await expect(purged.handler.handle(alert('security_incident'), tx)).rejects.toThrow(
+      'incident_not_found',
+    );
+    const ato = setup({ incident: { category: 'account_takeover' } });
+    await expect(ato.handler.handle(alert('security_incident'), tx)).rejects.toThrow(
+      'webhook_event_mismatch',
+    );
+    expect([...missing.sent, ...purged.sent, ...ato.sent]).toEqual([]);
   });
 });
 

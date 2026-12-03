@@ -30,14 +30,16 @@ import type { IntelFeedQuery } from '@email-gateway/url-security';
  * `CachedIntelQuery` on the shared Redis under `TI_CACHE_HMAC_KEY`, plus the optional
  * `SightingsRecorder`. A Redis failure falls back to MySQL inside the cache; a MySQL failure
  * propagates to the engine (url: the attempt fails, never `clean`; attachment: the attempt
- * fails).
+ * fails; bec, step ATP-4 A3: the sender check records `bec.sender.ti_unavailable` and the BEC
+ * attempt succeeds).
  *
  * Series (bounded labels only): `ti_lookup_total{consumer,result}` (hit, miss, bypass, error per
  * key), `ti_lookup_duration_seconds{consumer}` (one lookup call), `ti_gate_total{consumer,gate,
  * scope}` (gate of each listed answer or aggregated hash).
  */
 
-export const INTEL_CONSUMERS = ['url', 'attachment'] as const;
+/** Step ATP-4 A3: `bec` (the sender check of the bec engine). */
+export const INTEL_CONSUMERS = ['url', 'attachment', 'bec'] as const;
 export type IntelConsumer = (typeof INTEL_CONSUMERS)[number];
 const LOOKUP_RESULTS: readonly IntelLookupResult[] = ['hit', 'miss', 'bypass', 'error'];
 const DURATION_BUCKETS = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5];
@@ -108,7 +110,7 @@ export interface IntelLookup {
   hashRows(sha256s: readonly string[], signal?: AbortSignal): Promise<IntelHashRow[]>;
 }
 
-/** Builds the lookup of one consumer (`url` or `attachment`). */
+/** Builds the lookup of one consumer (`url`, `attachment` or `bec`). */
 export function createIntelLookup(input: {
   config: Readonly<IntelLookupConfig>;
   prisma: IntelSqlClient;

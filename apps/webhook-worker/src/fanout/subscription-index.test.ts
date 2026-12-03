@@ -298,4 +298,14 @@ describe('matching and alert settings', () => {
     s.alerts.dlpDetected.enabled = false;
     expect(alertEnabled(s, 'dlp_detected', 'high')).toBe(false);
   });
+
+  it('alertEnabled: security_incident follows alerts.threatDetected (step ATP-4 A9)', () => {
+    const s = structuredClone(NOTIFICATION_SETTINGS_DEFAULTS) as OrganizationIndex['settings'];
+    s.alerts.threatDetected.minSeverity = 'medium';
+    expect(alertEnabled(s, 'security_incident', 'high')).toBe(true);
+    expect(alertEnabled(s, 'security_incident', 'medium')).toBe(true);
+    expect(alertEnabled(s, 'security_incident', 'low')).toBe(false);
+    s.alerts.threatDetected.enabled = false;
+    expect(alertEnabled(s, 'security_incident', 'high')).toBe(false);
+  });
 });

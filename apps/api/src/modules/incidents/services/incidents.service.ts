@@ -492,9 +492,11 @@ export class IncidentsService {
     const sections = def?.augmentReport
       ? await def.augmentReport(this.reads.replicaClient(), row, report.sections)
       : report.sections;
+    const senders = def?.reportSenders ?? true;
     const messages = report.messages.flatMap((m) => {
       const publicId = publicIds.get(m.messageId);
-      return publicId ? [{ ...m, messageId: publicId }] : [];
+      if (!publicId) return [];
+      return [{ ...m, messageId: publicId, ...(!senders && { senderMasked: null }) }];
     });
     await this.runner.run((tx) =>
       this.stores.incidents.recordReportExport(tx, row, this.actorOf(principal), sourceIp),

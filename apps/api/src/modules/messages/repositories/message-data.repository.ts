@@ -61,6 +61,7 @@ interface RawMessageRow {
   final_verdict: string | null;
   final_action: string | null;
   risk_score: number | null;
+  atp_severity: string | null;
 }
 
 /** The columns of a message list item (no content, no S3 key). */
@@ -81,6 +82,8 @@ export interface MessageListRow {
   finalVerdict: string | null;
   finalAction: string | null;
   riskScore: number | null;
+  /** Step ATP-4 A7: the deciding risk revision's ATP severity (null before ATP-4). */
+  atpSeverity: string | null;
 }
 
 const toRow = (raw: RawMessageRow): MessageListRow => ({
@@ -100,6 +103,7 @@ const toRow = (raw: RawMessageRow): MessageListRow => ({
   finalVerdict: raw.final_verdict,
   finalAction: raw.final_action,
   riskScore: raw.risk_score === null ? null : Number(raw.risk_score),
+  atpSeverity: raw.atp_severity ?? null,
 });
 
 /** What every driver reads: the resolved window, the keyset position and the order. */
@@ -156,6 +160,7 @@ const detailSelect = {
   finalVerdict: true,
   finalAction: true,
   riskScore: true,
+  atpSeverity: true,
   internetMessageId: true,
   lifecycleRound: true,
   version: true,

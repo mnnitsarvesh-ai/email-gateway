@@ -67,6 +67,7 @@ describe('step API-4 vocabularies', () => {
       'URL_REWRITE',
       'ARCHIVE',
       'ALERT',
+      'ESCALATE',
     ]);
     expect(COPY_DETECTED_MAX_DETECTION_IDS).toBe(20);
     expect(COPY_DETECTED_MAX_DLP_CATEGORIES).toBe(8);
@@ -272,7 +273,7 @@ describe('notification.alert_requested.v1 API-4 kinds (A9.2, B7)', () => {
   const okAlert = (payload: unknown) => notificationAlertRequestedV1.safeParse(payload).success;
 
   it('appends dlp_detected and api_mode_detect_only_ended', () => {
-    expect(NOTIFICATION_ALERT_KIND_VALUES.slice(-2)).toEqual([
+    expect(NOTIFICATION_ALERT_KIND_VALUES.slice(-3, -1)).toEqual([
       'dlp_detected',
       'api_mode_detect_only_ended',
     ]);

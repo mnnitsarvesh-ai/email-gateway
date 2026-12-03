@@ -63,6 +63,7 @@ function row(id: number, at: string, over: Partial<MessageListRow> = {}): Messag
     finalVerdict: 'clean',
     finalAction: 'deliver',
     riskScore: 10,
+    atpSeverity: null,
     ...over,
   };
 }

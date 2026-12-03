@@ -419,6 +419,38 @@ describe('FanoutService (W1, W3, W5, N2)', () => {
     expect(filtered.transactions).toBe(0);
   });
 
+  it('an opened email_threat incident requests security_incident (step ATP-4 A9); ATO does not', async () => {
+    const h = harness({ index: orgIndex({ subscriptions: [] }) });
+    const incidentPublicId = '0193a5d0-0000-7000-8000-00000000e001';
+    const event = sourceEvent(EventTypes.SecurityIncidentCreated, {
+      incidentPublicId,
+      category: 'email_threat',
+      subject: { type: 'message', publicId: '0193a5d0-0000-7000-8000-00000000e002' },
+      origin: 'policy',
+      severity: 'critical',
+      reasonCodes: ['url.feed_malicious'],
+    });
+    await h.service.handle(event);
+    const [window] = inserts(h, 'notification_alert_windows');
+    expect(window?.values).toEqual(expect.arrayContaining([ORG_ID, 'security_incident', '-']));
+    expect(h.outbox).toHaveLength(1);
+    expect(h.outbox[0]!.eventId).toBe(webhookEventId(event.eventId, 'alert:security_incident'));
+    expect(notificationAlertRequestedV1.parse(h.outbox[0]!.payload)).toMatchObject({
+      kind: 'security_incident',
+      severity: 'high',
+      refs: {
+        webhookEventId: webhookEventId(event.eventId, 'security.incident.created'),
+        incidentId: incidentPublicId,
+      },
+    });
+    expect(await counter(h, 'webhook_alert_requests_total')).toContain(
+      'kind="security_incident",result="requested"',
+    );
+    const ato = harness({ index: orgIndex({ subscriptions: [] }) });
+    await ato.service.handle(sourceEvent(EventTypes.SecurityIncidentCreated));
+    expect(ato.outbox).toHaveLength(0);
+  });
+
   it('a DNS failure alert is scoped to the domain', async () => {
     const h = harness({ index: orgIndex({ subscriptions: [] }) });
     await h.service.handle(sourceEvent(EventTypes.DomainDnsRecordsChanged));

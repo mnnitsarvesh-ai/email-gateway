@@ -21,7 +21,13 @@ import {
   riskVersion,
   riskVersionRow,
 } from '../test-data';
-import { mergeOverrides, overridesOf } from './risk-model';
+import {
+  applyAtpBands,
+  atpSeverityBands,
+  mergeOverrides,
+  overridesOf,
+  usesAtpBands,
+} from './risk-model';
 import { RiskProfileVersionPage } from './risk-profile-page';
 
 function mockRiskReads() {
@@ -68,6 +74,30 @@ describe('risk-model (design B13: only overrides that differ from the platform p
       unknown: 1,
     });
     expect(overridesOf(locked, PLATFORM_PROFILE, PLATFORM_VIEW.bounds.tunableGroups)).toEqual({});
+  });
+});
+
+describe('step ATP-4: ATP bands of the risk profile (ADR-0115)', () => {
+  it('maps the platform thresholds onto the 0–100 scale and applies the preset (low unchanged)', () => {
+    expect(atpSeverityBands(PLATFORM_PROFILE)).toEqual([
+      { severity: 'low', from: 0, to: 29 },
+      { severity: 'medium', from: 30, to: 54 },
+      { severity: 'high', from: 55, to: 79 },
+      { severity: 'critical', from: 80, to: 100 },
+    ]);
+    const preset = applyAtpBands(PLATFORM_PROFILE);
+    expect(preset.thresholds).toEqual({ low: 100, medium: 300, high: 500, critical: 750 });
+    expect(usesAtpBands(preset)).toBe(true);
+    expect(usesAtpBands(PLATFORM_PROFILE)).toBe(false);
+    expect(atpSeverityBands(preset).map((b) => [b.from, b.to])).toEqual([
+      [0, 29],
+      [30, 49],
+      [50, 74],
+      [75, 100],
+    ]);
+    expect(overridesOf(preset, PLATFORM_PROFILE, [])).toEqual({
+      thresholds: { high: 500, critical: 750 },
+    });
   });
 });
 
@@ -194,6 +224,37 @@ describe('Risk-profile draft editor (/policies/risk-profile/[versionId], design 
     expect(puts[0]).toEqual({
       overrides: { groupMultipliersPermille: { url_threat: 1200, spam: 1500 } },
       changeNote: 'Stricter on links',
+      expectedRowVersion: 4,
+    });
+  });
+
+  it('step ATP-4: shows thresholds on the 0–100 scale and saves the ATP band preset into the draft', async () => {
+    mockRiskReads();
+    const puts: unknown[] = [];
+    mockApi({
+      RiskProfilesController_updateDraft_v1: ({ body }) => {
+        puts.push(body);
+        return okJson(riskVersion({ rowVersion: 5 }));
+      },
+    });
+    const { user, container } = editorPage();
+    await screen.findByRole('heading', { name: 'Risk profile v3', level: 1 });
+    expect(screen.getByText(/On the 0–100 ATP scale: 50\./)).toBeInTheDocument();
+    const mapping = screen.getByRole('table', { name: 'ATP severity by score on the 0–100 scale' });
+    expect(within(mapping).getByText('50–79')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use ATP bands (30/50/75)' }));
+    expect(screen.getByLabelText('Medium from score')).toHaveValue(300);
+    expect(screen.getByLabelText('High from score')).toHaveValue(500);
+    expect(screen.getByLabelText('Critical from score')).toHaveValue(750);
+    expect(screen.getByLabelText('Low from score')).toHaveValue(PLATFORM_PROFILE.thresholds.low);
+    expect(within(mapping).getByText('75–100')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use ATP bands (30/50/75)' })).toBeDisabled();
+    await expectNoAxeViolations(container);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expectRequestMatchesContract('RiskProfilesController_updateDraft_v1', puts[0]);
+    expect(puts[0]).toMatchObject({
+      overrides: { thresholds: { high: 500, critical: 750 } },
       expectedRowVersion: 4,
     });
   });

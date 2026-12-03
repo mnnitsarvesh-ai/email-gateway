@@ -146,3 +146,55 @@ export function setLeaf(
   }
   return next as unknown as EffectiveProfile;
 }
+
+// ---------------------------------------------------------------- step ATP-4 A1 (ADR-0115)
+
+/**
+ * The brief's ATP bands (LOW 0–29, MEDIUM 30–49, HIGH 50–74, CRITICAL 75–100) as internal
+ * thresholds: medium 300, high 500, critical 750; `low` is left as it is (it only separates
+ * `none` from `low`, and both are ATP `low`). Every value is inside the platform bounds (R10).
+ */
+export const ATP_BAND_PRESET = Object.freeze({ medium: 300, high: 500, critical: 750 });
+
+/** `floor(score / 10)`: an internal 0–1000 value on the 0–100 ATP scale. */
+export const atpScaleOf = (score: number): number => Math.floor(score / 10);
+
+/** The draft with the ATP band preset applied to its thresholds (low unchanged). */
+export function applyAtpBands(values: EffectiveProfile): EffectiveProfile {
+  let next = values;
+  for (const [level, score] of Object.entries(ATP_BAND_PRESET)) {
+    next = setLeaf(next, 'thresholds', level, score);
+  }
+  return next;
+}
+
+/** Whether the thresholds already equal the preset. */
+export function usesAtpBands(values: EffectiveProfile): boolean {
+  const t = values.thresholds as unknown as Record<string, number>;
+  return Object.entries(ATP_BAND_PRESET).every(([level, score]) => t[level] === score);
+}
+
+export interface AtpSeverityBand {
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  /** First ATP score (0–100) of the band. */
+  from: number;
+  /** Last ATP score of the band. */
+  to: number;
+}
+
+/**
+ * The ATP severity of each band under the thresholds: risk levels `none` and `low` are ATP
+ * `low`; `medium`, `high` and `critical` map one to one (the api's `atpSeverityOfLevel`).
+ */
+export function atpSeverityBands(values: EffectiveProfile): AtpSeverityBand[] {
+  const t = values.thresholds as unknown as Record<string, number>;
+  const medium = atpScaleOf(t.medium ?? 0);
+  const high = atpScaleOf(t.high ?? 0);
+  const critical = atpScaleOf(t.critical ?? 0);
+  return [
+    { severity: 'low', from: 0, to: Math.max(0, medium - 1) },
+    { severity: 'medium', from: medium, to: Math.max(medium, high - 1) },
+    { severity: 'high', from: high, to: Math.max(high, critical - 1) },
+    { severity: 'critical', from: critical, to: 100 },
+  ];
+}

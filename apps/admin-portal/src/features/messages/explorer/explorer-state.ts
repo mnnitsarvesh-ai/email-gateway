@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ATP_SEVERITIES } from '../atp';
 import type { QueryParams } from '@/lib/api/types';
 import {
   DATE_TIME_RANGE_KINDS,
@@ -131,6 +132,8 @@ export const EXPLORER_URL_SHAPE = {
   domainId: z.uuid().optional().catch(undefined),
   riskMin: riskBound,
   riskMax: riskBound,
+  /** Step ATP-4: ATP severities (comma list, `atpSeverity` of `GET /messages`). */
+  atpSeverity: enumList(ATP_SEVERITIES, ATP_SEVERITIES.length),
   attachments: z.enum(['true', 'false']).optional().catch(undefined),
   /** Accepted alias of `attachments` (the 7.1 attachment page links `?hasAttachments=true`). */
   hasAttachments: z.enum(['true', 'false']).optional().catch(undefined),
@@ -211,6 +214,7 @@ export function explorerFilters(state: ExplorerState): MessageListFilters {
   if (state.domainId) filters.domainId = state.domainId;
   if (state.riskMin !== undefined) filters['riskScore.gte'] = String(state.riskMin);
   if (state.riskMax !== undefined) filters['riskScore.lte'] = String(state.riskMax);
+  if (state.atpSeverity.length > 0) filters.atpSeverity = state.atpSeverity.join(',');
   const attachments = state.attachments ?? state.hasAttachments;
   if (attachments) filters.hasAttachments = attachments;
   if (state.deliveryStatus) filters.deliveryStatus = state.deliveryStatus;
@@ -248,6 +252,7 @@ export const CLEARED_EXPLORER_FILTERS: ExplorerPatch = {
   domainId: undefined,
   riskMin: undefined,
   riskMax: undefined,
+  atpSeverity: [],
   attachments: undefined,
   hasAttachments: undefined,
   deliveryStatus: undefined,

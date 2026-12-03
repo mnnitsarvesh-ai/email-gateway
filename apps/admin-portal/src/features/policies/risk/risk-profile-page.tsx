@@ -19,6 +19,7 @@ import type { SuccessBody } from '@/lib/api/types';
 import { useCan } from '@/lib/auth/me';
 import { RouteGate } from '@/lib/auth/route-gate';
 import { humanize } from '@/lib/format';
+import { AtpSeverityBadge } from '@/features/messages/atp';
 import { DetailList, EnumBadge, Section, YesNo } from '@/features/messages/controls';
 import { isUuid } from '@/features/domains/kit';
 import { ChoiceSelect, IntegerInput } from '../builder/inputs';
@@ -44,6 +45,10 @@ import {
   type EffectiveProfile,
   type PlatformView,
   type RiskViolation,
+  applyAtpBands,
+  atpScaleOf,
+  atpSeverityBands,
+  usesAtpBands,
 } from './risk-model';
 
 type RiskVersion = SuccessBody<'RiskProfilesController_getVersion_v1'>;
@@ -461,6 +466,73 @@ function Field({
   );
 }
 
+/**
+ * Step ATP-4 (ADR-0115): the ATP severity each risk level maps to on the 0–100 scale under the
+ * current thresholds, and the one-click preset of the brief's bands into the draft (saved and
+ * published through the normal flow; nothing changes until a version is activated).
+ */
+function AtpBands({
+  values,
+  editable,
+  onChange,
+}: {
+  values: EffectiveProfile;
+  editable: boolean;
+  onChange: (values: EffectiveProfile) => void;
+}) {
+  const bands = atpSeverityBands(values);
+  const preset = usesAtpBands(values);
+  return (
+    <div className="grid gap-2 rounded-md border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">ATP severity under these thresholds</h3>
+        {editable ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={preset}
+            onClick={() => onChange(applyAtpBands(values))}
+          >
+            Use ATP bands (30/50/75)
+          </Button>
+        ) : null}
+      </div>
+      <table className="w-full max-w-md text-sm">
+        <caption className="sr-only">ATP severity by score on the 0–100 scale</caption>
+        <thead>
+          <tr className="text-left text-xs text-muted-foreground">
+            <th scope="col" className="py-1 pr-3 font-medium">
+              ATP severity
+            </th>
+            <th scope="col" className="py-1 font-medium">
+              ATP score (0–100)
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {bands.map((band) => (
+            <tr key={band.severity} className="border-t">
+              <th scope="row" className="py-1 pr-3 font-normal">
+                <AtpSeverityBadge severity={band.severity} />
+              </th>
+              <td className="py-1 tabular-nums">
+                {band.from}–{band.to}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-muted-foreground">
+        The ATP score is the risk score divided by 10. Risk levels none and low are ATP low.{' '}
+        {preset
+          ? 'These thresholds use the ATP bands (medium 300, high 500, critical 750).'
+          : 'The preset sets medium 300, high 500 and critical 750 in the draft (low unchanged); save and publish the draft to apply it.'}
+      </p>
+    </div>
+  );
+}
+
 function RiskForm({
   platform,
   values,
@@ -499,7 +571,11 @@ function RiskForm({
       <Field
         key={`${section}.${key}`}
         label={label}
-        help={`Between ${range.min} and ${range.max}. Platform default: ${String(platformValue)}.${extra ? ` ${extra}` : ''}`}
+        help={`Between ${range.min} and ${range.max}. Platform default: ${String(platformValue)}.${
+          section === 'thresholds' && typeof current === 'number'
+            ? ` On the 0–100 ATP scale: ${atpScaleOf(current)}.`
+            : ''
+        }${extra ? ` ${extra}` : ''}`}
         violations={at(`${section}.${key}`)}
       >
         {({ labelId, describedBy }) =>
@@ -584,6 +660,7 @@ function RiskForm({
             numberField('thresholds', level, `${humanize(level)} from score`, range),
           )}
         </div>
+        <AtpBands values={values} editable={editable} onChange={onChange} />
       </Section>
       <Section
         title="Recommended action per level"

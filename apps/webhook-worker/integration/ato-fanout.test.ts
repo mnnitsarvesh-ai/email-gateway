@@ -147,3 +147,64 @@ describe('ATO and incident webhooks (D16)', () => {
     expect(await fx.prisma.webhookEvent.count({ where: { organizationId: other.id } })).toBe(0);
   });
 });
+
+describe('email_threat incidents (step ATP-4 A6, A9)', () => {
+  /** The organization's `notification.alert_requested.v1` outbox rows. */
+  const alertRows = () =>
+    fx.prisma.messageOutbox.findMany({
+      where: { organizationId: org.id, eventType: 'notification.alert_requested.v1' },
+    });
+
+  it('an opened email_threat incident is delivered (subject message, origin policy) and requests security_incident', async () => {
+    const incidentPublicId = uuidv7();
+    const messagePublicId = uuidv7();
+    const before = await alertRows();
+    const e = envelope(EventTypes.SecurityIncidentCreated, org.id, {
+      incidentPublicId,
+      category: 'email_threat',
+      subject: { type: 'message', publicId: messagePublicId },
+      origin: 'policy',
+      severity: 'critical',
+      reasonCodes: ['url.feed_malicious', 'bec.sender.ti_malicious'],
+    });
+    await expect(service.handle(e)).resolves.toBe('handled');
+    const [stored] = await storedOf(e.eventId);
+    expect(stored!.eventType).toBe('security.incident.created');
+    const env = parseStoredEnvelope(stored!.payloadJson);
+    expect(env.data).toMatchObject({
+      incident: { id: incidentPublicId, category: 'email_threat', origin: 'policy' },
+      subject: { type: 'message', id: messagePublicId },
+    });
+    expect(JSON.stringify(env.data)).not.toMatch(/@|\b\d{1,3}(\.\d{1,3}){3}\b/);
+    expect(await fx.prisma.webhookDelivery.count({ where: { eventId: env.id } })).toBe(2);
+    const after = await alertRows();
+    const added = after.filter((r) => !before.some((b) => b.id === r.id));
+    expect(added).toHaveLength(1);
+    expect(added[0]!.payload).toMatchObject({
+      kind: 'security_incident',
+      severity: 'high',
+      refs: { webhookEventId: env.id, incidentId: incidentPublicId },
+    });
+    expect(
+      await fx.prisma.notificationAlertWindow.count({
+        where: { organizationId: org.id, kind: 'security_incident', scopeKey: '-' },
+      }),
+    ).toBe(1);
+    expect(await service.handle(e)).toBe('duplicate');
+    expect(await alertRows()).toHaveLength(after.length);
+  });
+
+  it('an opened account_takeover incident requests no alert (ATO keeps its own notices)', async () => {
+    const before = await fx.prisma.notificationAlertWindow.count({
+      where: { organizationId: org.id, kind: 'security_incident' },
+    });
+    const e = envelope(EventTypes.SecurityIncidentCreated, org.id, { severity: 'critical' });
+    await service.handle(e);
+    expect(await storedOf(e.eventId)).toHaveLength(1);
+    const windows = await fx.prisma.notificationAlertWindow.findMany({
+      where: { organizationId: org.id, kind: 'security_incident' },
+    });
+    expect(windows).toHaveLength(before);
+    expect(windows.every((w) => w.firstSourceEventId !== e.eventId)).toBe(true);
+  });
+});

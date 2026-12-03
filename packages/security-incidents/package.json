@@ -36,6 +36,7 @@
     "@email-gateway/database": "workspace:*",
     "@email-gateway/event-contracts": "workspace:*",
     "@email-gateway/logger": "workspace:*",
+    "@email-gateway/risk-scoring": "workspace:*",
     "@email-gateway/security-contracts": "workspace:*",
     "zod": "^4.1.5"
   },

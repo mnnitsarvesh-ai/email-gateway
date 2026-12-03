@@ -1109,17 +1109,19 @@ export const WEBHOOK_EVENT_CATALOGUE: Readonly<Record<WebhookEnvelopeType, Webho
     ),
     'security.incident.created': entry(
       'security.incident.created',
-      'A security incident was opened (by detection or manually). data.incident.category names ' +
-        'the category (account_takeover today). Receivers must ignore unknown categories: ' +
-        'advanced threat protection categories arrive under the same type later.',
+      'A security incident was opened (by detection, a policy ESCALATE action or manually). ' +
+        'data.incident.category names the category: account_takeover (subject ato_account) or ' +
+        'email_threat (advanced threat protection, subject message: data.subject.id is the ' +
+        'message id; origin policy for ESCALATE). Receivers must ignore unknown categories.',
       'incident severity critical/high → high, medium → medium, low → low',
       SEVERITY_FILTERS,
     ),
     'security.incident.updated': entry(
       'security.incident.updated',
       'A security incident changed status, severity, assignee or resolution, or gained evidence ' +
-        '(evidence-only updates at most once per 15 minutes per incident). Ignore unknown ' +
-        'categories (data.incident.category).',
+        '(evidence-only updates at most once per 15 minutes per incident; an email_threat ' +
+        'incident gains evidence when a re-evaluation escalates the same message again). Ignore ' +
+        'unknown categories (data.incident.category).',
       'incident severity critical/high → high, medium → medium, low → low',
       SEVERITY_FILTERS,
     ),

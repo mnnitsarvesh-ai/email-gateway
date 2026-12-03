@@ -389,7 +389,7 @@ describe('step 5.1 risk scoring routes (e2e, dependencies stubbed)', () => {
       .expect(200);
     expect(res.body).toMatchObject({
       id: 'rsk-default/1',
-      versions: { scorer: 'risk-score/1', signalMap: 'risk-signals/1', input: 'risk-input/1' },
+      versions: { scorer: 'risk-score/1', signalMap: 'risk-signals/2', input: 'risk-input/1' },
       bounds: { thresholds: { low: { min: 50, max: 250 } }, thresholdMinGap: 50 },
       profile: { thresholds: { low: 100, medium: 300, high: 550, critical: 800 } },
     });

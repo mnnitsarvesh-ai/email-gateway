@@ -83,6 +83,13 @@ export function alertEnabled(
     case 'integration_unhealthy':
       // Step 8.2 D12: no tenant setting (always on; users opt out by preference).
       return true;
+    case 'security_incident':
+      // Step ATP-4 A9: the threat alert settings (`alerts.threatDetected` enabled and
+      // `minSeverity`; users opt out by preference `security_incident`).
+      return (
+        settings.alerts.threatDetected.enabled &&
+        severityRank(severity) >= severityRank(settings.alerts.threatDetected.minSeverity)
+      );
   }
 }
 

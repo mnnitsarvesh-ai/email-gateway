@@ -38,6 +38,8 @@ export interface MessageSpec {
   action?: MessageAction | null;
   /** Internal `domains.id` (step 7.1 top domains); default NULL. */
   domainId?: bigint | null;
+  /** Step ATP-4: `email_messages.atp_severity`; default NULL. */
+  atpSeverity?: 'low' | 'medium' | 'high' | 'critical' | null;
 }
 
 export interface InsertedMessage extends MessageSpec {
@@ -69,6 +71,7 @@ export async function insertMessages(
         finalVerdict: row.verdict,
         finalAction: row.action ?? null,
         domainId: row.domainId ?? null,
+        atpSeverity: row.atpSeverity ?? null,
       })),
     });
   }

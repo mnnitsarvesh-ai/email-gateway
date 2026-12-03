@@ -25366,6 +25366,13 @@
             "schema": { "type": "string" }
           },
           {
+            "name": "atpSeverity",
+            "required": false,
+            "in": "query",
+            "description": "ATP severity (step ATP-4): `low`, `medium`, `high`, `critical`; comma list. Matches the severity stored at policy evaluation (`atp_severity`); messages evaluated before ATP-4 have none and never match. A residual filter (never drives the search; bounded by the scan budget)",
+            "schema": { "type": "string" }
+          },
+          {
             "name": "hasAttachments",
             "required": false,
             "in": "query",
@@ -25551,6 +25558,27 @@
                             "minimum": 0,
                             "maximum": 1000
                           },
+                          "atp": {
+                            "nullable": true,
+                            "description": "Step ATP-4: the ATP view of the risk score; null without a risk score",
+                            "type": "object",
+                            "properties": {
+                              "score": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 100,
+                                "description": "`floor(riskScore / 10)`, 0-100"
+                              },
+                              "severity": {
+                                "nullable": true,
+                                "description": "Severity under your risk profile bands; null for messages before step ATP-4",
+                                "type": "string",
+                                "enum": ["low", "medium", "high", "critical"]
+                              }
+                            },
+                            "required": ["score", "severity"],
+                            "additionalProperties": false
+                          },
                           "domainId": {
                             "nullable": true,
                             "description": "Public id of the domain, or null",
@@ -25575,6 +25603,7 @@
                           "finalVerdict",
                           "finalAction",
                           "riskScore",
+                          "atp",
                           "domainId"
                         ],
                         "additionalProperties": false
@@ -25945,6 +25974,27 @@
                       "minimum": 0,
                       "maximum": 1000
                     },
+                    "atp": {
+                      "nullable": true,
+                      "description": "Step ATP-4: the ATP view of the risk score; null without a risk score",
+                      "type": "object",
+                      "properties": {
+                        "score": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "`floor(riskScore / 10)`, 0-100"
+                        },
+                        "severity": {
+                          "nullable": true,
+                          "description": "Severity under your risk profile bands; null for messages before step ATP-4",
+                          "type": "string",
+                          "enum": ["low", "medium", "high", "critical"]
+                        }
+                      },
+                      "required": ["score", "severity"],
+                      "additionalProperties": false
+                    },
                     "domainId": {
                       "nullable": true,
                       "description": "Public id of the domain, or null",
@@ -25980,6 +26030,7 @@
                     "finalVerdict",
                     "finalAction",
                     "riskScore",
+                    "atp",
                     "domainId",
                     "internetMessageId",
                     "lifecycleRound",
@@ -30457,7 +30508,12 @@
                                               "bec.ai.flagged",
                                               "bec.ai.corroborated",
                                               "bec.ai.disagrees",
-                                              "bec.ai.unavailable"
+                                              "bec.ai.unavailable",
+                                              "bec.sender.ti_malicious",
+                                              "bec.sender.ti_suspicious",
+                                              "bec.sender.ti_low_confidence",
+                                              "bec.sender.ti_unavailable",
+                                              "bec.sender.ti_tenant_indicator"
                                             ]
                                           },
                                           "category": {
@@ -32367,8 +32423,10 @@
                                           "domain_feed_suspicious",
                                           "domain_listed",
                                           "domain_new",
+                                          "sender_ti_suspicious",
                                           "url_known_phishing",
                                           "url_known_malware",
+                                          "sender_ti_malicious",
                                           "url_tenant_blocked",
                                           "url_unsafe_scheme",
                                           "lookalike_sender_tenant",
@@ -32388,6 +32446,7 @@
                                           "url_suspicious_tld",
                                           "url_heuristics_combined",
                                           "url_executable_path",
+                                          "qr_url_present",
                                           "phish_link_mismatch_auth",
                                           "phish_link_mismatch",
                                           "phish_brand_display_name",
@@ -32502,6 +32561,10 @@
                                         "type": "integer",
                                         "minimum": 0,
                                         "maximum": 1000000
+                                      },
+                                      "confidence": {
+                                        "type": "string",
+                                        "enum": ["low", "medium", "high"]
                                       }
                                     },
                                     "required": ["signal", "group", "weight", "codes", "applied"],
@@ -32998,7 +33061,10 @@
                                   "type": "object",
                                   "properties": {
                                     "scorer": { "type": "string", "enum": ["risk-score/1"] },
-                                    "signalMap": { "type": "string", "enum": ["risk-signals/1"] },
+                                    "signalMap": {
+                                      "type": "string",
+                                      "enum": ["risk-signals/1", "risk-signals/2"]
+                                    },
                                     "input": { "type": "string", "enum": ["risk-input/1"] },
                                     "profile": {
                                       "type": "object",
@@ -33034,6 +33100,23 @@
                                   "type": "string",
                                   "format": "date-time",
                                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                "atp": {
+                                  "type": "object",
+                                  "properties": {
+                                    "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+                                    "severity": {
+                                      "type": "string",
+                                      "enum": ["low", "medium", "high", "critical"]
+                                    },
+                                    "confidence": {
+                                      "nullable": true,
+                                      "type": "string",
+                                      "enum": ["low", "medium", "high"]
+                                    }
+                                  },
+                                  "required": ["score", "severity", "confidence"],
+                                  "additionalProperties": false
                                 }
                               },
                               "required": [
@@ -33055,11 +33138,12 @@
                                 "versions",
                                 "inputSha256",
                                 "revision",
-                                "createdAt"
+                                "createdAt",
+                                "atp"
                               ],
                               "additionalProperties": false
                             },
-                            "description": "Stored risk scores of the round (step 5.1), revisions ascending (0 = the round, 1 = with the late sandbox result); [] while running or for rounds scored before 5.1. A recommendation: 5.1 does not enforce it (policy, step 5.2, decides). The default weights and thresholds are not validated detection accuracy."
+                            "description": "Stored risk scores of the round (step 5.1), revisions ascending (0 = the round, 1 = with the late sandbox result); [] while running or for rounds scored before 5.1. A recommendation: 5.1 does not enforce it (policy, step 5.2, decides). The default weights and thresholds are not validated detection accuracy. Step ATP-4: each view carries the derived `atp { score 0-100, severity, confidence }` (ADR-0115); rows of `risk-signals/2` give each contribution a `confidence` (`high`, `medium`, `low`), `risk-signals/1` rows have none and `atp.confidence` null."
                           },
                           "policy": {
                             "nullable": true,
@@ -33155,7 +33239,7 @@
                                 "additionalProperties": false
                               },
                               "actions": {
-                                "maxItems": 9,
+                                "maxItems": 10,
                                 "type": "array",
                                 "items": {
                                   "type": "object",
@@ -33171,7 +33255,8 @@
                                         "REQUIRE_APPROVAL",
                                         "URL_REWRITE",
                                         "ARCHIVE",
-                                        "ALERT"
+                                        "ALERT",
+                                        "ESCALATE"
                                       ]
                                     },
                                     "params": {
@@ -33386,7 +33471,8 @@
                                           "REQUIRE_APPROVAL",
                                           "URL_REWRITE",
                                           "ARCHIVE",
-                                          "ALERT"
+                                          "ALERT",
+                                          "ESCALATE"
                                         ]
                                       }
                                     },
@@ -33476,6 +33562,7 @@
                                         "attachment.sha256",
                                         "attachment.verdict",
                                         "attachment.reason_codes",
+                                        "attachment.static_codes",
                                         "attachment.is_archive",
                                         "attachment.encrypted",
                                         "attachment.type_mismatch",
@@ -33497,6 +33584,14 @@
                                         "risk.reason_codes",
                                         "risk.status",
                                         "risk.sandbox_outcome",
+                                        "atp.score",
+                                        "atp.severity",
+                                        "qr.present",
+                                        "qr.url_threat",
+                                        "qr.decode_incomplete",
+                                        "ti.match",
+                                        "ti.sender_match",
+                                        "ti.tenant_indicator",
                                         "dlp.present",
                                         "dlp.action",
                                         "dlp.verdict",
@@ -33830,7 +33925,7 @@
                                 ]
                               },
                               "actionStatuses": {
-                                "maxItems": 9,
+                                "maxItems": 10,
                                 "type": "array",
                                 "items": {
                                   "type": "string",
@@ -55541,7 +55636,12 @@
                         "bec.ai.flagged",
                         "bec.ai.corroborated",
                         "bec.ai.disagrees",
-                        "bec.ai.unavailable"
+                        "bec.ai.unavailable",
+                        "bec.sender.ti_malicious",
+                        "bec.sender.ti_suspicious",
+                        "bec.sender.ti_low_confidence",
+                        "bec.sender.ti_unavailable",
+                        "bec.sender.ti_tenant_indicator"
                       ]
                     }
                   },
@@ -75894,8 +75994,10 @@
                                   "domain_feed_suspicious",
                                   "domain_listed",
                                   "domain_new",
+                                  "sender_ti_suspicious",
                                   "url_known_phishing",
                                   "url_known_malware",
+                                  "sender_ti_malicious",
                                   "url_tenant_blocked",
                                   "url_unsafe_scheme",
                                   "lookalike_sender_tenant",
@@ -75915,6 +76017,7 @@
                                   "url_suspicious_tld",
                                   "url_heuristics_combined",
                                   "url_executable_path",
+                                  "qr_url_present",
                                   "phish_link_mismatch_auth",
                                   "phish_link_mismatch",
                                   "phish_brand_display_name",
@@ -76021,7 +76124,8 @@
                                   "pattern": "^[a-z]+:[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$"
                                 }
                               },
-                              "applied": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+                              "applied": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+                              "confidence": { "type": "string", "enum": ["low", "medium", "high"] }
                             },
                             "required": ["signal", "group", "weight", "codes", "applied"],
                             "additionalProperties": false
@@ -76454,7 +76558,10 @@
                           "type": "object",
                           "properties": {
                             "scorer": { "type": "string", "enum": ["risk-score/1"] },
-                            "signalMap": { "type": "string", "enum": ["risk-signals/1"] },
+                            "signalMap": {
+                              "type": "string",
+                              "enum": ["risk-signals/1", "risk-signals/2"]
+                            },
                             "input": { "type": "string", "enum": ["risk-input/1"] },
                             "profile": {
                               "type": "object",
@@ -76903,6 +77010,7 @@
                               "attachments",
                               "urls",
                               "risk",
+                              "threat_protection",
                               "dlp",
                               "bec",
                               "account_takeover",
@@ -76999,7 +77107,8 @@
                           "REQUIRE_APPROVAL",
                           "URL_REWRITE",
                           "ARCHIVE",
-                          "ALERT"
+                          "ALERT",
+                          "ESCALATE"
                         ]
                       }
                     },
@@ -77007,7 +77116,7 @@
                       "type": "array",
                       "items": {
                         "type": "string",
-                        "enum": ["TAG", "WARN", "URL_REWRITE", "ARCHIVE", "ALERT"]
+                        "enum": ["TAG", "WARN", "URL_REWRITE", "ARCHIVE", "ALERT", "ESCALATE"]
                       }
                     },
                     "dispositions": {
@@ -77074,6 +77183,7 @@
                               "attachments",
                               "urls",
                               "risk",
+                              "threat_protection",
                               "dlp",
                               "bec",
                               "account_takeover",
@@ -77180,7 +77290,8 @@
                               "REQUIRE_APPROVAL",
                               "URL_REWRITE",
                               "ARCHIVE",
-                              "ALERT"
+                              "ALERT",
+                              "ESCALATE"
                             ]
                           },
                           "label": { "type": "string" },
@@ -78303,7 +78414,7 @@
                           "additionalProperties": false
                         },
                         "actions": {
-                          "maxItems": 9,
+                          "maxItems": 10,
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -78319,7 +78430,8 @@
                                   "REQUIRE_APPROVAL",
                                   "URL_REWRITE",
                                   "ARCHIVE",
-                                  "ALERT"
+                                  "ALERT",
+                                  "ESCALATE"
                                 ]
                               },
                               "params": {
@@ -78523,7 +78635,8 @@
                                     "REQUIRE_APPROVAL",
                                     "URL_REWRITE",
                                     "ARCHIVE",
-                                    "ALERT"
+                                    "ALERT",
+                                    "ESCALATE"
                                   ]
                                 }
                               },
@@ -78609,6 +78722,7 @@
                                   "attachment.sha256",
                                   "attachment.verdict",
                                   "attachment.reason_codes",
+                                  "attachment.static_codes",
                                   "attachment.is_archive",
                                   "attachment.encrypted",
                                   "attachment.type_mismatch",
@@ -78630,6 +78744,14 @@
                                   "risk.reason_codes",
                                   "risk.status",
                                   "risk.sandbox_outcome",
+                                  "atp.score",
+                                  "atp.severity",
+                                  "qr.present",
+                                  "qr.url_threat",
+                                  "qr.decode_incomplete",
+                                  "ti.match",
+                                  "ti.sender_match",
+                                  "ti.tenant_indicator",
                                   "dlp.present",
                                   "dlp.action",
                                   "dlp.verdict",
@@ -80031,7 +80153,8 @@
                                     "REQUIRE_APPROVAL",
                                     "URL_REWRITE",
                                     "ARCHIVE",
-                                    "ALERT"
+                                    "ALERT",
+                                    "ESCALATE"
                                   ]
                                 }
                               },
@@ -80657,7 +80780,8 @@
                                     "REQUIRE_APPROVAL",
                                     "URL_REWRITE",
                                     "ARCHIVE",
-                                    "ALERT"
+                                    "ALERT",
+                                    "ESCALATE"
                                   ]
                                 },
                                 "status": {
@@ -87202,7 +87326,7 @@
                             "additionalProperties": false
                           },
                           "actions": {
-                            "maxItems": 9,
+                            "maxItems": 10,
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -87218,7 +87342,8 @@
                                     "REQUIRE_APPROVAL",
                                     "URL_REWRITE",
                                     "ARCHIVE",
-                                    "ALERT"
+                                    "ALERT",
+                                    "ESCALATE"
                                   ]
                                 },
                                 "params": {
@@ -87422,7 +87547,8 @@
                                       "REQUIRE_APPROVAL",
                                       "URL_REWRITE",
                                       "ARCHIVE",
-                                      "ALERT"
+                                      "ALERT",
+                                      "ESCALATE"
                                     ]
                                   }
                                 },
@@ -87508,6 +87634,7 @@
                                     "attachment.sha256",
                                     "attachment.verdict",
                                     "attachment.reason_codes",
+                                    "attachment.static_codes",
                                     "attachment.is_archive",
                                     "attachment.encrypted",
                                     "attachment.type_mismatch",
@@ -87529,6 +87656,14 @@
                                     "risk.reason_codes",
                                     "risk.status",
                                     "risk.sandbox_outcome",
+                                    "atp.score",
+                                    "atp.severity",
+                                    "qr.present",
+                                    "qr.url_threat",
+                                    "qr.decode_incomplete",
+                                    "ti.match",
+                                    "ti.sender_match",
+                                    "ti.tenant_indicator",
                                     "dlp.present",
                                     "dlp.action",
                                     "dlp.verdict",
@@ -87851,7 +87986,7 @@
                             ]
                           },
                           "actionStatuses": {
-                            "maxItems": 9,
+                            "maxItems": 10,
                             "type": "array",
                             "items": {
                               "type": "string",
@@ -88318,7 +88453,7 @@
                           "additionalProperties": false
                         },
                         "actions": {
-                          "maxItems": 9,
+                          "maxItems": 10,
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -88334,7 +88469,8 @@
                                   "REQUIRE_APPROVAL",
                                   "URL_REWRITE",
                                   "ARCHIVE",
-                                  "ALERT"
+                                  "ALERT",
+                                  "ESCALATE"
                                 ]
                               },
                               "params": {
@@ -88538,7 +88674,8 @@
                                     "REQUIRE_APPROVAL",
                                     "URL_REWRITE",
                                     "ARCHIVE",
-                                    "ALERT"
+                                    "ALERT",
+                                    "ESCALATE"
                                   ]
                                 }
                               },
@@ -88624,6 +88761,7 @@
                                   "attachment.sha256",
                                   "attachment.verdict",
                                   "attachment.reason_codes",
+                                  "attachment.static_codes",
                                   "attachment.is_archive",
                                   "attachment.encrypted",
                                   "attachment.type_mismatch",
@@ -88645,6 +88783,14 @@
                                   "risk.reason_codes",
                                   "risk.status",
                                   "risk.sandbox_outcome",
+                                  "atp.score",
+                                  "atp.severity",
+                                  "qr.present",
+                                  "qr.url_threat",
+                                  "qr.decode_incomplete",
+                                  "ti.match",
+                                  "ti.sender_match",
+                                  "ti.tenant_indicator",
                                   "dlp.present",
                                   "dlp.action",
                                   "dlp.verdict",
@@ -89135,7 +89281,7 @@
                           "additionalProperties": false
                         },
                         "actions": {
-                          "maxItems": 9,
+                          "maxItems": 10,
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -89151,7 +89297,8 @@
                                   "REQUIRE_APPROVAL",
                                   "URL_REWRITE",
                                   "ARCHIVE",
-                                  "ALERT"
+                                  "ALERT",
+                                  "ESCALATE"
                                 ]
                               },
                               "params": {
@@ -89355,7 +89502,8 @@
                                     "REQUIRE_APPROVAL",
                                     "URL_REWRITE",
                                     "ARCHIVE",
-                                    "ALERT"
+                                    "ALERT",
+                                    "ESCALATE"
                                   ]
                                 }
                               },
@@ -89441,6 +89589,7 @@
                                   "attachment.sha256",
                                   "attachment.verdict",
                                   "attachment.reason_codes",
+                                  "attachment.static_codes",
                                   "attachment.is_archive",
                                   "attachment.encrypted",
                                   "attachment.type_mismatch",
@@ -89462,6 +89611,14 @@
                                   "risk.reason_codes",
                                   "risk.status",
                                   "risk.sandbox_outcome",
+                                  "atp.score",
+                                  "atp.severity",
+                                  "qr.present",
+                                  "qr.url_threat",
+                                  "qr.decode_incomplete",
+                                  "ti.match",
+                                  "ti.sender_match",
+                                  "ti.tenant_indicator",
                                   "dlp.present",
                                   "dlp.action",
                                   "dlp.verdict",
@@ -89778,7 +89935,7 @@
                           ]
                         },
                         "actionStatuses": {
-                          "maxItems": 9,
+                          "maxItems": 10,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -108444,6 +108601,520 @@
         "x-eg-rate-class": "expensive"
       }
     },
+    "/api/v1/reports/atp": {
+      "get": {
+        "description": "Step ATP-4: messages by ATP severity (recorded at policy evaluation under your risk profile bands; `unscored` = none recorded, e.g. messages before ATP-4), messages with the final verdict `bec`, messages with malicious URL results and the number of those results, sandbox submissions by status and verdict, decoded QR symbols and those whose URL was judged a threat, `email_threat` security incidents (active now by severity, detected in the window) and `campaigns` (not available until step ATP-5). Same window as the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole hours). Counts only: never a subject, address, URL or file name. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.",
+        "operationId": "ReportsController_atp_v1",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "Inclusive start (ISO 8601); floored to the bucket boundary (UTC)",
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "Exclusive end (ISO 8601), default now; ceiled to the bucket boundary",
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "description": "Aligned inclusive start (UTC)"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "description": "Aligned exclusive end (UTC)"
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "description": "When the report was computed (served from the cache until it expires)"
+                    },
+                    "severity": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Gateway messages received in the window"
+                        },
+                        "low": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "medium": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "high": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "critical": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "unscored": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+                      },
+                      "required": ["total", "low", "medium", "high", "critical", "unscored"],
+                      "additionalProperties": false,
+                      "description": "Messages by ATP severity recorded at policy evaluation (`email_messages.atp_severity`, under the risk profile bands); `unscored` = none recorded (no risk score, not yet evaluated, or evaluated before step ATP-4)"
+                    },
+                    "bec": {
+                      "type": "object",
+                      "properties": {
+                        "messages": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Messages with the final verdict `bec`"
+                        }
+                      },
+                      "required": ["messages"],
+                      "additionalProperties": false,
+                      "description": "Business email compromise"
+                    },
+                    "maliciousUrls": {
+                      "type": "object",
+                      "properties": {
+                        "messages": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Messages with at least one malicious URL result"
+                        },
+                        "results": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Malicious URL results (one per URL and scan round)"
+                        }
+                      },
+                      "required": ["messages", "results"],
+                      "additionalProperties": false,
+                      "description": "URL analysis results with the verdict `malicious`"
+                    },
+                    "sandbox": {
+                      "type": "object",
+                      "properties": {
+                        "submissions": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Attachment submissions of messages in the window"
+                        },
+                        "statuses": {
+                          "type": "object",
+                          "properties": {
+                            "pending": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "submitted": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "completed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "failed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "expired": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "skipped": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "pending",
+                            "submitted",
+                            "completed",
+                            "failed",
+                            "expired",
+                            "skipped"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "verdicts": {
+                          "type": "object",
+                          "properties": {
+                            "clean": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "suspicious": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "malicious": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "unknown": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "error": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "timeout": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "none": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+                          },
+                          "required": [
+                            "clean",
+                            "suspicious",
+                            "malicious",
+                            "unknown",
+                            "error",
+                            "timeout",
+                            "none"
+                          ],
+                          "additionalProperties": false,
+                          "description": "By sandbox verdict; `none` = no verdict (pending, failed, expired or skipped)"
+                        }
+                      },
+                      "required": ["submissions", "statuses", "verdicts"],
+                      "additionalProperties": false,
+                      "description": "Sandbox (detonation) submissions of your organization by outcome"
+                    },
+                    "qr": {
+                      "type": "object",
+                      "properties": {
+                        "decoded": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "QR symbols decoded from images"
+                        },
+                        "threats": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Decoded symbols whose URL was judged suspicious or malicious in the same scan round"
+                        }
+                      },
+                      "required": ["decoded", "threats"],
+                      "additionalProperties": false,
+                      "description": "QR-code analysis (`qr_code_findings`)"
+                    },
+                    "incidents": {
+                      "type": "object",
+                      "properties": {
+                        "active": {
+                          "type": "object",
+                          "properties": {
+                            "total": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "low": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                            "medium": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "high": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "critical": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": ["total", "low", "medium", "high", "critical"],
+                          "additionalProperties": false,
+                          "description": "Active (open, investigating, confirmed, mitigated) `email_threat` incidents now"
+                        },
+                        "openedInWindow": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "`email_threat` incidents detected in the window"
+                        }
+                      },
+                      "required": ["active", "openedInWindow"],
+                      "additionalProperties": false,
+                      "description": "Advanced threat protection security incidents (category `email_threat`)"
+                    },
+                    "campaigns": {
+                      "type": "object",
+                      "properties": {
+                        "available": { "type": "boolean", "enum": [false] },
+                        "availableFrom": { "type": "string", "enum": ["ATP-5"] }
+                      },
+                      "required": ["available", "availableFrom"],
+                      "additionalProperties": false,
+                      "description": "Campaign correlation is not available yet (step ATP-5)"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "generatedAt",
+                    "severity",
+                    "bec",
+                    "maliciousUrls",
+                    "sandbox",
+                    "qr",
+                    "incidents",
+                    "campaigns"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "from": "2026-11-05T09:00:00.000Z",
+                    "to": "2026-11-12T10:00:00.000Z",
+                    "generatedAt": "2026-11-12T09:30:00.000Z",
+                    "severity": {
+                      "total": 12480,
+                      "low": 11890,
+                      "medium": 310,
+                      "high": 92,
+                      "critical": 18,
+                      "unscored": 170
+                    },
+                    "bec": { "messages": 7 },
+                    "maliciousUrls": { "messages": 21, "results": 26 },
+                    "sandbox": {
+                      "submissions": 64,
+                      "statuses": {
+                        "pending": 1,
+                        "submitted": 2,
+                        "completed": 58,
+                        "failed": 1,
+                        "expired": 0,
+                        "skipped": 2
+                      },
+                      "verdicts": {
+                        "clean": 49,
+                        "suspicious": 5,
+                        "malicious": 3,
+                        "unknown": 1,
+                        "error": 0,
+                        "timeout": 0,
+                        "none": 6
+                      }
+                    },
+                    "qr": { "decoded": 40, "threats": 4 },
+                    "incidents": {
+                      "active": { "total": 5, "low": 0, "medium": 1, "high": 3, "critical": 1 },
+                      "openedInWindow": 9
+                    },
+                    "campaigns": { "available": false, "availableFrom": "ATP-5" }
+                  }
+                },
+                "example": {
+                  "from": "2026-11-05T09:00:00.000Z",
+                  "to": "2026-11-12T10:00:00.000Z",
+                  "generatedAt": "2026-11-12T09:30:00.000Z",
+                  "severity": {
+                    "total": 12480,
+                    "low": 11890,
+                    "medium": 310,
+                    "high": 92,
+                    "critical": 18,
+                    "unscored": 170
+                  },
+                  "bec": { "messages": 7 },
+                  "maliciousUrls": { "messages": 21, "results": 26 },
+                  "sandbox": {
+                    "submissions": 64,
+                    "statuses": {
+                      "pending": 1,
+                      "submitted": 2,
+                      "completed": 58,
+                      "failed": 1,
+                      "expired": 0,
+                      "skipped": 2
+                    },
+                    "verdicts": {
+                      "clean": 49,
+                      "suspicious": 5,
+                      "malicious": 3,
+                      "unknown": 1,
+                      "error": 0,
+                      "timeout": 0,
+                      "none": 6
+                    }
+                  },
+                  "qr": { "decoded": 40, "threats": 4 },
+                  "incidents": {
+                    "active": { "total": 5, "low": 0, "medium": 1, "high": 3, "critical": 1 },
+                    "openedInWindow": 9
+                  },
+                  "campaigns": { "available": false, "availableFrom": "ATP-5" }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Invalid query: unknown parameter, wrong type or range (`message` lists `\"<path>: <issue>\"`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable or the replica returned an inconsistent read (retry), or: report_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["service_unavailable", "inconsistent_read", "report_timeout"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "Advanced threat protection report",
+        "tags": ["reports"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["report:read"] },
+        "x-eg-rate-class": "expensive"
+      }
+    },
     "/api/v1/reports/url-clicks": {
       "get": {
         "description": "Clicks on rewritten URLs (the click-service’s decisions: allowed, warned, blocked, continued, expired, not_found) per bucket, with totals. Same window rules as the traffic report. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.",
@@ -126795,7 +127466,8 @@
                           "ato_approval_requested",
                           "ato_digest",
                           "ato_provider_health",
-                          "dlp_detected"
+                          "dlp_detected",
+                          "security_incident"
                         ]
                       }
                     },
@@ -126820,7 +127492,8 @@
                           "ato_approval_requested",
                           "ato_digest",
                           "ato_provider_health",
-                          "dlp_detected"
+                          "dlp_detected",
+                          "security_incident"
                         ]
                       },
                       "description": "Every kind a user may opt out of"
@@ -126854,7 +127527,8 @@
                       "ato_approval_requested",
                       "ato_digest",
                       "ato_provider_health",
-                      "dlp_detected"
+                      "dlp_detected",
+                      "security_incident"
                     ],
                     "invalidStored": false
                   }
@@ -127002,7 +127676,7 @@
                 "type": "object",
                 "properties": {
                   "optOut": {
-                    "maxItems": 12,
+                    "maxItems": 13,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -127018,7 +127692,8 @@
                         "ato_approval_requested",
                         "ato_digest",
                         "ato_provider_health",
-                        "dlp_detected"
+                        "dlp_detected",
+                        "security_incident"
                       ]
                     },
                     "description": "Kinds you do not want to receive (unique): `threat_detected`, `domain_dns_failed`, `webhook_disabled`, `integration_unhealthy`, `policy_alert`, `quarantine_admin_alert`, `quarantine_approval_requested`, `ato_incident`, `ato_approval_requested`, `ato_digest`, `ato_provider_health`, `dlp_detected` (step API-4)"
@@ -127066,7 +127741,8 @@
                           "ato_approval_requested",
                           "ato_digest",
                           "ato_provider_health",
-                          "dlp_detected"
+                          "dlp_detected",
+                          "security_incident"
                         ]
                       }
                     },
@@ -127091,7 +127767,8 @@
                           "ato_approval_requested",
                           "ato_digest",
                           "ato_provider_health",
-                          "dlp_detected"
+                          "dlp_detected",
+                          "security_incident"
                         ]
                       },
                       "description": "Every kind a user may opt out of"
@@ -127125,7 +127802,8 @@
                       "ato_approval_requested",
                       "ato_digest",
                       "ato_provider_health",
-                      "dlp_detected"
+                      "dlp_detected",
+                      "security_incident"
                     ],
                     "invalidStored": false
                   }
@@ -149481,7 +150159,7 @@
     },
     "/api/v1/incidents": {
       "get": {
-        "description": "Incidents of every category you may read (or `category`, a comma list), newest first (`-detectedAt`) or by severity (`-severity`). Filters `status` and `severity` (lists), `assignee` (`me`, `unassigned` or a user id), `subjectType`, `subjectId`, `origin`, `detectedFrom`/`detectedTo`. Items carry the category and the subject with a display string (ATO: the account address, user display name or connector name). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
+        "description": "Incidents of every category you may read (or `category`, a comma list), newest first (`-detectedAt`) or by severity (`-severity`). Filters `status` and `severity` (lists), `assignee` (`me`, `unassigned` or a user id), `subjectType`, `subjectId`, `origin`, `detectedFrom`/`detectedTo`. Items carry the category and the subject with a display string (ATO: the account address, user display name or connector name; `email_threat`: `Message received <ISO time>`, never a subject line or an address). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
         "operationId": "IncidentsController_list_v1",
         "parameters": [
           {
@@ -149509,7 +150187,7 @@
             "name": "category",
             "required": false,
             "in": "query",
-            "description": "Categories (comma list), e.g. `account_takeover`",
+            "description": "Categories (comma list): `account_takeover`, `email_threat`",
             "schema": { "type": "string" }
           },
           {
@@ -149537,7 +150215,7 @@
             "name": "subjectType",
             "required": false,
             "in": "query",
-            "description": "Subject type, e.g. `ato_account`",
+            "description": "Subject type: `ato_account` or `message`",
             "schema": { "type": "string" }
           },
           {
@@ -149551,7 +150229,7 @@
             "name": "origin",
             "required": false,
             "in": "query",
-            "description": "`detection` or `manual`",
+            "description": "`detection`, `manual` or `policy` (a policy `ESCALATE` action)",
             "schema": { "type": "string" }
           },
           {
@@ -149606,7 +150284,7 @@
                             "required": ["type", "id", "display"],
                             "additionalProperties": false
                           },
-                          "origin": { "type": "string", "enum": ["detection", "manual"] },
+                          "origin": { "type": "string", "enum": ["detection", "manual", "policy"] },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -149882,10 +150560,10 @@
         "summary": "List security incidents",
         "tags": ["incidents"],
         "x-eg-cursor": "v1",
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read"] }
+        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read", "threat_incidents:read"] }
       },
       "post": {
-        "description": "Opens an incident of `category` for `subject` (ATO: `{ type: \"ato_account\", id: <account public id> }`), e.g. after a user report, with an optional `severity` (default `medium`) and a reason (10-4000 characters, the opening timeline note). One active incident per subject and category (`409 incident_active` with `incidentId`); an unknown subject is `404 incident_subject_not_found`; an unknown category or subject type is `422 incident_category_unsupported`. Audited `security_incident.created`. Users and API keys. Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.",
+        "description": "Opens an incident of `category` for `subject` (ATO: `{ type: \"ato_account\", id: <account public id> }`; `email_threat`: `{ type: \"message\", id: <message public id> }`, the message is linked to the incident), e.g. after a user report, with an optional `severity` (default `medium`) and a reason (10-4000 characters, the opening timeline note). One active incident per subject and category (`409 incident_active` with `incidentId`); an unknown subject is `404 incident_subject_not_found`; an unknown category or subject type is `422 incident_category_unsupported`. Audited `security_incident.created`. Users and API keys. Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.",
         "operationId": "IncidentsController_create_v1",
         "parameters": [
           {
@@ -149944,6 +150622,15 @@
                     "severity": "high",
                     "reason": "User reported sign-in prompts they did not start"
                   }
+                },
+                "emailThreat": {
+                  "summary": "Advanced threat protection",
+                  "value": {
+                    "category": "email_threat",
+                    "subject": { "type": "message", "id": "0193b0a0-aaaa-7a00-8000-000000000001" },
+                    "severity": "high",
+                    "reason": "Reported by the recipient as a credential phishing attempt"
+                  }
                 }
               }
             }
@@ -149984,7 +150671,7 @@
                       "required": ["type", "id", "display"],
                       "additionalProperties": false
                     },
-                    "origin": { "type": "string", "enum": ["detection", "manual"] },
+                    "origin": { "type": "string", "enum": ["detection", "manual", "policy"] },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -150502,13 +151189,16 @@
         "summary": "Open a manual security incident",
         "tags": ["incidents"],
         "x-eg-idempotency": "required",
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:manage"] },
+        "x-eg-permissions": {
+          "mode": "any",
+          "permissions": ["ato:manage", "threat_incidents:manage"]
+        },
         "x-eg-rate-class": "sensitive"
       }
     },
     "/api/v1/incidents/{incidentId}": {
       "get": {
-        "description": "The incident: category, subject, origin, status, severity, reason codes, times, assignment, resolution, evidence counts, `rowVersion` (for PATCH), whether you may manage it and the transitions you may request now, and the category detail (ATO: the account, scores at open, peak and current, the detection reason rendered and structured, related IPs, geography, devices, counts, recommendations with availability, a responses summary). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
+        "description": "The incident: category, subject, origin, status, severity, reason codes, times, assignment, resolution, evidence counts, `rowVersion` (for PATCH), whether you may manage it and the transitions you may request now, and the category detail (ATO: the account, scores at open, peak and current, the detection reason rendered and structured, related IPs, geography, devices, counts, recommendations with availability, a responses summary; `email_threat`: `messageId`, the ATP view `atp { score 0-100, severity, confidence }`, the message metadata (received time, direction, final verdict and action, risk score, ATP severity) and the risk summary with at most 10 contributions and their confidence, never message content). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
         "operationId": "IncidentsController_get_v1",
         "parameters": [
           {
@@ -150543,7 +151233,7 @@
                       "required": ["type", "id", "display"],
                       "additionalProperties": false
                     },
-                    "origin": { "type": "string", "enum": ["detection", "manual"] },
+                    "origin": { "type": "string", "enum": ["detection", "manual", "policy"] },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -151000,10 +151690,10 @@
         "security": [{ "api-key": [] }, { "access-token": [] }],
         "summary": "Get a security incident",
         "tags": ["incidents"],
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read"] }
+        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read", "threat_incidents:read"] }
       },
       "patch": {
-        "description": "Compare-and-set on `expectedRowVersion` (`409 incident_conflict` with `currentRowVersion`), then in one transaction: `severity`, `assigneeId` (an active user of your organization, `null` to unassign; `422 incident_assignee_invalid`), `status` (allowed transitions only: `open → investigating | confirmed | false_positive | resolved`, `investigating → confirmed | false_positive | resolved`, `confirmed → mitigated | resolved`, `mitigated → resolved | confirmed`; `false_positive` and `resolved` are terminal and need `resolution { code, note }`, `confirmed` needs a `note`; else `422 incident_transition_invalid` with `reason`), `note`. `categoryFeedback` is validated by the category (ATO with `false_positive`: `{ trustedContexts[], dismissSignals }` dismisses the incident’s signals, adds the trusted contexts and rescores the account; `422 incident_feedback_invalid`). A closed incident never re-opens (`409 incident_closed` for assignment and severity). Audited. Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.",
+        "description": "Compare-and-set on `expectedRowVersion` (`409 incident_conflict` with `currentRowVersion`), then in one transaction: `severity`, `assigneeId` (an active user of your organization, `null` to unassign; `422 incident_assignee_invalid`), `status` (allowed transitions only: `open → investigating | confirmed | false_positive | resolved`, `investigating → confirmed | false_positive | resolved`, `confirmed → mitigated | resolved`, `mitigated → resolved | confirmed`; `false_positive` and `resolved` are terminal and need `resolution { code, note }`, `confirmed` needs a `note`; else `422 incident_transition_invalid` with `reason`), `note`. `categoryFeedback` is validated by the category (ATO with `false_positive`: `{ trustedContexts[], dismissSignals }` dismisses the incident’s signals, adds the trusted contexts and rescores the account; `422 incident_feedback_invalid`). A closed incident never re-opens (`409 incident_closed` for assignment and severity). Audited. Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.",
         "operationId": "IncidentsController_update_v1",
         "parameters": [
           {
@@ -151151,7 +151841,7 @@
                       "required": ["type", "id", "display"],
                       "additionalProperties": false
                     },
-                    "origin": { "type": "string", "enum": ["detection", "manual"] },
+                    "origin": { "type": "string", "enum": ["detection", "manual", "policy"] },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -151678,13 +152368,16 @@
         "summary": "Update a security incident",
         "tags": ["incidents"],
         "x-eg-idempotency": "required",
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:manage"] },
+        "x-eg-permissions": {
+          "mode": "any",
+          "permissions": ["ato:manage", "threat_incidents:manage"]
+        },
         "x-eg-rate-class": "sensitive"
       }
     },
     "/api/v1/incidents/{incidentId}/notes": {
       "post": {
-        "description": "A free note (1-4000 characters; never message content) on the timeline. Audited `security_incident.note_added` (the length only). Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.",
+        "description": "A free note (1-4000 characters; never message content) on the timeline. Audited `security_incident.note_added` (the length only). Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.",
         "operationId": "IncidentsController_addNote_v1",
         "parameters": [
           {
@@ -152046,13 +152739,16 @@
         "summary": "Add an investigation note to a security incident",
         "tags": ["incidents"],
         "x-eg-idempotency": "required",
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:manage"] },
+        "x-eg-permissions": {
+          "mode": "any",
+          "permissions": ["ato:manage", "threat_incidents:manage"]
+        },
         "x-eg-rate-class": "sensitive"
       }
     },
     "/api/v1/incidents/{incidentId}/timeline": {
       "get": {
-        "description": "Timeline entries oldest first: creation, evidence, severity, status, assignment, notes, escalation, report exports and category events (ATO: responses, overrides, feedback), each with its actor (public id). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
+        "description": "Timeline entries oldest first: creation, evidence, severity, status, assignment, notes, escalation, report exports and category events (ATO: responses, overrides, feedback), each with its actor (public id). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
         "operationId": "IncidentsController_timeline_v1",
         "parameters": [
           {
@@ -152371,12 +153067,12 @@
         "summary": "List the timeline of a security incident",
         "tags": ["incidents"],
         "x-eg-cursor": "v1",
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read"] }
+        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read", "threat_incidents:read"] }
       }
     },
     "/api/v1/incidents/{incidentId}/messages": {
       "get": {
-        "description": "Linked messages newest first (at most 500 are linked): public id, received time, direction, final verdict and action, risk score and level, recipient count, number of external recipient domains and finding codes. **No subject, no recipient address.** Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
+        "description": "Linked messages newest first (at most 500 are linked): public id, received time, direction, final verdict and action, risk score and level, recipient count, number of external recipient domains and finding codes. **No subject, no recipient address.** Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
         "operationId": "IncidentsController_messages_v1",
         "parameters": [
           {
@@ -152663,12 +153359,12 @@
         "summary": "List the messages linked to a security incident",
         "tags": ["incidents"],
         "x-eg-cursor": "v1",
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read"] }
+        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read", "threat_incidents:read"] }
       }
     },
     "/api/v1/incidents/{incidentId}/report": {
       "get": {
-        "description": "`security-incident-report/1` (JSON; the portal renders a print view): summary, timeline, notes, resolution, evidence counts, related messages (sender masked per ADR-0062; never a subject or a recipient) and the category sections (ATO: detection reason and explanation, signals, related IPs, geography and devices, responses). The timeline, messages, signals and responses are bounded by API_ATO_REPORT_MAX_ITEMS (default 500; `truncated`). Audited `security_incident.report_exported` (and a `report_exported` timeline entry). Rate class `expensive`. Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
+        "description": "`security-incident-report/1` (JSON; the portal renders a print view): summary, timeline, notes, resolution, evidence counts, related messages (sender masked per ADR-0062; never a subject or a recipient) and the category sections (ATO: detection reason and explanation, signals, related IPs, geography and devices, responses; `email_threat`: `atp.message` and `atp.risk`, and no sender in `messages`). The timeline, messages, signals and responses are bounded by API_ATO_REPORT_MAX_ITEMS (default 500; `truncated`). Audited `security_incident.report_exported` (and a `report_exported` timeline entry). Rate class `expensive`. Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.",
         "operationId": "IncidentsController_report_v1",
         "parameters": [
           {
@@ -152983,7 +153679,7 @@
         "security": [{ "api-key": [] }, { "access-token": [] }],
         "summary": "Export the report of a security incident",
         "tags": ["incidents"],
-        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read"] },
+        "x-eg-permissions": { "mode": "any", "permissions": ["ato:read", "threat_incidents:read"] },
         "x-eg-rate-class": "expensive"
       }
     },

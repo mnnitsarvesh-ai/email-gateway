@@ -39,6 +39,30 @@ describe('projection rules (W3)', () => {
     },
   );
 
+  it.each([
+    ['account_takeover', 'ato_account', null],
+    ['email_threat', 'message', 'security_incident'],
+  ])(
+    'security.incident.created.v1 of category %s requests alert %s (step ATP-4 A9)',
+    (category, type, alert) => {
+      const base = sourceEvent(EventTypes.SecurityIncidentCreated).payload as {
+        subject: Record<string, unknown>;
+      };
+      expect(
+        summary(EventTypes.SecurityIncidentCreated, {
+          category,
+          origin: category === 'email_threat' ? 'policy' : 'detection',
+          severity: 'critical',
+          subject: { ...base.subject, type },
+        }),
+      ).toEqual([{ type: 'security.incident.created', subKey: '', severity: 'high', alert }]);
+      // Updates never request an alert (the opening did).
+      expect(summary(EventTypes.SecurityIncidentUpdated, { category }).map((c) => c.alert)).toEqual(
+        [null],
+      );
+    },
+  );
+
   it('mail.message.received.v1 → email.received (info, direction from the payload)', () => {
     const [c] = projectCandidates(
       sourceEvent(EventTypes.MessageReceived, { direction: 'outbound' }),

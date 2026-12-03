@@ -56,7 +56,7 @@ describe('RiskScorer (step 5.1 R13)', () => {
       profileIdText: 'rsk-default/1',
       profileVersionId: null,
       scorerVersion: 'risk-score/1',
-      signalMapVersion: 'risk-signals/1',
+      signalMapVersion: 'risk-signals/2',
       inputVersion: 'risk-input/1',
       durationUs: 1500,
     });

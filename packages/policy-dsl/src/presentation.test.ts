@@ -148,8 +148,8 @@ describe('field presentation (completeness and label rules)', () => {
   it('covers exactly the catalogue fields', () => {
     expect(Object.keys(POLICY_FIELD_PRESENTATION)).toEqual([...names]);
     // The catalogue holds 76 fields (the step brief's "75" is a miscount) plus the four ATO
-    // fields of step 8.4 D23.
-    expect(names).toHaveLength(80);
+    // fields of step 8.4 D23 plus the nine ATP fields of step ATP-4 A4.
+    expect(names).toHaveLength(89);
   });
 
   it('gives every field a unique plain-English label of 1..64 characters, never its code name', () => {
@@ -194,6 +194,7 @@ describe('field presentation (completeness and label rules)', () => {
       attachments: 'Attachments',
       urls: 'Links',
       risk: 'Risk',
+      threat_protection: 'Advanced threat protection',
       dlp: 'Data loss prevention',
       bec: 'Business email compromise',
       account_takeover: 'Account takeover',
@@ -209,6 +210,7 @@ describe('field presentation (completeness and label rules)', () => {
       [/^attachments?\./, 'attachments'],
       [/^urls?\./, 'urls'],
       [/^risk\./, 'risk'],
+      [/^(atp|qr|ti)\./, 'threat_protection'],
       [/^dlp\./, 'dlp'],
       [/^bec\./, 'bec'],
       [/^ato\./, 'account_takeover'],
@@ -242,6 +244,7 @@ describe('field presentation (completeness and label rules)', () => {
       'urls.count': 'count',
       'risk.score': 'score',
       'ato.risk_score': 'score',
+      'atp.score': 'score',
     });
     for (const name of names) {
       expect(POLICY_FIELD_PRESENTATION[name].unit !== null, name).toBe(
@@ -284,7 +287,7 @@ describe('field presentation (completeness and label rules)', () => {
     );
   });
 
-  it('suggests the step ATP-1 threat-intelligence codes (TI6, TI7, TI8; no new DSL field)', () => {
+  it('suggests the step ATP-1 threat-intelligence codes (TI6, TI7, TI8)', () => {
     const url = POLICY_FIELD_PRESENTATION['url.reason_codes'].suggestions!;
     const attachment = POLICY_FIELD_PRESENTATION['attachment.reason_codes'].suggestions!;
     const scan = POLICY_FIELD_PRESENTATION['scan.reason_codes'].suggestions!;
@@ -298,7 +301,10 @@ describe('field presentation (completeness and label rules)', () => {
     }
     expect(attachment).toContain('hash.intel_low_confidence');
     expect(scan).toContain('hash.intel_low_confidence');
-    expect(names.some((n) => n.startsWith('ti.'))).toBe(false);
+    // Step ATP-4 A4 added the derived ti.* fields (closed vocabularies, no suggestions).
+    for (const name of names.filter((n) => n.startsWith('ti.'))) {
+      expect(POLICY_FIELD_PRESENTATION[name].suggestions, name).toBeNull();
+    }
   });
 
   it('accepts every suggestion in a contains_any condition of its field', () => {
@@ -603,6 +609,7 @@ describe('action presentation agrees with the validator', () => {
       URL_REWRITE: 'Require URL rewriting',
       ARCHIVE: 'Archive',
       ALERT: 'Alert administrators',
+      ESCALATE: 'Escalate to a security incident',
     });
     for (const type of POLICY_ACTION_TYPES) {
       const a = POLICY_ACTION_PRESENTATION[type];
@@ -633,6 +640,7 @@ describe('action presentation agrees with the validator', () => {
       URL_REWRITE: ['ifNotRewritten'],
       ARCHIVE: [],
       ALERT: ['severity'],
+      ESCALATE: ['severity'],
     };
     for (const type of POLICY_ACTION_TYPES) {
       const params = POLICY_ACTION_PRESENTATION[type].params;

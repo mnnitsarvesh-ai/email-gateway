@@ -144,6 +144,7 @@ export class MessagesWorld {
       finalVerdict: 'clean',
       finalAction: 'deliver',
       riskScore: 10,
+      atpSeverity: null,
       internetMessageId: `<${randomUUID()}@vendor.example>`,
       lifecycleRound: 0,
       version: 3,
@@ -190,6 +191,7 @@ const listRow = (m: WorldMessage): MessageListRow => ({
   finalVerdict: m.finalVerdict,
   finalAction: m.finalAction,
   riskScore: m.riskScore,
+  atpSeverity: m.atpSeverity,
 });
 
 /** Case-insensitive equality: the double's stand-in for the utf8mb4_unicode_ci comparison. */
@@ -266,6 +268,7 @@ function matchesResiduals(world: MessagesWorld, m: WorldMessage, r: ResolvedResi
     inList(r.status, m.status) &&
     inList(r.verdict, m.finalVerdict) &&
     inList(r.action, m.finalAction) &&
+    (!r.atpSeverity || r.atpSeverity.length === 0 || r.atpSeverity.includes(m.atpSeverity!)) &&
     (r.domainId === undefined || m.domainId === r.domainId) &&
     (r.sender === undefined || ci(m.envelopeFrom, r.sender)) &&
     (r.headerFrom === undefined || ci(m.headerFrom, r.headerFrom)) &&

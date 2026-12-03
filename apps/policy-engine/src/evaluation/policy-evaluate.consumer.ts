@@ -88,6 +88,7 @@ export function recordOutcome(
   metrics.recipientSplit.inc({ result: splitMetricLabel(outcome.split) });
   if (outcome.urlRewrite !== null) metrics.urlRewrites.inc({ result: outcome.urlRewrite });
   if (outcome.banner !== null) metrics.bodyBanners.inc({ result: outcome.banner });
+  if (outcome.escalation !== null) metrics.escalations.inc({ result: outcome.escalation });
   if (quarantine === undefined) return;
   for (const e of outcome.entries) {
     quarantine.entriesCreated.inc({

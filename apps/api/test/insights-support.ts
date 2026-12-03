@@ -265,6 +265,14 @@ export async function createInsightApp(
     scanRounds: () => Promise.resolve([]),
     domainVerdicts: () => Promise.resolve([]),
     domains: () => Promise.resolve(new Map()),
+    // Step ATP-4 A8.
+    atpSeverity: () => Promise.resolve([]),
+    atpBec: () => Promise.resolve(0),
+    atpMaliciousUrls: () => Promise.resolve({ messages: 0, results: 0 }),
+    atpSandbox: () => Promise.resolve([]),
+    atpQr: () => Promise.resolve({ decoded: 0, threats: 0 }),
+    atpActiveIncidents: () => Promise.resolve([]),
+    atpOpenedIncidents: () => Promise.resolve(0),
   } as InsightDoubles['reports'];
   const billing = {
     plan: () =>

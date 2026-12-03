@@ -7,7 +7,9 @@
  * `remediation:read` (the read set, domain_admin, security_analyst) and `remediation:write`
  * (organization_admin, security_analyst); step API-3 `remediation:purge` (organization_admin,
  * security_analyst); step ATP-1 `threat_intel:manage` (super_admin, organization_admin,
- * security_analyst).
+ * security_analyst); step ATP-4 `threat_incidents:read` (super_admin, platform_admin,
+ * organization_admin, security_analyst, compliance_auditor) and `threat_incidents:manage`
+ * (super_admin, organization_admin, security_analyst).
  */
 export const SYSTEM_ROLE_KEYS = [
   'super_admin',
@@ -107,6 +109,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'remediation:read',
     'remediation:write',
     'remediation:purge',
+    'threat_incidents:read',
+    'threat_incidents:manage',
   ],
   platform_admin: [
     'organization:read',
@@ -135,6 +139,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'journal:read',
     'assistant:use',
     'remediation:read',
+    'threat_incidents:read',
   ],
   organization_admin: [
     'organization:read',
@@ -202,6 +207,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'remediation:read',
     'remediation:write',
     'remediation:purge',
+    'threat_incidents:read',
+    'threat_incidents:manage',
   ],
   domain_admin: [
     'organization:read',
@@ -265,6 +272,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'remediation:read',
     'remediation:write',
     'remediation:purge',
+    'threat_incidents:read',
+    'threat_incidents:manage',
   ],
   quarantine_reviewer: [
     'organization:read',
@@ -308,6 +317,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'journal:read',
     'assistant:use',
     'remediation:read',
+    'threat_incidents:read',
   ],
   read_only_user: [
     'organization:read',

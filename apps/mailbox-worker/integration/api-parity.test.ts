@@ -476,6 +476,82 @@ describe('detect evaluation of journal copies and the policy lane (A1–A5)', ()
     expect(messageCopyDetectedV1.parse(detected!.payload).copies.counted).toBe(2);
   });
 
+  it('ESCALATE rule → the copy message opens one email_threat incident; a replay links nothing new (step ATP-4 A5)', async () => {
+    const pub = await publishPolicy(
+      fx,
+      org.id,
+      'escalate',
+      policyDoc('inbound', [
+        {
+          id: 'escalate-high',
+          priority: 10,
+          when: { field: 'atp.severity', op: 'gte', value: 'high' },
+          actions: [{ type: 'ESCALATE' }],
+        },
+      ]),
+    );
+    const incidentsOf = (messageId: bigint) =>
+      fx.prisma.securityIncident.findMany({
+        where: { organizationId: org.id, category: 'email_threat', subjectRefId: messageId },
+      });
+    const high: RiskShape = {
+      verdict: 'phishing',
+      level: 'high',
+      score: 620,
+      recommendedAction: 'quarantine',
+    };
+    const sent = await journal(main(), { to: [ALEX], risk: high });
+    const [row] = await detectRows(sent.message.id);
+    expect(row!.evaluationMode).toBe('detect');
+    expect(
+      (row!.actions as Array<{ type: string; status: string }>).map((a) => [a.type, a.status]),
+    ).toContainEqual(['ESCALATE', 'requested']);
+    const [incident, ...more] = await incidentsOf(sent.message.id);
+    expect(more).toEqual([]);
+    expect(incident).toMatchObject({
+      category: 'email_threat',
+      subjectType: 'message',
+      subjectPublicId: sent.message.publicId,
+      origin: 'policy',
+      severity: 'high',
+      status: 'open',
+      titleCode: 'atp.phishing',
+      detectorVersion: 'policy-escalate/1',
+    });
+    const events = await fx.prisma.securityIncidentEvent.findMany({
+      where: { incidentId: incident!.id },
+      orderBy: { id: 'asc' },
+    });
+    expect(events.map((e) => e.eventType)).toEqual(['created', 'atp.escalated']);
+    expect(events[1]!.details).toMatchObject({
+      policyId: pub.publicId,
+      ruleId: 'escalate-high',
+      evaluationSeq: 0,
+    });
+    const created = await outboxOf('security.incident.created.v1', incident!.id.toString());
+    expect(created).toHaveLength(1);
+    expect(JSON.stringify(created[0]!.payload)).not.toContain('@');
+
+    // A manual replay reuses the detect row: no second evaluation, incident or event.
+    await fx.prisma.messageIdempotency.deleteMany({
+      where: { consumer: COPIES_CONSUMER, eventId: sent.event.eventId },
+    });
+    expect(await comps.copies.handle(sent.event)).toBe('handled');
+    expect(await detectRows(sent.message.id)).toHaveLength(1);
+    expect(await incidentsOf(sent.message.id)).toHaveLength(1);
+    expect(
+      await fx.prisma.securityIncidentEvent.count({ where: { incidentId: incident!.id } }),
+    ).toBe(2);
+
+    // A clean copy under the same rule (ATP severity below high): no incident.
+    const clean = await journal(main(), { to: [BLAKE] });
+    expect(await incidentsOf(clean.message.id)).toEqual([]);
+    const [cleanRow] = await detectRows(clean.message.id);
+    expect(
+      (cleanRow!.actions as Array<{ type: string; status: string }>).map((a) => a.type),
+    ).not.toContain('ESCALATE');
+  });
+
   it('redelivery is a duplicate; a manual replay reuses the detect row (no second row, action or event)', async () => {
     await publishPolicy(
       fx,
@@ -915,6 +991,8 @@ describe('detect-only expiry (B7)', () => {
 
 describe('policy.errors_1h (A11)', () => {
   it('an error ratio above 50 % of the last hour fails the check', async () => {
+    // Only this test's counts: the earlier tests' evaluations of the hour are still unflushed.
+    await fx.redis.del(CounterStore.key(conn.apiConnectionId, hourOf(clock.now())));
     await fx.prisma.apiModeCounter.upsert({
       where: {
         apiConnectionId_hour: { apiConnectionId: conn.apiConnectionId, hour: hourOf(clock.now()) },

@@ -4166,13 +4166,13 @@ export interface paths {
     };
     /**
      * List security incidents
-     * @description Incidents of every category you may read (or `category`, a comma list), newest first (`-detectedAt`) or by severity (`-severity`). Filters `status` and `severity` (lists), `assignee` (`me`, `unassigned` or a user id), `subjectType`, `subjectId`, `origin`, `detectedFrom`/`detectedTo`. Items carry the category and the subject with a display string (ATO: the account address, user display name or connector name). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
+     * @description Incidents of every category you may read (or `category`, a comma list), newest first (`-detectedAt`) or by severity (`-severity`). Filters `status` and `severity` (lists), `assignee` (`me`, `unassigned` or a user id), `subjectType`, `subjectId`, `origin`, `detectedFrom`/`detectedTo`. Items carry the category and the subject with a display string (ATO: the account address, user display name or connector name; `email_threat`: `Message received <ISO time>`, never a subject line or an address). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
      */
     get: operations['IncidentsController_list_v1'];
     put?: never;
     /**
      * Open a manual security incident
-     * @description Opens an incident of `category` for `subject` (ATO: `{ type: "ato_account", id: <account public id> }`), e.g. after a user report, with an optional `severity` (default `medium`) and a reason (10-4000 characters, the opening timeline note). One active incident per subject and category (`409 incident_active` with `incidentId`); an unknown subject is `404 incident_subject_not_found`; an unknown category or subject type is `422 incident_category_unsupported`. Audited `security_incident.created`. Users and API keys. Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.
+     * @description Opens an incident of `category` for `subject` (ATO: `{ type: "ato_account", id: <account public id> }`; `email_threat`: `{ type: "message", id: <message public id> }`, the message is linked to the incident), e.g. after a user report, with an optional `severity` (default `medium`) and a reason (10-4000 characters, the opening timeline note). One active incident per subject and category (`409 incident_active` with `incidentId`); an unknown subject is `404 incident_subject_not_found`; an unknown category or subject type is `422 incident_category_unsupported`. Audited `security_incident.created`. Users and API keys. Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.
      */
     post: operations['IncidentsController_create_v1'];
     delete?: never;
@@ -4190,7 +4190,7 @@ export interface paths {
     };
     /**
      * Get a security incident
-     * @description The incident: category, subject, origin, status, severity, reason codes, times, assignment, resolution, evidence counts, `rowVersion` (for PATCH), whether you may manage it and the transitions you may request now, and the category detail (ATO: the account, scores at open, peak and current, the detection reason rendered and structured, related IPs, geography, devices, counts, recommendations with availability, a responses summary). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
+     * @description The incident: category, subject, origin, status, severity, reason codes, times, assignment, resolution, evidence counts, `rowVersion` (for PATCH), whether you may manage it and the transitions you may request now, and the category detail (ATO: the account, scores at open, peak and current, the detection reason rendered and structured, related IPs, geography, devices, counts, recommendations with availability, a responses summary; `email_threat`: `messageId`, the ATP view `atp { score 0-100, severity, confidence }`, the message metadata (received time, direction, final verdict and action, risk score, ATP severity) and the risk summary with at most 10 contributions and their confidence, never message content). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
      */
     get: operations['IncidentsController_get_v1'];
     put?: never;
@@ -4200,7 +4200,7 @@ export interface paths {
     head?: never;
     /**
      * Update a security incident
-     * @description Compare-and-set on `expectedRowVersion` (`409 incident_conflict` with `currentRowVersion`), then in one transaction: `severity`, `assigneeId` (an active user of your organization, `null` to unassign; `422 incident_assignee_invalid`), `status` (allowed transitions only: `open → investigating | confirmed | false_positive | resolved`, `investigating → confirmed | false_positive | resolved`, `confirmed → mitigated | resolved`, `mitigated → resolved | confirmed`; `false_positive` and `resolved` are terminal and need `resolution { code, note }`, `confirmed` needs a `note`; else `422 incident_transition_invalid` with `reason`), `note`. `categoryFeedback` is validated by the category (ATO with `false_positive`: `{ trustedContexts[], dismissSignals }` dismisses the incident’s signals, adds the trusted contexts and rescores the account; `422 incident_feedback_invalid`). A closed incident never re-opens (`409 incident_closed` for assignment and severity). Audited. Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.
+     * @description Compare-and-set on `expectedRowVersion` (`409 incident_conflict` with `currentRowVersion`), then in one transaction: `severity`, `assigneeId` (an active user of your organization, `null` to unassign; `422 incident_assignee_invalid`), `status` (allowed transitions only: `open → investigating | confirmed | false_positive | resolved`, `investigating → confirmed | false_positive | resolved`, `confirmed → mitigated | resolved`, `mitigated → resolved | confirmed`; `false_positive` and `resolved` are terminal and need `resolution { code, note }`, `confirmed` needs a `note`; else `422 incident_transition_invalid` with `reason`), `note`. `categoryFeedback` is validated by the category (ATO with `false_positive`: `{ trustedContexts[], dismissSignals }` dismisses the incident’s signals, adds the trusted contexts and rescores the account; `422 incident_feedback_invalid`). A closed incident never re-opens (`409 incident_closed` for assignment and severity). Audited. Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.
      */
     patch: operations['IncidentsController_update_v1'];
     trace?: never;
@@ -4214,7 +4214,7 @@ export interface paths {
     };
     /**
      * List the messages linked to a security incident
-     * @description Linked messages newest first (at most 500 are linked): public id, received time, direction, final verdict and action, risk score and level, recipient count, number of external recipient domains and finding codes. **No subject, no recipient address.** Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
+     * @description Linked messages newest first (at most 500 are linked): public id, received time, direction, final verdict and action, risk score and level, recipient count, number of external recipient domains and finding codes. **No subject, no recipient address.** Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
      */
     get: operations['IncidentsController_messages_v1'];
     put?: never;
@@ -4236,7 +4236,7 @@ export interface paths {
     put?: never;
     /**
      * Add an investigation note to a security incident
-     * @description A free note (1-4000 characters; never message content) on the timeline. Audited `security_incident.note_added` (the length only). Needs the incident category’s manage permission (account takeover: `ato:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.
+     * @description A free note (1-4000 characters; never message content) on the timeline. Audited `security_incident.note_added` (the length only). Needs the incident category’s manage permission (account takeover: `ato:manage`; `email_threat`: `threat_incidents:manage`; else `404 incident_not_found`) and the category enabled (ATO: else `403 ato_not_enabled`). Requires the Idempotency-Key header (transactional); rate class `sensitive`.
      */
     post: operations['IncidentsController_addNote_v1'];
     delete?: never;
@@ -4254,7 +4254,7 @@ export interface paths {
     };
     /**
      * Export the report of a security incident
-     * @description `security-incident-report/1` (JSON; the portal renders a print view): summary, timeline, notes, resolution, evidence counts, related messages (sender masked per ADR-0062; never a subject or a recipient) and the category sections (ATO: detection reason and explanation, signals, related IPs, geography and devices, responses). The timeline, messages, signals and responses are bounded by API_ATO_REPORT_MAX_ITEMS (default 500; `truncated`). Audited `security_incident.report_exported` (and a `report_exported` timeline entry). Rate class `expensive`. Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
+     * @description `security-incident-report/1` (JSON; the portal renders a print view): summary, timeline, notes, resolution, evidence counts, related messages (sender masked per ADR-0062; never a subject or a recipient) and the category sections (ATO: detection reason and explanation, signals, related IPs, geography and devices, responses; `email_threat`: `atp.message` and `atp.risk`, and no sender in `messages`). The timeline, messages, signals and responses are bounded by API_ATO_REPORT_MAX_ITEMS (default 500; `truncated`). Audited `security_incident.report_exported` (and a `report_exported` timeline entry). Rate class `expensive`. Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
      */
     get: operations['IncidentsController_report_v1'];
     put?: never;
@@ -4274,7 +4274,7 @@ export interface paths {
     };
     /**
      * List the timeline of a security incident
-     * @description Timeline entries oldest first: creation, evidence, severity, status, assignment, notes, escalation, report exports and category events (ATO: responses, overrides, feedback), each with its actor (public id). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
+     * @description Timeline entries oldest first: creation, evidence, severity, status, assignment, notes, escalation, report exports and category events (ATO: responses, overrides, feedback), each with its actor (public id). Incidents of a category are visible only with that category’s read permission (account takeover: `ato:read`; advanced threat protection `email_threat`: `threat_incidents:read`) and while the category is enabled for your organization (ATO: plan feature `ato_detection`; `email_threat` is always on); any other incident answers `404 incident_not_found`, exactly like an unknown id or another organization’s.
      */
     get: operations['IncidentsController_timeline_v1'];
     put?: never;
@@ -7163,6 +7163,26 @@ export interface paths {
      * @description Removes a manual, unsubscribe, hard-bounce or complaint entry of your organization, so outbound mail to the address is delivered again from the next attempt on. Requires the Idempotency-Key header: repeating the request with the same key answers `204` again (`Idempotency-Replayed: true`); a new key for a removed entry is `404`. Audited (`recipient_suppression.deleted` with the former reason and source, the address only as SHA-256). Rate class `sensitive`.
      */
     delete: operations['RecipientSuppressionsController_delete_v1'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/atp': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Advanced threat protection report
+     * @description Step ATP-4: messages by ATP severity (recorded at policy evaluation under your risk profile bands; `unscored` = none recorded, e.g. messages before ATP-4), messages with the final verdict `bec`, messages with malicious URL results and the number of those results, sandbox submissions by status and verdict, decoded QR symbols and those whose URL was judged a threat, `email_threat` security incidents (active now by severity, detected in the window) and `campaigns` (not available until step ATP-5). Same window as the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole hours). Counts only: never a subject, address, URL or file name. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.
+     */
+    get: operations['ReportsController_atp_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -69103,7 +69123,7 @@ export interface operations {
       query?: {
         /** @description `me`, `unassigned` or a user public id */
         assignee?: string;
-        /** @description Categories (comma list), e.g. `account_takeover` */
+        /** @description Categories (comma list): `account_takeover`, `email_threat` */
         category?: string;
         /** @description `nextCursor` of the previous page */
         cursor?: string;
@@ -69113,7 +69133,7 @@ export interface operations {
         detectedTo?: string;
         /** @description Page size, 1-100 (default 25) */
         limit?: string;
-        /** @description `detection` or `manual` */
+        /** @description `detection`, `manual` or `policy` (a policy `ESCALATE` action) */
         origin?: string;
         /** @description Severities (comma list) */
         severity?: string;
@@ -69123,7 +69143,7 @@ export interface operations {
         status?: string;
         /** @description Subject public id */
         subjectId?: string;
-        /** @description Subject type, e.g. `ato_account` */
+        /** @description Subject type: `ato_account` or `message` */
         subjectType?: string;
       };
       header?: never;
@@ -69160,7 +69180,7 @@ export interface operations {
               /** Format: date-time */
               lastEvidenceAt: string | null;
               /** @enum {string} */
-              origin: 'detection' | 'manual';
+              origin: 'detection' | 'manual' | 'policy';
               reasonCodes: string[];
               /** @enum {string|null} */
               resolutionCode:
@@ -69397,7 +69417,7 @@ export interface operations {
             /** Format: date-time */
             mitigatedAt: string | null;
             /** @enum {string} */
-            origin: 'detection' | 'manual';
+            origin: 'detection' | 'manual' | 'policy';
             reasonCodes: string[];
             resolution: {
               /** @enum {string|null} */
@@ -69695,7 +69715,7 @@ export interface operations {
             /** Format: date-time */
             mitigatedAt: string | null;
             /** @enum {string} */
-            origin: 'detection' | 'manual';
+            origin: 'detection' | 'manual' | 'policy';
             reasonCodes: string[];
             resolution: {
               /** @enum {string|null} */
@@ -69969,7 +69989,7 @@ export interface operations {
             /** Format: date-time */
             mitigatedAt: string | null;
             /** @enum {string} */
-            origin: 'detection' | 'manual';
+            origin: 'detection' | 'manual' | 'policy';
             reasonCodes: string[];
             resolution: {
               /** @enum {string|null} */
@@ -74644,6 +74664,8 @@ export interface operations {
       query?: {
         /** @description Final action(s), comma list of at most 5 */
         action?: string;
+        /** @description ATP severity (step ATP-4): `low`, `medium`, `high`, `critical`; comma list. Matches the severity stored at policy evaluation (`atp_severity`); messages evaluated before ATP-4 have none and never match. A residual filter (never drives the search; bounded by the scan budget) */
+        atpSeverity?: string;
         /** @description `nextCursor` of the previous page (signed, bound to the filters, sort and caller) */
         cursor?: string;
         /** @description One delivery status: at least one delivery of the message (any recipient, any delivery sequence) is currently in it. Requires `delivery:read` */
@@ -74717,6 +74739,16 @@ export interface operations {
         content: {
           'application/json': {
             data: {
+              /** @description Step ATP-4: the ATP view of the risk score; null without a risk score */
+              atp: {
+                /** @description `floor(riskScore / 10)`, 0-100 */
+                score: number;
+                /**
+                 * @description Severity under your risk profile bands; null for messages before step ATP-4
+                 * @enum {string|null}
+                 */
+                severity: 'low' | 'medium' | 'high' | 'critical' | null;
+              } | null;
               attachmentCount: number;
               /** @enum {string} */
               direction: 'inbound' | 'outbound' | 'internal';
@@ -74986,6 +75018,16 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description Step ATP-4: the ATP view of the risk score; null without a risk score */
+            atp: {
+              /** @description `floor(riskScore / 10)`, 0-100 */
+              score: number;
+              /**
+               * @description Severity under your risk profile bands; null for messages before step ATP-4
+               * @enum {string|null}
+               */
+              severity: 'low' | 'medium' | 'high' | 'critical' | null;
+            } | null;
             attachmentCount: number;
             clientHelo: string | null;
             clientIp: string | null;
@@ -76885,7 +76927,8 @@ export interface operations {
                   | 'REQUIRE_APPROVAL'
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
-                  | 'ALERT';
+                  | 'ALERT'
+                  | 'ESCALATE';
               }[];
               actionStatuses: ('enforced' | 'requested' | 'recorded' | 'not_applicable')[];
               /** @description Step 8.4 (D23): the ATO facts block the evaluation used (`ato-policy-facts/1`: accountKnown, riskScore 0–100, riskLevel, incidentSeverity, incidentStatus); null when the evaluation had none (inbound mail, no authenticated sender, ATO not enabled) (always present since step 8.4; optional for older clients) */
@@ -77056,6 +77099,7 @@ export interface operations {
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
                   | 'ALERT'
+                  | 'ESCALATE'
                 )[];
                 /** @enum {string|null} */
                 disposition: 'allow' | 'require_approval' | 'quarantine' | 'reject' | null;
@@ -77151,6 +77195,7 @@ export interface operations {
                   | 'attachment.sha256'
                   | 'attachment.verdict'
                   | 'attachment.reason_codes'
+                  | 'attachment.static_codes'
                   | 'attachment.is_archive'
                   | 'attachment.encrypted'
                   | 'attachment.type_mismatch'
@@ -77172,6 +77217,14 @@ export interface operations {
                   | 'risk.reason_codes'
                   | 'risk.status'
                   | 'risk.sandbox_outcome'
+                  | 'atp.score'
+                  | 'atp.severity'
+                  | 'qr.present'
+                  | 'qr.url_threat'
+                  | 'qr.decode_incomplete'
+                  | 'ti.match'
+                  | 'ti.sender_match'
+                  | 'ti.tenant_indicator'
                   | 'dlp.present'
                   | 'dlp.action'
                   | 'dlp.verdict'
@@ -79282,7 +79335,12 @@ export interface operations {
                       | 'bec.ai.flagged'
                       | 'bec.ai.corroborated'
                       | 'bec.ai.disagrees'
-                      | 'bec.ai.unavailable';
+                      | 'bec.ai.unavailable'
+                      | 'bec.sender.ti_malicious'
+                      | 'bec.sender.ti_suspicious'
+                      | 'bec.sender.ti_low_confidence'
+                      | 'bec.sender.ti_unavailable'
+                      | 'bec.sender.ti_tenant_indicator';
                     /** @description Structured evidence: header, parsed address/display name/domain, profile (public id), lookalike, authentication, lexicon ids and span offsets (never text), URL seqs, history buckets, trusted sender / suppression ids */
                     evidence: {
                       address?: string;
@@ -80591,7 +80649,8 @@ export interface operations {
                     | 'REQUIRE_APPROVAL'
                     | 'URL_REWRITE'
                     | 'ARCHIVE'
-                    | 'ALERT';
+                    | 'ALERT'
+                    | 'ESCALATE';
                 }[];
                 actionStatuses: ('enforced' | 'requested' | 'recorded' | 'not_applicable')[];
                 clamps: {
@@ -80750,6 +80809,7 @@ export interface operations {
                     | 'URL_REWRITE'
                     | 'ARCHIVE'
                     | 'ALERT'
+                    | 'ESCALATE'
                   )[];
                   /** @enum {string|null} */
                   disposition: 'allow' | 'require_approval' | 'quarantine' | 'reject' | null;
@@ -80846,6 +80906,7 @@ export interface operations {
                     | 'attachment.sha256'
                     | 'attachment.verdict'
                     | 'attachment.reason_codes'
+                    | 'attachment.static_codes'
                     | 'attachment.is_archive'
                     | 'attachment.encrypted'
                     | 'attachment.type_mismatch'
@@ -80867,6 +80928,14 @@ export interface operations {
                     | 'risk.reason_codes'
                     | 'risk.status'
                     | 'risk.sandbox_outcome'
+                    | 'atp.score'
+                    | 'atp.severity'
+                    | 'qr.present'
+                    | 'qr.url_threat'
+                    | 'qr.decode_incomplete'
+                    | 'ti.match'
+                    | 'ti.sender_match'
+                    | 'ti.tenant_indicator'
                     | 'dlp.present'
                     | 'dlp.action'
                     | 'dlp.verdict'
@@ -80939,11 +81008,20 @@ export interface operations {
               } | null;
               reasonCodes: string[];
               requiredEngines: string[];
-              /** @description Stored risk scores of the round (step 5.1), revisions ascending (0 = the round, 1 = with the late sandbox result); [] while running or for rounds scored before 5.1. A recommendation: 5.1 does not enforce it (policy, step 5.2, decides). The default weights and thresholds are not validated detection accuracy. */
+              /** @description Stored risk scores of the round (step 5.1), revisions ascending (0 = the round, 1 = with the late sandbox result); [] while running or for rounds scored before 5.1. A recommendation: 5.1 does not enforce it (policy, step 5.2, decides). The default weights and thresholds are not validated detection accuracy. Step ATP-4: each view carries the derived `atp { score 0-100, severity, confidence }` (ADR-0115); rows of `risk-signals/2` give each contribution a `confidence` (`high`, `medium`, `low`), `risk-signals/1` rows have none and `atp.confidence` null. */
               risk: {
+                atp: {
+                  /** @enum {string|null} */
+                  confidence: 'low' | 'medium' | 'high' | null;
+                  score: number;
+                  /** @enum {string} */
+                  severity: 'low' | 'medium' | 'high' | 'critical';
+                };
                 contributions: {
                   applied: number;
                   codes: string[];
+                  /** @enum {string} */
+                  confidence?: 'low' | 'medium' | 'high';
                   /** @enum {string} */
                   group:
                     | 'auth_dmarc'
@@ -80990,8 +81068,10 @@ export interface operations {
                     | 'domain_feed_suspicious'
                     | 'domain_listed'
                     | 'domain_new'
+                    | 'sender_ti_suspicious'
                     | 'url_known_phishing'
                     | 'url_known_malware'
+                    | 'sender_ti_malicious'
                     | 'url_tenant_blocked'
                     | 'url_unsafe_scheme'
                     | 'lookalike_sender_tenant'
@@ -81011,6 +81091,7 @@ export interface operations {
                     | 'url_suspicious_tld'
                     | 'url_heuristics_combined'
                     | 'url_executable_path'
+                    | 'qr_url_present'
                     | 'phish_link_mismatch_auth'
                     | 'phish_link_mismatch'
                     | 'phish_brand_display_name'
@@ -81341,7 +81422,7 @@ export interface operations {
                   /** @enum {string} */
                   scorer: 'risk-score/1';
                   /** @enum {string} */
-                  signalMap: 'risk-signals/1';
+                  signalMap: 'risk-signals/1' | 'risk-signals/2';
                 };
               }[];
               /** @description Lifecycle round the scan belongs to (0 = initial) */
@@ -81584,6 +81665,11 @@ export interface operations {
             | 'bec.ai.corroborated'
             | 'bec.ai.disagrees'
             | 'bec.ai.unavailable'
+            | 'bec.sender.ti_malicious'
+            | 'bec.sender.ti_suspicious'
+            | 'bec.sender.ti_low_confidence'
+            | 'bec.sender.ti_unavailable'
+            | 'bec.sender.ti_tenant_indicator'
           )[];
           /** @description False positives only: suppress these codes for this sender for a bounded time */
           suppress?: {
@@ -82392,7 +82478,8 @@ export interface operations {
                   | 'REQUIRE_APPROVAL'
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
-                  | 'ALERT';
+                  | 'ALERT'
+                  | 'ESCALATE';
               }[];
               clamps: {
                 /** @enum {string} */
@@ -82532,6 +82619,7 @@ export interface operations {
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
                   | 'ALERT'
+                  | 'ESCALATE'
                 )[];
                 /** @enum {string|null} */
                 disposition: 'allow' | 'require_approval' | 'quarantine' | 'reject' | null;
@@ -82615,6 +82703,7 @@ export interface operations {
                   | 'attachment.sha256'
                   | 'attachment.verdict'
                   | 'attachment.reason_codes'
+                  | 'attachment.static_codes'
                   | 'attachment.is_archive'
                   | 'attachment.encrypted'
                   | 'attachment.type_mismatch'
@@ -82636,6 +82725,14 @@ export interface operations {
                   | 'risk.reason_codes'
                   | 'risk.status'
                   | 'risk.sandbox_outcome'
+                  | 'atp.score'
+                  | 'atp.severity'
+                  | 'qr.present'
+                  | 'qr.url_threat'
+                  | 'qr.decode_incomplete'
+                  | 'ti.match'
+                  | 'ti.sender_match'
+                  | 'ti.tenant_indicator'
                   | 'dlp.present'
                   | 'dlp.action'
                   | 'dlp.verdict'
@@ -82725,7 +82822,8 @@ export interface operations {
                   | 'REQUIRE_APPROVAL'
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
-                  | 'ALERT';
+                  | 'ALERT'
+                  | 'ESCALATE';
               }[];
               actionStatuses: ('enforced' | 'requested' | 'recorded' | 'not_applicable')[];
               /** @description Step 8.4 (D23): the ATO facts block the evaluation used (`ato-policy-facts/1`: accountKnown, riskScore 0–100, riskLevel, incidentSeverity, incidentStatus); null when the evaluation had none (inbound mail, no authenticated sender, ATO not enabled) (always present since step 8.4; optional for older clients) */
@@ -82896,6 +82994,7 @@ export interface operations {
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
                   | 'ALERT'
+                  | 'ESCALATE'
                 )[];
                 /** @enum {string|null} */
                 disposition: 'allow' | 'require_approval' | 'quarantine' | 'reject' | null;
@@ -82991,6 +83090,7 @@ export interface operations {
                   | 'attachment.sha256'
                   | 'attachment.verdict'
                   | 'attachment.reason_codes'
+                  | 'attachment.static_codes'
                   | 'attachment.is_archive'
                   | 'attachment.encrypted'
                   | 'attachment.type_mismatch'
@@ -83012,6 +83112,14 @@ export interface operations {
                   | 'risk.reason_codes'
                   | 'risk.status'
                   | 'risk.sandbox_outcome'
+                  | 'atp.score'
+                  | 'atp.severity'
+                  | 'qr.present'
+                  | 'qr.url_threat'
+                  | 'qr.decode_incomplete'
+                  | 'ti.match'
+                  | 'ti.sender_match'
+                  | 'ti.tenant_indicator'
                   | 'dlp.present'
                   | 'dlp.action'
                   | 'dlp.verdict'
@@ -83434,6 +83542,8 @@ export interface operations {
                 applied: number;
                 codes: string[];
                 /** @enum {string} */
+                confidence?: 'low' | 'medium' | 'high';
+                /** @enum {string} */
                 group:
                   | 'auth_dmarc'
                   | 'auth_other'
@@ -83479,8 +83589,10 @@ export interface operations {
                   | 'domain_feed_suspicious'
                   | 'domain_listed'
                   | 'domain_new'
+                  | 'sender_ti_suspicious'
                   | 'url_known_phishing'
                   | 'url_known_malware'
+                  | 'sender_ti_malicious'
                   | 'url_tenant_blocked'
                   | 'url_unsafe_scheme'
                   | 'lookalike_sender_tenant'
@@ -83500,6 +83612,7 @@ export interface operations {
                   | 'url_suspicious_tld'
                   | 'url_heuristics_combined'
                   | 'url_executable_path'
+                  | 'qr_url_present'
                   | 'phish_link_mismatch_auth'
                   | 'phish_link_mismatch'
                   | 'phish_brand_display_name'
@@ -83828,7 +83941,7 @@ export interface operations {
                 /** @enum {string} */
                 scorer: 'risk-score/1';
                 /** @enum {string} */
-                signalMap: 'risk-signals/1';
+                signalMap: 'risk-signals/1' | 'risk-signals/2';
               };
             };
             /** @description The stored score of that revision; null when none is stored (yet) */
@@ -84717,6 +84830,7 @@ export interface operations {
               | 'ato_digest'
               | 'ato_provider_health'
               | 'dlp_detected'
+              | 'security_incident'
             )[];
             optOut: (
               | 'threat_detected'
@@ -84731,6 +84845,7 @@ export interface operations {
               | 'ato_digest'
               | 'ato_provider_health'
               | 'dlp_detected'
+              | 'security_incident'
             )[];
             quarantineDigestOptOut: boolean;
             /** @description Whether the organization allows opting out of the quarantine digest */
@@ -84855,6 +84970,7 @@ export interface operations {
             | 'ato_digest'
             | 'ato_provider_health'
             | 'dlp_detected'
+            | 'security_incident'
           )[];
           /** @description Opt out of the quarantine digest (the same setting as `/quarantine/me/preferences`); opting out needs the organization’s `digest.allowOptOut` */
           quarantineDigestOptOut: boolean;
@@ -84889,6 +85005,7 @@ export interface operations {
               | 'ato_digest'
               | 'ato_provider_health'
               | 'dlp_detected'
+              | 'security_incident'
             )[];
             optOut: (
               | 'threat_detected'
@@ -84903,6 +85020,7 @@ export interface operations {
               | 'ato_digest'
               | 'ato_provider_health'
               | 'dlp_detected'
+              | 'security_incident'
             )[];
             quarantineDigestOptOut: boolean;
             /** @description Whether the organization allows opting out of the quarantine digest */
@@ -101345,7 +101463,8 @@ export interface operations {
                 | 'REQUIRE_APPROVAL'
                 | 'URL_REWRITE'
                 | 'ARCHIVE'
-                | 'ALERT';
+                | 'ALERT'
+                | 'ESCALATE';
             }[];
             actions: (
               | 'ALLOW'
@@ -101357,6 +101476,7 @@ export interface operations {
               | 'URL_REWRITE'
               | 'ARCHIVE'
               | 'ALERT'
+              | 'ESCALATE'
             )[];
             /** @description Placement rules (P6, P9.8): the quantifier of a list condition without one; the only quantifier exceptions accept; whether exceptions may negate; dispositions whose `when` is relaxing (plus any `override: true` rule); dispositions that hold mail */
             contextRules: {
@@ -101383,6 +101503,7 @@ export interface operations {
                 | 'attachments'
                 | 'urls'
                 | 'risk'
+                | 'threat_protection'
                 | 'dlp'
                 | 'bec'
                 | 'account_takeover'
@@ -101416,6 +101537,7 @@ export interface operations {
                 | 'attachments'
                 | 'urls'
                 | 'risk'
+                | 'threat_protection'
                 | 'dlp'
                 | 'bec'
                 | 'account_takeover'
@@ -101480,7 +101602,9 @@ export interface operations {
               [key: string]: number;
             };
             messageDirections: ('inbound' | 'outbound' | 'internal')[];
-            nonTerminalActions: ('TAG' | 'WARN' | 'URL_REWRITE' | 'ARCHIVE' | 'ALERT')[];
+            nonTerminalActions: (
+              'TAG' | 'WARN' | 'URL_REWRITE' | 'ARCHIVE' | 'ALERT' | 'ESCALATE'
+            )[];
             /** @description One per operator */
             operatorDefinitions: {
               allowedInException: boolean;
@@ -101772,6 +101896,7 @@ export interface operations {
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
                   | 'ALERT'
+                  | 'ESCALATE'
                 )[];
                 /** @enum {string} */
                 disposition: 'allow' | 'require_approval' | 'quarantine' | 'reject';
@@ -102096,7 +102221,8 @@ export interface operations {
                   | 'REQUIRE_APPROVAL'
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
-                  | 'ALERT';
+                  | 'ALERT'
+                  | 'ESCALATE';
               }[];
               /** @description Step 8.4 (D23): the ATO facts block the evaluation used (`ato-policy-facts/1`: accountKnown, riskScore 0–100, riskLevel, incidentSeverity, incidentStatus); null when the evaluation had none (inbound mail, no authenticated sender, ATO not enabled) (always present since step 8.4; optional for older clients) */
               atoFacts?: {
@@ -102646,7 +102772,8 @@ export interface operations {
                   | 'REQUIRE_APPROVAL'
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
-                  | 'ALERT';
+                  | 'ALERT'
+                  | 'ESCALATE';
               }[];
               clamps: {
                 /** @enum {string} */
@@ -102786,6 +102913,7 @@ export interface operations {
                   | 'URL_REWRITE'
                   | 'ARCHIVE'
                   | 'ALERT'
+                  | 'ESCALATE'
                 )[];
                 /** @enum {string|null} */
                 disposition: 'allow' | 'require_approval' | 'quarantine' | 'reject' | null;
@@ -102869,6 +102997,7 @@ export interface operations {
                   | 'attachment.sha256'
                   | 'attachment.verdict'
                   | 'attachment.reason_codes'
+                  | 'attachment.static_codes'
                   | 'attachment.is_archive'
                   | 'attachment.encrypted'
                   | 'attachment.type_mismatch'
@@ -102890,6 +103019,14 @@ export interface operations {
                   | 'risk.reason_codes'
                   | 'risk.status'
                   | 'risk.sandbox_outcome'
+                  | 'atp.score'
+                  | 'atp.severity'
+                  | 'qr.present'
+                  | 'qr.url_threat'
+                  | 'qr.decode_incomplete'
+                  | 'ti.match'
+                  | 'ti.sender_match'
+                  | 'ti.tenant_indicator'
                   | 'dlp.present'
                   | 'dlp.action'
                   | 'dlp.verdict'
@@ -117608,6 +117745,286 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  ReportsController_atp_v1: {
+    parameters: {
+      query?: {
+        from?: string;
+        to?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "from": "2026-11-05T09:00:00.000Z",
+           *       "to": "2026-11-12T10:00:00.000Z",
+           *       "generatedAt": "2026-11-12T09:30:00.000Z",
+           *       "severity": {
+           *         "total": 12480,
+           *         "low": 11890,
+           *         "medium": 310,
+           *         "high": 92,
+           *         "critical": 18,
+           *         "unscored": 170
+           *       },
+           *       "bec": {
+           *         "messages": 7
+           *       },
+           *       "maliciousUrls": {
+           *         "messages": 21,
+           *         "results": 26
+           *       },
+           *       "sandbox": {
+           *         "submissions": 64,
+           *         "statuses": {
+           *           "pending": 1,
+           *           "submitted": 2,
+           *           "completed": 58,
+           *           "failed": 1,
+           *           "expired": 0,
+           *           "skipped": 2
+           *         },
+           *         "verdicts": {
+           *           "clean": 49,
+           *           "suspicious": 5,
+           *           "malicious": 3,
+           *           "unknown": 1,
+           *           "error": 0,
+           *           "timeout": 0,
+           *           "none": 6
+           *         }
+           *       },
+           *       "qr": {
+           *         "decoded": 40,
+           *         "threats": 4
+           *       },
+           *       "incidents": {
+           *         "active": {
+           *           "total": 5,
+           *           "low": 0,
+           *           "medium": 1,
+           *           "high": 3,
+           *           "critical": 1
+           *         },
+           *         "openedInWindow": 9
+           *       },
+           *       "campaigns": {
+           *         "available": false,
+           *         "availableFrom": "ATP-5"
+           *       }
+           *     }
+           */
+          'application/json': {
+            /** @description Business email compromise */
+            bec: {
+              /** @description Messages with the final verdict `bec` */
+              messages: number;
+            };
+            /** @description Campaign correlation is not available yet (step ATP-5) */
+            campaigns: {
+              /** @enum {boolean} */
+              available: false;
+              /** @enum {string} */
+              availableFrom: 'ATP-5';
+            };
+            /**
+             * Format: date-time
+             * @description Aligned inclusive start (UTC)
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description When the report was computed (served from the cache until it expires)
+             */
+            generatedAt: string;
+            /** @description Advanced threat protection security incidents (category `email_threat`) */
+            incidents: {
+              /** @description Active (open, investigating, confirmed, mitigated) `email_threat` incidents now */
+              active: {
+                critical: number;
+                high: number;
+                low: number;
+                medium: number;
+                total: number;
+              };
+              /** @description `email_threat` incidents detected in the window */
+              openedInWindow: number;
+            };
+            /** @description URL analysis results with the verdict `malicious` */
+            maliciousUrls: {
+              /** @description Messages with at least one malicious URL result */
+              messages: number;
+              /** @description Malicious URL results (one per URL and scan round) */
+              results: number;
+            };
+            /** @description QR-code analysis (`qr_code_findings`) */
+            qr: {
+              /** @description QR symbols decoded from images */
+              decoded: number;
+              /** @description Decoded symbols whose URL was judged suspicious or malicious in the same scan round */
+              threats: number;
+            };
+            /** @description Sandbox (detonation) submissions of your organization by outcome */
+            sandbox: {
+              statuses: {
+                completed: number;
+                expired: number;
+                failed: number;
+                pending: number;
+                skipped: number;
+                submitted: number;
+              };
+              /** @description Attachment submissions of messages in the window */
+              submissions: number;
+              /** @description By sandbox verdict; `none` = no verdict (pending, failed, expired or skipped) */
+              verdicts: {
+                clean: number;
+                error: number;
+                malicious: number;
+                none: number;
+                suspicious: number;
+                timeout: number;
+                unknown: number;
+              };
+            };
+            /** @description Messages by ATP severity recorded at policy evaluation (`email_messages.atp_severity`, under the risk profile bands); `unscored` = none recorded (no risk score, not yet evaluated, or evaluated before step ATP-4) */
+            severity: {
+              critical: number;
+              high: number;
+              low: number;
+              medium: number;
+              /** @description Gateway messages received in the window */
+              total: number;
+              unscored: number;
+            };
+            /**
+             * Format: date-time
+             * @description Aligned exclusive end (UTC)
+             */
+            to: string;
+          };
+        };
+      };
+      /** @description Invalid query: unknown parameter, wrong type or range (`message` lists `"<path>: <issue>"`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable or the replica returned an inconsistent read (retry), or: report_timeout */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'service_unavailable' | 'inconsistent_read' | 'report_timeout';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
         };
       };
     };

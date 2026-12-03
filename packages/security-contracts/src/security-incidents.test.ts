@@ -19,11 +19,11 @@ import {
 } from './index';
 
 describe('security incident vocabulary (step 8.4 D24, §3.1)', () => {
-  it('starts with the ATO category, subject, links and origins (append-only lists)', () => {
-    expect([...SECURITY_INCIDENT_CATEGORIES]).toEqual(['account_takeover']);
-    expect([...SECURITY_INCIDENT_SUBJECT_TYPES]).toEqual(['ato_account']);
+  it('starts with the ATO values and appends the ATP-4 ones (append-only lists)', () => {
+    expect([...SECURITY_INCIDENT_CATEGORIES]).toEqual(['account_takeover', 'email_threat']);
+    expect([...SECURITY_INCIDENT_SUBJECT_TYPES]).toEqual(['ato_account', 'message']);
     expect([...SECURITY_INCIDENT_LINK_TYPES]).toEqual(['message', 'ato_signal', 'ato_auth_event']);
-    expect([...SECURITY_INCIDENT_ORIGINS]).toEqual(['detection', 'manual']);
+    expect([...SECURITY_INCIDENT_ORIGINS]).toEqual(['detection', 'manual', 'policy']);
   });
 
   it('has six states, four of them active', () => {

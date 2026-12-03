@@ -237,7 +237,7 @@ describe('notification.alert_requested.v1 API-3 kinds (C6, C13)', () => {
 
   it('appends api_mode_purge_approval and api_mode_report_received', () => {
     // Step API-4 appended two more kinds after these (api-mode-parity-events.test.ts).
-    expect(NOTIFICATION_ALERT_KIND_VALUES.slice(-4, -2)).toEqual([
+    expect(NOTIFICATION_ALERT_KIND_VALUES.slice(-5, -3)).toEqual([
       'api_mode_purge_approval',
       'api_mode_report_received',
     ]);

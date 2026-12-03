@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 import type {
   AttachmentResult,
+  BecSenderIntelEvidence,
   DlpAction,
   DlpActionSource,
   DlpCoverage,
@@ -379,6 +380,8 @@ export interface EngineDefinite {
     documents?: UrlDocumentsEvidence;
     downloads?: UrlDownloadsEvidence;
     html?: HtmlStructureEvidence;
+    /** Step ATP-4 A3: the bec engine's sender TI summary (`becSenderIntelEvidenceSchema`). */
+    senderIntel?: BecSenderIntelEvidence;
   };
   /**
    * Child rows (step 4.2 A12): inserted after the final row in the same transaction, only when

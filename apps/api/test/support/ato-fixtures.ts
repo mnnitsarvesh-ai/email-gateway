@@ -206,7 +206,7 @@ export class AtoWorld {
     over: Partial<SecurityIncident> = {},
   ): SecurityIncident {
     const now = new Date();
-    const row = {
+    const row: SecurityIncident = {
       id: this.id(),
       publicId: randomUUID(),
       organizationId,
@@ -242,7 +242,7 @@ export class AtoWorld {
       createdAt: now,
       updatedAt: now,
       ...over,
-    } as SecurityIncident;
+    };
     this.incidents.push(row);
     account.activeIncidentId = row.id;
     this.event(row, 'created', { type: 'system', id: null });

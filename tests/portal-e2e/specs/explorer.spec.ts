@@ -235,6 +235,22 @@ test('every filter returns exactly the seeded rows of a custom time window', asy
     'riskScore.gte=800',
   );
   await reset();
+  // Step ATP-4: the ATP severity recorded with the risk score (platform bands: critical ≥ 800,
+  // the same two messages as the 800–1000 band), as a filter in the URL and a column badge.
+  await expectListAfter(
+    page,
+    () => toggleMulti(page, 'ATP severity', 'Critical'),
+    2,
+    'atpSeverity=critical',
+  );
+  await expect(
+    page
+      .getByRole('table')
+      .first()
+      .getByRole('cell')
+      .filter({ hasText: /^Critical$/ }),
+  ).toHaveCount(2);
+  await reset();
   await page.getByLabel('Risk from').fill('500');
   await expectListAfter(page, () => page.getByLabel('Risk from').press('Enter'), 3, 'riskScore');
   await reset();

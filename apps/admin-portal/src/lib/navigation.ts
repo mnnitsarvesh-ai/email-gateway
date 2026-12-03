@@ -163,8 +163,9 @@ export const NAVIGATION: readonly NavSection[] = [
     label: 'Security',
     items: [
       {
-        // Step 8.4 D24: the generic, category-aware incident list (top-level; ATO is its first
-        // category, ATP categories join the same page later).
+        // Step 8.4 D24: the generic, category-aware incident list (top-level). The gate's
+        // `any` list holds every category's read permission (`ato:read`, ATP-4
+        // `threat_incidents:read`), so either category's readers see the entry.
         id: 'incidents',
         profiles: GATEWAY_ONLY,
         label: 'Incidents',
@@ -506,4 +507,5 @@ export const PLAN_STEPS: Readonly<Record<string, string>> = {
     'Step 8.5: Microsoft 365 / Google Workspace identity-provider adapters for account takeover (docs/plan/execution-plan.md)',
   '8.6':
     'Step 8.6: Journal-only intake and the Journaling / Archive split (docs/plan/execution-plan.md)',
+  'ATP-5': 'Step ATP-5: ATP cross-email campaign correlation (docs/plan/execution-plan.md)',
 };

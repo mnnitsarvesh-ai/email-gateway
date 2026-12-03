@@ -80,6 +80,7 @@ describe('policy vocabularies (step 5.2)', () => {
       'URL_REWRITE',
       'ARCHIVE',
       'ALERT',
+      'ESCALATE',
     ]);
     expect(MESSAGE_VERDICT_VALUES).toEqual([
       'clean',

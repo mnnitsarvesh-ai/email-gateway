@@ -235,8 +235,9 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // operations of step API-4 (docs/plan/steps/38-api-mode-parity-onboarding.md A10, B3, B6, B8):
     // 488; plus the 25 threat-intelligence operations of step ATP-1
     // (docs/plan/steps/39-atp-threat-intelligence.md §6.2): 513; plus the report PDF of step
-    // AI-7b (docs/plan/steps/41-assistant-report-pdf.md §4.2): 514, all under /api/v1.
-    expect(count).toBe(514);
+    // AI-7b (docs/plan/steps/41-assistant-report-pdf.md §4.2): 514; plus `GET /reports/atp` of
+    // step ATP-4 (docs/plan/steps/44-atp-score-response-incidents.md A8): 515, all under /api/v1.
+    expect(count).toBe(515);
   });
 
   it('gives every /api/v1 operation a tag', () => {

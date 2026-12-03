@@ -190,13 +190,14 @@ export const POLICY_DISPOSITION_VALUES = [
 ] as const;
 export const POLICY_TRIGGER_VALUES = ['scanned', 'scan_failed', 'parse_failed'] as const;
 export const POLICY_DECISION_SOURCE_VALUES = ['tenant_rule', 'platform_default', 'floor'] as const;
-/** The non-terminal action types of the DSL (P2), in canonical order. */
+/** The non-terminal action types of the DSL (P2), in canonical order (ATP-4 appended ESCALATE). */
 export const POLICY_NON_TERMINAL_ACTION_VALUES = [
   'TAG',
   'WARN',
   'URL_REWRITE',
   'ARCHIVE',
   'ALERT',
+  'ESCALATE',
 ] as const;
 /** A rule id of a `policy-dsl/1` definition (P2). */
 export const POLICY_RULE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
@@ -295,7 +296,9 @@ export const policyDecidedV1 = z
     /** Max risk score (0–1000) over the round's revisions; null without a risk row. */
     riskScore: z.number().int().min(0).max(1000).nullable(),
     /** Non-terminal actions applied or requested for the round (TAG, WARN, …), unique. */
-    nonTerminalActions: z.array(z.enum(POLICY_NON_TERMINAL_ACTION_VALUES)).max(5),
+    nonTerminalActions: z
+      .array(z.enum(POLICY_NON_TERMINAL_ACTION_VALUES))
+      .max(POLICY_NON_TERMINAL_ACTION_VALUES.length),
     decisive: policyDecisive,
     overrideApplied: z.boolean(),
     /** `policy_settings.generation` read in the evaluation transaction (0 = no settings row). */
@@ -2119,6 +2122,9 @@ export const NOTIFICATION_ALERT_KIND_VALUES = [
   // Step API-4 B7 (ADR-0107): a remediation policy's detect-only period ended (mailbox-worker
   // health leader; once per period through `detect_only_notified_at`).
   'api_mode_detect_only_ended',
+  // Step ATP-4 A9 (ADR-0116): a security incident of a category other than account takeover was
+  // opened (webhook-worker fanout of `security.incident.created.v1`).
+  'security_incident',
 ] as const;
 /** Public event severities (step 6.2 §5). */
 export const NOTIFICATION_ALERT_SEVERITY_VALUES = ['info', 'low', 'medium', 'high'] as const;
@@ -2137,6 +2143,7 @@ const NOTIFICATION_ALERT_REQUIRED_REFS: Readonly<
   api_mode_report_received: [],
   dlp_detected: ['webhookEventId', 'messageId', 'receivedAt'],
   api_mode_detect_only_ended: ['remediationPolicyId'],
+  security_incident: ['webhookEventId', 'incidentId'],
 };
 
 /**
@@ -2161,7 +2168,8 @@ const NOTIFICATION_ALERT_REQUIRED_REFS: Readonly<
  * public id; purge approval: the `api_clawbacks` public id; report received: no ref, the
  * notification-worker counts the organization's pending reports at send time; DLP detected: the
  * public event id, message id and received time, like a threat; detect-only ended: the
- * `api_remediation_policies` public id);
+ * `api_remediation_policies` public id; step ATP-4 security incident: the public event id and the
+ * incident public id, the notification-worker reads category, severity and codes at send time);
  * `messageId` and `receivedAt` go together; `window.from` precedes `window.to`.
  */
 export const notificationAlertRequestedV1 = z
@@ -2184,6 +2192,8 @@ export const notificationAlertRequestedV1 = z
       clawbackId: z.uuid().optional(),
       /** Step API-4: the remediation policy public id (`api_mode_detect_only_ended`). */
       remediationPolicyId: z.uuid().optional(),
+      /** Step ATP-4: the security incident public id (`security_incident`). */
+      incidentId: z.uuid().optional(),
     }),
     window: z.strictObject({ from: z.iso.datetime(), to: z.iso.datetime() }),
     counts: z.strictObject({ suppressedBefore: z.number().int().min(0).max(4_294_967_295) }),
@@ -2478,7 +2488,10 @@ export const COPY_DETECTED_PROTECTION_MODE_VALUES = ['api', 'hybrid'] as const;
  * `inline` and `not_applicable`: those copies never produce a detection event).
  */
 export const COPY_DETECTED_POLICY_STATE_VALUES = ['evaluated', 'disabled', 'failed'] as const;
-/** The nine policy action types of `policy-dsl/1` (ADR-0045; `POLICY_ACTION_TYPES`). */
+/**
+ * The policy action types of `policy-dsl/1` (ADR-0045; `POLICY_ACTION_TYPES`; step ATP-4 appended
+ * `ESCALATE`, ADR-0116).
+ */
 export const POLICY_ACTION_TYPE_VALUES = [
   'ALLOW',
   'REJECT',
@@ -2489,6 +2502,7 @@ export const POLICY_ACTION_TYPE_VALUES = [
   'URL_REWRITE',
   'ARCHIVE',
   'ALERT',
+  'ESCALATE',
 ] as const;
 /** At most this many copy public ids in one `mail.message.copy_detected.v1` (contracts §39). */
 export const COPY_DETECTED_MAX_DETECTION_IDS = 20;

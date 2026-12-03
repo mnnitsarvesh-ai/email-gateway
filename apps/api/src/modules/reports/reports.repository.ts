@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PrismaReadService } from '@email-gateway/common';
 import {
+  type AtpSeverity,
   type DeliveryStatus,
   type DomainStatus,
   type MessageAction,
@@ -9,9 +10,11 @@ import {
   Prisma,
   type QuarantinePrimaryEngine,
   type QuarantineReason,
+  type SandboxSubmissionStatus,
   type ScanStatus,
   type UrlClickDecision,
 } from '@email-gateway/database';
+import { SANDBOX_VERDICTS, type SandboxVerdict } from '@email-gateway/security-contracts';
 import { API_CONFIG } from '../../api-config.token';
 import type { TenantScope } from '../../auth-contracts/tenant-scope';
 import type { ApiConfig } from '../../config';
@@ -213,6 +216,39 @@ export interface ScanRoundCountRow {
   latency: LatencySamples;
 }
 
+/** Step ATP-4: `email_messages.atp_severity` values (Prisma enum `AtpSeverity`). */
+export const ATP_SEVERITIES = [
+  'low',
+  'medium',
+  'high',
+  'critical',
+] as const satisfies readonly AtpSeverity[];
+const SANDBOX_SUBMISSION_STATUS_VALUES = [
+  'pending',
+  'submitted',
+  'completed',
+  'failed',
+  'expired',
+  'skipped',
+] as const satisfies readonly SandboxSubmissionStatus[];
+const SANDBOX_VERDICT_VALUES = SANDBOX_VERDICTS;
+
+export interface AtpSeverityCountRow {
+  severity: AtpSeverity | null;
+  count: number;
+}
+
+export interface SandboxCountRow {
+  status: SandboxSubmissionStatus;
+  verdict: SandboxVerdict | null;
+  count: number;
+}
+
+export interface IncidentSeverityCountRow {
+  severity: AtpSeverity;
+  count: number;
+}
+
 /** A tenant domain referenced by the top-domains report. */
 export interface ReportDomain {
   id: bigint;
@@ -247,6 +283,26 @@ const DELIVERY_REPORT_INDEX = Prisma.raw('FORCE INDEX (email_deliveries_org_rece
 /** Step 7.1 §3.2: `(organization_id, received_at, scan_kind, status, completed_at)`, index-only. */
 const PROCESSING_REPORT_INDEX = Prisma.raw(
   'FORCE INDEX (email_scans_org_received_kind_status_idx)',
+);
+
+/** Step ATP-4 A8: indexes of the ATP report joins (step 4.3, 4.6, ATP-2, 8.4; no new index). */
+const URL_RESULTS_BY_MESSAGE = Prisma.raw(
+  'FORCE INDEX (url_scan_results_message_id_received_at_idx)',
+);
+const URL_RESULTS_BY_SCAN = Prisma.raw(
+  'FORCE INDEX (url_scan_results_scan_id_url_seq_received_at_key)',
+);
+const SANDBOX_BY_SCAN = Prisma.raw(
+  'FORCE INDEX (sandbox_submissions_scan_id_attachment_id_received_at_key)',
+);
+const QR_BY_ORGANIZATION = Prisma.raw(
+  'FORCE INDEX (qr_code_findings_organization_id_received_at_idx)',
+);
+const INCIDENTS_BY_STATUS = Prisma.raw(
+  'FORCE INDEX (security_incidents_organization_id_category_status_detected__idx)',
+);
+const INCIDENTS_BY_SEVERITY = Prisma.raw(
+  'FORCE INDEX (security_incidents_organization_id_category_severity_detecte_idx)',
 );
 
 /**
@@ -393,6 +449,113 @@ export const reportSql = {
         public_id AS publicId, name, status, deleted_at AS deletedAt
       FROM domains
       WHERE organization_id = ${scope.organizationId} AND id IN (${Prisma.join([...ids])})`;
+  },
+
+  // ---- Step ATP-4 A8 (`GET /reports/atp`): organization first, `received_at`-pruned. ----
+
+  /**
+   * Messages by `atp_severity` (NULL = unscored). Ranges over the covering message index (gateway
+   * messages of the window) and reads `atp_severity` from the rows: not index-only (no new index
+   * on the hot partitioned table, design §5); bounded by the window, the timeout and the cache.
+   */
+  atpSeverity(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId,
+        atp_severity AS severity, COUNT(*) AS n
+      FROM email_messages ${MESSAGE_COUNT_INDEX}
+      WHERE organization_id = ${scope.organizationId}
+        AND received_at >= ${range.from} AND received_at < ${range.to}
+        ${GATEWAY_ONLY}
+      GROUP BY organization_id, severity`;
+  },
+
+  /** Messages with the final verdict `bec`; index-only over the covering message index. */
+  atpBec(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId, COUNT(*) AS n
+      FROM email_messages ${MESSAGE_COUNT_INDEX}
+      WHERE organization_id = ${scope.organizationId}
+        AND received_at >= ${range.from} AND received_at < ${range.to}
+        ${GATEWAY_ONLY}
+        AND final_verdict = 'bec'
+      GROUP BY organization_id`;
+  },
+
+  /**
+   * Malicious URL results of the window's gateway messages: the organization's messages
+   * (covering index, index-only) joined to `url_scan_results` on its `(message_id, received_at)`
+   * index (`url_scan_results` has no organization-time index; this keeps the read bounded by the
+   * organization's own messages).
+   */
+  atpMaliciousUrls(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} m.organization_id AS organizationId,
+        COUNT(DISTINCT m.id) AS messages, COUNT(*) AS n
+      FROM email_messages m ${MESSAGE_COUNT_INDEX}
+      JOIN url_scan_results u ${URL_RESULTS_BY_MESSAGE}
+        ON u.message_id = m.id AND u.received_at = m.received_at
+      WHERE m.organization_id = ${scope.organizationId}
+        AND m.received_at >= ${range.from} AND m.received_at < ${range.to}
+        AND m.ingest_source = 'gateway'
+        AND u.organization_id = ${scope.organizationId}
+        AND u.received_at >= ${range.from} AND u.received_at < ${range.to}
+        AND u.verdict = 'malicious'
+      GROUP BY m.organization_id`;
+  },
+
+  /**
+   * Sandbox submissions by status and verdict: the organization's scan rounds of the window
+   * (`email_scans_org_received_kind_status_idx`) joined to `sandbox_submissions` on its
+   * `(scan_id, attachment_id, received_at)` unique key (no organization index on that table).
+   */
+  atpSandbox(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} s.organization_id AS organizationId,
+        x.status AS status, x.sandbox_verdict AS verdict, COUNT(*) AS n
+      FROM email_scans s ${PROCESSING_REPORT_INDEX}
+      JOIN sandbox_submissions x ${SANDBOX_BY_SCAN}
+        ON x.scan_id = s.id AND x.received_at = s.received_at
+      WHERE s.organization_id = ${scope.organizationId}
+        AND s.received_at >= ${range.from} AND s.received_at < ${range.to}
+        AND x.organization_id = ${scope.organizationId}
+        AND x.received_at >= ${range.from} AND x.received_at < ${range.to}
+      GROUP BY s.organization_id, x.status, x.sandbox_verdict`;
+  },
+
+  /**
+   * Decoded QR symbols over `(organization_id, received_at)`, and those whose URL (same scan
+   * round, `url_seq`) has a suspicious or malicious result (`url_scan_results` unique key).
+   */
+  atpQr(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} q.organization_id AS organizationId,
+        COUNT(*) AS n,
+        SUM(CASE WHEN u.verdict IN ('suspicious', 'malicious') THEN 1 ELSE 0 END) AS threats
+      FROM qr_code_findings q ${QR_BY_ORGANIZATION}
+      LEFT JOIN url_scan_results u ${URL_RESULTS_BY_SCAN}
+        ON u.scan_id = q.scan_id AND u.url_seq = q.url_seq AND u.received_at = q.received_at
+          AND u.organization_id = q.organization_id
+      WHERE q.organization_id = ${scope.organizationId}
+        AND q.received_at >= ${range.from} AND q.received_at < ${range.to}
+        AND q.status = 'decoded'
+      GROUP BY q.organization_id`;
+  },
+
+  /** Active `email_threat` incidents by severity (status index, bounded by active incidents). */
+  atpActiveIncidents(scope: TenantScope, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId,
+        severity, COUNT(*) AS n
+      FROM security_incidents ${INCIDENTS_BY_STATUS}
+      WHERE organization_id = ${scope.organizationId}
+        AND category = 'email_threat'
+        AND status IN ('open', 'investigating', 'confirmed', 'mitigated')
+      GROUP BY organization_id, severity`;
+  },
+
+  /** `email_threat` incidents detected in the window; index-only over the severity index. */
+  atpOpenedIncidents(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId, COUNT(*) AS n
+      FROM security_incidents ${INCIDENTS_BY_SEVERITY}
+      WHERE organization_id = ${scope.organizationId}
+        AND category = 'email_threat'
+        AND severity IN ('low', 'medium', 'high', 'critical')
+        AND detected_at >= ${range.from} AND detected_at < ${range.to}
+      GROUP BY organization_id`;
   },
 };
 
@@ -661,6 +824,101 @@ export class ReportsRepository {
     }
     if (found.size !== unique.length) throw new InconsistentReadError('report_domains');
     return found;
+  }
+
+  // ---- Step ATP-4 A8 ----
+
+  async atpSeverity(scope: TenantScope, range: ReportRange): Promise<AtpSeverityCountRow[]> {
+    const rows = await this.query<RawCount & { severity: unknown }>(
+      'atp_severity',
+      reportSql.atpSeverity(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_atp_severity', rows, { organizationId: scope.organizationId });
+    return rows.map((row) => ({
+      severity: nullableOneOf('report_atp_severity', ATP_SEVERITIES, row.severity),
+      count: count(row),
+    }));
+  }
+
+  async atpBec(scope: TenantScope, range: ReportRange): Promise<number> {
+    return this.single('atp_bec', scope, reportSql.atpBec(scope, range, this.timeoutMs));
+  }
+
+  async atpMaliciousUrls(
+    scope: TenantScope,
+    range: ReportRange,
+  ): Promise<{ messages: number; results: number }> {
+    const rows = await this.query<RawCount & { messages: unknown }>(
+      'atp_malicious_urls',
+      reportSql.atpMaliciousUrls(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_atp_malicious_urls', rows, { organizationId: scope.organizationId });
+    if (rows.length > 1) throw new InconsistentReadError('report_atp_malicious_urls');
+    const row = rows[0];
+    if (!row) return { messages: 0, results: 0 };
+    const messages = integer(row.messages, 'report_atp_malicious_urls');
+    const results = count(row);
+    if (messages > results) throw new InconsistentReadError('report_atp_malicious_urls');
+    return { messages, results };
+  }
+
+  async atpSandbox(scope: TenantScope, range: ReportRange): Promise<SandboxCountRow[]> {
+    const rows = await this.query<RawCount & { status: unknown; verdict: unknown }>(
+      'atp_sandbox',
+      reportSql.atpSandbox(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_atp_sandbox', rows, { organizationId: scope.organizationId });
+    return rows.map((row) => ({
+      status: oneOf('report_atp_sandbox', SANDBOX_SUBMISSION_STATUS_VALUES, row.status),
+      verdict: nullableOneOf('report_atp_sandbox', SANDBOX_VERDICT_VALUES, row.verdict),
+      count: count(row),
+    }));
+  }
+
+  async atpQr(
+    scope: TenantScope,
+    range: ReportRange,
+  ): Promise<{ decoded: number; threats: number }> {
+    const rows = await this.query<RawCount & { threats: unknown }>(
+      'atp_qr',
+      reportSql.atpQr(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_atp_qr', rows, { organizationId: scope.organizationId });
+    if (rows.length > 1) throw new InconsistentReadError('report_atp_qr');
+    const row = rows[0];
+    if (!row) return { decoded: 0, threats: 0 };
+    const decoded = count(row);
+    const threats = integer(row.threats, 'report_atp_qr');
+    if (threats > decoded) throw new InconsistentReadError('report_atp_qr');
+    return { decoded, threats };
+  }
+
+  async atpActiveIncidents(scope: TenantScope): Promise<IncidentSeverityCountRow[]> {
+    const rows = await this.query<RawCount & { severity: unknown }>(
+      'atp_active_incidents',
+      reportSql.atpActiveIncidents(scope, this.timeoutMs),
+    );
+    assertEcho('report_atp_active_incidents', rows, { organizationId: scope.organizationId });
+    return rows.map((row) => ({
+      severity: oneOf('report_atp_active_incidents', ATP_SEVERITIES, row.severity),
+      count: count(row),
+    }));
+  }
+
+  async atpOpenedIncidents(scope: TenantScope, range: ReportRange): Promise<number> {
+    return this.single(
+      'atp_opened_incidents',
+      scope,
+      reportSql.atpOpenedIncidents(scope, range, this.timeoutMs),
+    );
+  }
+
+  /** A single-count statement (`GROUP BY organization_id`): 0 or 1 row. */
+  private async single(name: string, scope: TenantScope, sql: Prisma.Sql): Promise<number> {
+    const rows = await this.query<RawCount>(name, sql);
+    assertEcho(`report_${name}`, rows, { organizationId: scope.organizationId });
+    if (rows.length > 1) throw new InconsistentReadError(`report_${name}`);
+    return rows[0] ? count(rows[0]) : 0;
   }
 
   private get timeoutMs(): number {

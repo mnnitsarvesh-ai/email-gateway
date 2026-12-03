@@ -25,6 +25,8 @@ export class PolicyMetrics {
   readonly recipientSplit: Counter<'result'>;
   readonly riskMissing: Counter;
   readonly atoFacts: Counter<'result'>;
+  readonly escalations: Counter<'result'>;
+  readonly incidentRetention: Counter<'result'>;
   readonly atoFactsSeconds: Histogram;
   readonly lifecycle: LifecycleMetrics;
 
@@ -115,6 +117,20 @@ export class PolicyMetrics {
     );
     for (const result of ['resolved', 'unknown_account', 'disabled', 'not_applicable', 'error']) {
       this.atoFacts.inc({ result }, 0);
+    }
+    this.escalations = metrics.counter(
+      'policy_escalations_total',
+      'Executed ESCALATE actions of committed evaluations (step ATP-4 A5) by result: opened (a new email_threat incident), linked (the active incident of the message)',
+      ['result'],
+    );
+    for (const result of ['opened', 'linked']) this.escalations.inc({ result }, 0);
+    this.incidentRetention = metrics.counter(
+      'policy_atp_incident_retention_total',
+      'Retention purge of closed email_threat incidents (step ATP-4 A10): deleted incidents, and runs by result (ok, skipped_not_leader, error)',
+      ['result'],
+    );
+    for (const result of ['deleted', 'ok', 'skipped_not_leader', 'error']) {
+      this.incidentRetention.inc({ result }, 0);
     }
     const transitions = metrics.counter(
       'lifecycle_transitions_total',

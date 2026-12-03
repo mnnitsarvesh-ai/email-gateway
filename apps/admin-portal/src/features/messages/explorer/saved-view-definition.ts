@@ -131,6 +131,7 @@ const PARAMETER_TO_KEY: Readonly<Record<string, keyof ExplorerState>> = {
   domainId: 'domainId',
   'riskScore.gte': 'riskMin',
   'riskScore.lte': 'riskMax',
+  atpSeverity: 'atpSeverity',
   hasAttachments: 'attachments',
   deliveryStatus: 'deliveryStatus',
   quarantineStatus: 'quarantineStatus',
@@ -146,7 +147,13 @@ const PARAMETER_TO_KEY: Readonly<Record<string, keyof ExplorerState>> = {
   urlDomain: 'urlDomain',
 };
 
-const ARRAY_KEYS = new Set<keyof ExplorerState>(['direction', 'status', 'verdict', 'action']);
+const ARRAY_KEYS = new Set<keyof ExplorerState>([
+  'direction',
+  'status',
+  'verdict',
+  'action',
+  'atpSeverity',
+]);
 
 export interface AppliedView {
   /** URL patch: every filter key (cleared unless the view sets it), range, sort and `view`. */

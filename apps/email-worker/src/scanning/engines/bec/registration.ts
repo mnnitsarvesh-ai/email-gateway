@@ -18,6 +18,7 @@ import {
 import type { WorkerConfig } from '../../../config';
 import { becPlatformFromConfig } from '../../bec-config';
 import { CircuitBreaker } from '../../circuit-breaker';
+import { createIntelLookup, type IntelLookup } from '../../intel/intel-lookup';
 import { S3PartReader } from '../../parts/part-reader';
 import type { EngineDeps, EngineSettingsResolution, ScanEngineRegistration } from '../../registry';
 import { urlSettingsFor } from '../url/registration';
@@ -26,6 +27,14 @@ import { BecMetrics } from './bec-metrics';
 import { type BecStore, PrismaBecStore } from './bec-store';
 import { BecEngine, type BecEngineLimits } from './bec.engine';
 import { type LlmBudgetCheck, RedisLlmBudget } from './llm-budget';
+import { SenderIntel } from './sender-intel';
+
+/**
+ * Bound of one sender threat-intelligence batch (step ATP-4 A3): cache first (Redis reads are
+ * themselves bounded by the cache), MySQL on a miss. A slower lookup is recorded as
+ * `bec.sender.ti_unavailable`; the BEC attempt goes on.
+ */
+export const BEC_SENDER_INTEL_TIMEOUT_MS = 2000;
 
 /** Ledger consumer of `scan.bec` (topology v6 `ledgerName`). */
 export const BEC_CONSUMER = 'email-worker.scan.bec';
@@ -123,6 +132,37 @@ export interface BecEngineOverrides {
   budget?: LlmBudgetCheck;
   data?: BecStaticData;
   now?: () => Date;
+  /** Replaces the threat-intelligence lookup of the sender check (tests). */
+  intel?: IntelLookup;
+  /** Replaces the sender check (tests; `null` = not checked). */
+  senderIntel?: SenderIntel | null;
+}
+
+/**
+ * Step ATP-4 A3: the sender check on the same lookup as the url engine (writer client, shared
+ * Redis, `TI_CACHE_HMAC_KEY`, thresholds from `TI_*_MIN_CONFIDENCE`), consumer `bec`.
+ */
+export function createSenderIntel(
+  deps: EngineDeps,
+  overrides: BecEngineOverrides = {},
+): SenderIntel {
+  const intel =
+    overrides.intel ??
+    createIntelLookup({
+      config: deps.config,
+      prisma: deps.prisma,
+      redis: deps.redis?.client ?? null,
+      registry: deps.registry,
+      consumer: 'bec',
+      ...(overrides.now ? { now: overrides.now } : {}),
+    });
+  return new SenderIntel({
+    query: (kind, hashes, organizationId, signal) =>
+      intel.query.lookupIndicators(kind, hashes, organizationId, signal),
+    thresholds: intel.thresholds,
+    metrics: { gate: (gate, scope) => intel.metrics.gate(gate, scope) },
+    timeoutMs: BEC_SENDER_INTEL_TIMEOUT_MS,
+  });
 }
 
 /** Everything the bec engine is built from (also used by the integration tests). */
@@ -215,6 +255,10 @@ export function createBecEngine(deps: EngineDeps, overrides: BecEngineOverrides 
     platformExtraDomains: config.URL_PROTECTED_EXTRA_DOMAINS,
     urlSettings: (row) => urlSettingsFor(config, row).settings as never,
     outboundObservations: config.BEC_OUTBOUND_OBSERVATIONS_ENABLED,
+    senderIntel:
+      overrides.senderIntel !== undefined
+        ? overrides.senderIntel
+        : createSenderIntel(deps, overrides),
     readiness: {
       localModel: local.active.modelVersion,
       localModelMode: config.BEC_LOCAL_MODEL_MODE,

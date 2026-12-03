@@ -9,6 +9,7 @@
 // @covers get /api/v1/platform/audit/logs
 // @covers get /api/v1/reports/traffic
 // @covers get /api/v1/reports/threats
+// @covers get /api/v1/reports/atp
 // @covers get /api/v1/reports/url-clicks
 // @covers get /api/v1/reports/delivery
 // @covers get /api/v1/reports/processing
@@ -45,6 +46,13 @@ const EXPECTED: Record<string, Expected> = {
     cursor: 'v1',
   },
   'get /api/v1/reports/traffic': {
+    permissions: ['report:read'],
+    mfa: false,
+    userOnly: false,
+    rateClass: 'expensive',
+    cursor: null,
+  },
+  'get /api/v1/reports/atp': {
     permissions: ['report:read'],
     mfa: false,
     userOnly: false,

@@ -163,7 +163,7 @@ function IncidentsContent() {
     <div className="grid min-w-0 gap-4">
       <PageHeader
         title="Incidents"
-        description="Security incidents of every category you may read, with their investigation state. Account takeover is the first category."
+        description="Security incidents of every category you may read (account takeover, email threats), with their investigation state."
         actions={<NewIncidentButton />}
       />
       <DataTable

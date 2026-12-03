@@ -382,6 +382,69 @@ export function percentileBound(
   return null;
 }
 
+/**
+ * Step ATP-4 `GET /reports/atp` over the same synthetic mail (deterministic per organization and
+ * window): ATP severity derived from the verdict split, BEC from the verdicts, malicious links
+ * from phishing, sandbox and QR counts from fixed shares, and the campaigns placeholder.
+ */
+export function atpReport(request: FixtureRequest, organizationId: string): FixtureResponse {
+  const w = reportWindow(request, 'hour');
+  if (isResponse(w)) return w;
+  const days: Window = { ...w, step: DAY, starts: [] };
+  for (let t = Math.floor(w.from / DAY) * DAY; t < w.to; t += DAY) days.starts.push(t);
+  const m = sumMail(organizationId, days);
+  const total = totalOf(m);
+  const v = m.verdicts;
+  const critical = v.malware + Math.ceil(v.phishing / 2);
+  const high = Math.floor(v.phishing / 2) + v.bec;
+  const medium = v.spam + v.suspicious + v.dlp_violation;
+  const unscored = v.none;
+  const low = Math.max(0, total - critical - high - medium - unscored);
+  const submissions = Math.ceil(v.malware * 1.5);
+  const malicious = v.malware;
+  const pending = submissions > malicious ? 1 : 0;
+  return ok('ReportsController_atp_v1', {
+    from: iso(w.from),
+    to: iso(w.to),
+    generatedAt: generatedAt(),
+    severity: { total, low, medium, high, critical, unscored },
+    bec: { messages: v.bec },
+    maliciousUrls: { messages: v.phishing, results: v.phishing + Math.floor(v.phishing / 3) },
+    sandbox: {
+      submissions,
+      statuses: {
+        pending,
+        submitted: 0,
+        completed: submissions - pending,
+        failed: 0,
+        expired: 0,
+        skipped: 0,
+      },
+      verdicts: {
+        clean: submissions - pending - malicious,
+        suspicious: 0,
+        malicious,
+        unknown: 0,
+        error: 0,
+        timeout: 0,
+        none: pending,
+      },
+    },
+    qr: { decoded: Math.ceil(v.phishing / 4), threats: Math.floor(v.phishing / 8) },
+    incidents: {
+      active: {
+        total: critical > 0 ? 2 : 0,
+        low: 0,
+        medium: 0,
+        high: critical > 0 ? 1 : 0,
+        critical: critical > 0 ? 1 : 0,
+      },
+      openedInWindow: critical > 0 ? 3 : 0,
+    },
+    campaigns: { available: false, availableFrom: 'ATP-5' },
+  });
+}
+
 export const fixtures: FixtureHandlers = {
   ReportsController_traffic_v1: (request) =>
     withPrincipal(request, (p) => trafficReport(request, p.organizationId)),
@@ -389,6 +452,8 @@ export const fixtures: FixtureHandlers = {
     withPrincipal(request, (p) => threatsReport(request, p.organizationId)),
   ReportsController_urlClicks_v1: (request) =>
     withPrincipal(request, (p) => urlClicksReport(request, p.organizationId)),
+  ReportsController_atp_v1: (request) =>
+    withPrincipal(request, (p) => atpReport(request, p.organizationId)),
 };
 
 /** Shared with the dashboard fixtures (delivery, processing and top domains). */

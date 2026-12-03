@@ -9,6 +9,11 @@ import { ApiQueryFrom } from '../organizations/api-docs';
 import { ApiOkExample, ApiReadErrors } from './api-docs';
 import { REPORT_TIMEOUT } from './domain/report-errors';
 import {
+  ATP_REPORT_EXAMPLE,
+  type AtpReport,
+  type AtpReportQuery,
+  AtpReportQuerySchema,
+  AtpReportSchema,
   DELIVERY_REPORT_EXAMPLE,
   type DeliveryReport,
   type DeliveryReportQuery,
@@ -104,6 +109,32 @@ export class ReportsController {
     @Query(new ZodValidationPipe(ThreatsReportQuerySchema)) query: ThreatsReportQuery,
   ): Promise<ThreatsReport> {
     return this.reports.threats(scope, query);
+  }
+
+  @Get('atp')
+  @RequirePermissions(REPORT_READ)
+  @RateClass('expensive')
+  @ApiOperation({
+    summary: 'Advanced threat protection report',
+    description:
+      'Step ATP-4: messages by ATP severity (recorded at policy evaluation under your risk ' +
+      'profile bands; `unscored` = none recorded, e.g. messages before ATP-4), messages with the ' +
+      'final verdict `bec`, messages with malicious URL results and the number of those results, ' +
+      'sandbox submissions by status and verdict, decoded QR symbols and those whose URL was ' +
+      'judged a threat, `email_threat` security incidents (active now by severity, detected in ' +
+      'the window) and `campaigns` (not available until step ATP-5). Same window as the threat ' +
+      'report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole ' +
+      'hours). Counts only: never a subject, address, URL or file name. ' +
+      COMMON,
+  })
+  @ApiQueryFrom(AtpReportQuerySchema)
+  @ApiOkExample(AtpReportSchema, ATP_REPORT_EXAMPLE)
+  @ApiReadErrors({ extra503: [REPORT_TIMEOUT] })
+  atp(
+    @CurrentScope() scope: TenantScope,
+    @Query(new ZodValidationPipe(AtpReportQuerySchema)) query: AtpReportQuery,
+  ): Promise<AtpReport> {
+    return this.reports.atp(scope, query);
   }
 
   @Get('url-clicks')

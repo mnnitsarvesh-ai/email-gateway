@@ -50,6 +50,21 @@ export const tagAllDefinition = (label = 'external', priority = 200) => ({
   ],
 });
 
+/** Step ATP-4: open a security incident for high or critical ATP severity (DSL example 13). */
+export const escalateDefinition = (severity: string = 'high') => ({
+  dslVersion: 'policy-dsl/1',
+  direction: 'inbound',
+  priority: 120,
+  rules: [
+    {
+      id: 'escalate-high-atp',
+      priority: 10,
+      when: { field: 'atp.severity', op: 'gte', value: 'high' },
+      actions: [{ type: 'ESCALATE', severity }],
+    },
+  ],
+});
+
 /** Quarantine unless every recipient is in the department (a department exception, P5). */
 export const departmentExceptionDefinition = (departmentId: string) => ({
   dslVersion: 'policy-dsl/1',

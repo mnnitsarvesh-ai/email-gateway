@@ -11,6 +11,8 @@ export const REPORT_NAMES = [
   'delivery',
   'processing',
   'top-domains',
+  // Step ATP-4 A8 (docs/plan/steps/44-atp-score-response-incidents.md).
+  'atp',
 ] as const;
 export type ReportName = (typeof REPORT_NAMES)[number];
 

@@ -13,6 +13,7 @@ import {
 } from '@/components/domain';
 import type { ListItem } from '@/lib/api/types';
 import { formatBytes, formatNumber } from '@/lib/format';
+import { AtpSeverityBadge } from '../atp';
 import { EnumBadge } from '../controls';
 import { messageHref } from '../links';
 import { FINAL_ACTION_TONE, MESSAGE_STATUS_TONE } from '../semantic';
@@ -32,6 +33,8 @@ export const EXPLORER_COLUMN_IDS = [
   'action',
   'status',
   'risk',
+  // Step ATP-4: the ATP severity badge (null for messages before ATP-4: "—").
+  'atp',
   'recipients',
   'attachments',
   'size',
@@ -151,6 +154,12 @@ export function explorerColumns(revealed: RevealedSubjects): DataTableColumn<Mes
       cell: ({ row }) => <RiskScore score={row.original.riskScore} />,
     },
     {
+      id: 'atp',
+      header: 'ATP',
+      meta: { label: 'ATP severity' },
+      cell: ({ row }) => <AtpSeverityBadge severity={row.original.atp?.severity} />,
+    },
+    {
       id: 'recipients',
       header: 'Recipients',
       meta: { label: 'Recipients', className: 'text-right tabular-nums' },
@@ -181,6 +190,7 @@ export function MessageCard({ row, revealed }: { row: MessageRow; revealed: Reve
         <VerdictBadge verdict={row.finalVerdict} />
         <DirectionBadge direction={row.direction} />
         <RiskScore score={row.riskScore} />
+        {row.atp?.severity ? <AtpSeverityBadge severity={row.atp.severity} /> : null}
       </div>
       <Link
         href={messageHref(row.id)}

@@ -59,12 +59,12 @@ describe('chat capability report (D12)', () => {
       expect(bullet, phrase).toContain(phrase);
     expect(bullet).not.toMatch(/start (a|an) (platform )?override/i);
     expect(report).toContain(
-      '- By status (chat tools incl. native): IMPLEMENTED 401, PARTIALLY_IMPLEMENTED 0, MISSING 0; NOT_APPLICABLE 115.',
+      '- By status (chat tools incl. native): IMPLEMENTED 402, PARTIALLY_IMPLEMENTED 0, MISSING 0; NOT_APPLICABLE 115.',
     );
     const platformGlobal = OPERATION_TOOLS.filter((t) => t.orgScope === 'platform_global');
     expect(platformGlobal).toHaveLength(13);
     expect(report).toContain(
-      `- Organization scope: 388 enabled tools act on the own organization only; 13 platform-global tools (platform staff only, no organization data): ${platformGlobal.map((t) => `\`${t.name}\``).join(', ')}.`,
+      `- Organization scope: 389 enabled tools act on the own organization only; 13 platform-global tools (platform staff only, no organization data): ${platformGlobal.map((t) => `\`${t.name}\``).join(', ')}.`,
     );
   });
 

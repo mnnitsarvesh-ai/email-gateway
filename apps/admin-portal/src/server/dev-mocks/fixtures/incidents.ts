@@ -20,13 +20,15 @@ import {
   type OrgAto,
   type TimelineEntry,
 } from './ato';
+import { fixtureDataset, fixtureMessageById } from './message-dataset';
 import { fixtureGuard } from './messages';
 
 export { DEV_MOCK_MARKER } from '../types';
 
 /**
  * Dev fixtures of the generic security incident routes (step 8.4 §5.2, D24): the 8 `incidents`
- * operations over the ATO fixture state (category `account_takeover`, the only one in 8.4). Every
+ * operations over the ATO fixture state (category `account_takeover`; step ATP-4 adds one seeded
+ * `email_threat` incident per organization about a dataset message, and manual ones). Every
  * read is limited to the categories whose permission the caller holds (another category's id
  * answers `404 incident_not_found`, like another tenant's); transitions follow the shared state
  * machine with its resolution and note requirements; updates use `expectedRowVersion` (CAS).
@@ -45,10 +47,154 @@ export const INCIDENT_OPERATIONS = [
 
 const CATEGORY_PERMISSIONS: Record<string, { read: string; manage: string }> = {
   account_takeover: { read: 'ato:read', manage: 'ato:manage' },
+  email_threat: { read: 'threat_incidents:read', manage: 'threat_incidents:manage' },
 };
 
+type DatasetMessage = ReturnType<typeof fixtureDataset>[number];
+
+/** The `email_threat` detail of a dataset message (content-free, like the api). */
+function threatDetail(m: DatasetMessage): Record<string, unknown> {
+  const d = m.detail;
+  const score = d.riskScore ?? 0;
+  return {
+    messageId: d.id,
+    atp: d.atp,
+    message: {
+      messageId: d.id,
+      available: true,
+      receivedAt: d.receivedAt,
+      direction: d.direction,
+      finalVerdict: d.finalVerdict,
+      finalAction: d.finalAction,
+      riskScore: d.riskScore,
+      atpSeverity: d.atp?.severity ?? null,
+    },
+    risk: {
+      status: 'scored',
+      score,
+      level: d.atp?.severity ?? 'high',
+      verdict: d.finalVerdict ?? 'unknown',
+      recommendedAction: 'quarantine',
+      signalMap: 'risk-signals/2',
+      revision: 0,
+      atp: {
+        score: Math.floor(score / 10),
+        severity: d.atp?.severity ?? 'high',
+        confidence: 'high',
+      },
+      hardBlocks: [],
+      contributions: [
+        {
+          signal: 'url_known_phishing',
+          group: 'url_threat',
+          applied: Math.min(score, 600),
+          confidence: 'high',
+        },
+        { signal: 'qr_url_present', group: 'url_structure', applied: 40, confidence: 'medium' },
+      ],
+    },
+  };
+}
+
+function threatRecord(
+  m: DatasetMessage,
+  origin: 'policy' | 'manual',
+  severity: IncidentDetail['severity'],
+  at: string,
+  actor: { type: 'system' | 'user'; id: string | null },
+  id: string,
+): IncidentRecord {
+  const d = m.detail;
+  return {
+    incident: {
+      id,
+      category: 'email_threat',
+      subject: { type: 'message', id: d.id, display: `Message received ${d.receivedAt}` },
+      origin,
+      status: 'open',
+      severity,
+      titleCode: origin === 'policy' ? `atp.${d.finalVerdict ?? 'escalated'}` : null,
+      reasonCodes: origin === 'policy' ? ['url.phishing_high_confidence'] : [],
+      detectedAt: at,
+      lastEvidenceAt: null,
+      evidenceCount: 0,
+      assigneeId: null,
+      escalatedAt: null,
+      resolvedAt: null,
+      resolutionCode: null,
+      createdAt: at,
+      updatedAt: at,
+      rowVersion: 1,
+      detectorVersion: origin === 'policy' ? 'policy-escalate/1' : null,
+      firstEvidenceAt: null,
+      assignedAt: null,
+      confirmedAt: null,
+      mitigatedAt: null,
+      resolution: null,
+      createdBy: actor,
+      canManage: false,
+      allowedTransitions: [],
+      evidence: { message: 1 },
+      detail: threatDetail(m),
+    },
+    timeline: [
+      {
+        id: stableUuid(`tl:${id}:0`).replace(/-/g, '').slice(0, 20),
+        at,
+        type: 'created',
+        actor,
+        fromStatus: null,
+        toStatus: 'open',
+        fromSeverity: null,
+        toSeverity: severity,
+        note: null,
+        details: { origin },
+      },
+    ],
+    messages: [
+      {
+        id: d.id,
+        receivedAt: d.receivedAt,
+        direction: d.direction,
+        finalVerdict: d.finalVerdict,
+        finalAction: d.finalAction,
+        riskScore: d.riskScore,
+        riskLevel: d.atp?.severity ?? null,
+        recipientCount: d.recipientCount,
+        externalDomainCount: 1,
+        findingCodes: [],
+      },
+    ],
+    signalIds: [],
+    authEventIds: [],
+  };
+}
+
+const threatSeeded = new WeakSet<OrgAto>();
+
+/** One policy-opened `email_threat` incident per organization, about a phishing dataset message. */
+function seedThreat(org: OrgAto): void {
+  if (threatSeeded.has(org)) return;
+  threatSeeded.add(org);
+  const m = fixtureDataset().find(
+    (x) => x.detail.finalVerdict === 'phishing' && x.detail.atp?.severity,
+  );
+  if (!m) return;
+  const id = stableUuid(`email-threat:${m.detail.id}`);
+  org.incidents.set(
+    id,
+    threatRecord(m, 'policy', 'critical', m.detail.receivedAt, { type: 'system', id: null }, id),
+  );
+}
+
 function route(handler: (request: FixtureRequest, org: OrgAto) => FixtureResponse): FixtureHandler {
-  return (request) => fixtureGuard(request) ?? handler(request, atoOrgOf(request));
+  return (request) => {
+    const guard = fixtureGuard(request);
+    if (guard) return guard;
+    const org = atoOrgOf(request);
+    seedThreat(org);
+    return handler(request, org);
+  };
 }
 
 function canRead(request: FixtureRequest, category: string): boolean {
@@ -184,6 +330,34 @@ export const fixtures: FixtureHandlers = {
         return apiError(400, 'validation_failed', ['reason: must be 10-4000 characters']);
       }
       const subject = (body.subject ?? {}) as { type?: string; id?: string };
+      if (category === 'email_threat') {
+        const m = subject.type === 'message' ? fixtureMessageById(subject.id ?? '') : undefined;
+        if (!m) return apiError(404, 'incident_subject_not_found', 'Subject not found');
+        const active = [...org.incidents.values()].find(
+          (x) =>
+            x.incident.category === 'email_threat' &&
+            x.incident.subject.id === m.detail.id &&
+            !['resolved', 'false_positive'].includes(x.incident.status),
+        );
+        if (active) {
+          return apiError(409, 'incident_active', 'The subject has an active incident', {
+            incidentId: active.incident.id,
+          });
+        }
+        const at = new Date().toISOString();
+        const id = crypto.randomUUID();
+        const record = threatRecord(
+          m,
+          'manual',
+          (body.severity as IncidentDetail['severity'] | undefined) ?? 'medium',
+          at,
+          { type: 'user', id: principalOf(request).userId },
+          id,
+        );
+        record.timeline[0]!.note = reason;
+        org.incidents.set(id, record);
+        return { status: 201, body: view(request, record) };
+      }
       const account = org.accounts.get(subject.id ?? '');
       if (!account || subject.type !== 'ato_account') {
         return apiError(404, 'incident_subject_not_found', 'Subject not found');

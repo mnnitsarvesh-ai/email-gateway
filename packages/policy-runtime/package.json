@@ -35,7 +35,9 @@
     "@email-gateway/database": "workspace:*",
     "@email-gateway/mailbox-api": "workspace:*",
     "@email-gateway/policy-dsl": "workspace:*",
-    "@email-gateway/security-contracts": "workspace:*"
+    "@email-gateway/risk-scoring": "workspace:*",
+    "@email-gateway/security-contracts": "workspace:*",
+    "@email-gateway/security-incidents": "workspace:*"
   },
   "devDependencies": {}
 }

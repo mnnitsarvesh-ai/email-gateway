@@ -171,6 +171,12 @@ export const INCIDENT_EXAMPLES = {
     severity: 'high' as const,
     reason: 'User reported sign-in prompts they did not start',
   },
+  createEmailThreat: {
+    category: 'email_threat',
+    subject: { type: 'message', id: ID.message },
+    severity: 'high' as const,
+    reason: 'Reported by the recipient as a credential phishing attempt',
+  },
   update: {
     expectedRowVersion: 4,
     status: 'false_positive' as const,

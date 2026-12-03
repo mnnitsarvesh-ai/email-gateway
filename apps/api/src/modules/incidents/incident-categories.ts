@@ -1,7 +1,14 @@
 import { type AtoStore, atoIncidentHandler, ruleTitle } from '@email-gateway/ato-detection';
 import type { Prisma } from '@email-gateway/database';
-import type { SecurityIncidentSeverity } from '@email-gateway/security-contracts';
 import {
+  atpScoreOf,
+  atpSeveritySchema,
+  type SecurityIncidentSeverity,
+} from '@email-gateway/security-contracts';
+import {
+  EMAIL_THREAT_INCIDENT_CATEGORY as EMAIL_THREAT,
+  EMAIL_THREAT_SUBJECT_TYPE,
+  emailThreatIncidentHandler,
   type IncidentActor,
   type IncidentCategoryHandler,
   IncidentCategoryRegistry,
@@ -13,6 +20,7 @@ import {
 import type { CodedHttpException } from '../../http/coded-exception';
 import { isAtoStoreError } from '@email-gateway/ato-detection';
 import { atoNotEnabled, mapAtoStoreError } from '../ato/ato.errors';
+import { incidentCategoryUnsupported } from './incidents.errors';
 
 type Db = Prisma.TransactionClient;
 
@@ -67,6 +75,11 @@ export interface IncidentCategoryDefinition {
     incident: IncidentRow,
     sections: IncidentReportSection[],
   ): Promise<IncidentReportSection[]>;
+  /**
+   * Whether the report's linked messages carry the masked sender (ADR-0062). `false` for
+   * categories whose subject is a message (`email_threat`: no address of any kind).
+   */
+  readonly reportSenders?: boolean;
   /** Extra detail of reads (rendered texts, summaries) over the handler's `loadDetail`. */
   augmentDetail?(
     db: Db,
@@ -230,13 +243,103 @@ const atoCategory: IncidentCategoryDefinition = {
 };
 export const ATO_INCIDENT_CATEGORY: IncidentCategoryDefinition = Object.freeze(atoCategory);
 
+/** Content-free subject label of an `email_threat` incident (no subject line, no address). */
+export function emailThreatSubjectDisplay(receivedAt: Date): string {
+  return `Message received ${receivedAt.toISOString()}`;
+}
+
+/** The ATP view of a message (`atpScoreOf(risk_score)`, `atp_severity`); null without a score. */
+function messageAtp(message: unknown): { score: number; severity: string | null } | null {
+  if (message === null || typeof message !== 'object') return null;
+  const m = message as { riskScore?: unknown; atpSeverity?: unknown };
+  if (typeof m.riskScore !== 'number') return null;
+  const severity = atpSeveritySchema.safeParse(m.atpSeverity);
+  return { score: atpScoreOf(m.riskScore), severity: severity.success ? severity.data : null };
+}
+
+/**
+ * The advanced threat protection category (step ATP-4 A6, ADR-0116): subject `message` (the
+ * `email_messages` row, resolved by its public id inside the organization), no plan feature (ATP
+ * detection is core), permissions `threat_incidents:read` / `threat_incidents:manage`. Opened by a
+ * policy `ESCALATE` (policy-engine, origin `policy`) or manually here (origin `manual`). Displays
+ * and details are content-free: the message's public id, times, enums and scores only.
+ */
+const emailThreatCategory: IncidentCategoryDefinition = {
+  category: EMAIL_THREAT,
+  handler: () => emailThreatIncidentHandler(),
+  featureKey: null,
+  reportSenders: false,
+  // Never answered: the category has no plan feature (kept for the interface).
+  notEnabled: incidentCategoryUnsupported,
+  async subjectDisplays(db: Db, organizationId: bigint, refIds: readonly bigint[]) {
+    const out = new Map<bigint, string | null>();
+    if (refIds.length === 0) return out;
+    // `message_identities` is the unpartitioned registry of `email_messages` ids (same id).
+    const rows = await db.messageIdentity.findMany({
+      where: { organizationId, id: { in: [...new Set(refIds)] } },
+      select: { id: true, organizationId: true, receivedAt: true },
+    });
+    for (const r of rows) {
+      if (r.organizationId === organizationId)
+        out.set(r.id, emailThreatSubjectDisplay(r.receivedAt));
+    }
+    return out;
+  },
+  async openManual(stores, tx, input) {
+    if (input.subjectType !== EMAIL_THREAT_SUBJECT_TYPE || input.subject.refTime === null) {
+      throw incidentCategoryUnsupported();
+    }
+    const incident = await stores.incidents.open(tx, {
+      organizationId: input.organizationId,
+      category: EMAIL_THREAT,
+      subject: {
+        type: EMAIL_THREAT_SUBJECT_TYPE,
+        refId: input.subject.refId,
+        refTime: input.subject.refTime,
+        publicId: input.subject.publicId,
+      },
+      origin: 'manual',
+      severity: input.severity,
+      titleCode: null,
+      reasonCodes: [],
+      detectorVersion: null,
+      detectedAt: stores.incidents.now(),
+      actor: input.actor,
+      note: input.note,
+      sourceIp: input.sourceIp,
+    });
+    // The subject message is the incident's first linked message (`GET /incidents/{id}/messages`).
+    await stores.incidents.link(tx, {
+      organizationId: input.organizationId,
+      incidentId: incident.id,
+      links: [{ type: 'message', refId: input.subject.refId, refTime: input.subject.refTime }],
+    });
+    return incident;
+  },
+  augmentDetail(_db, incident, detail) {
+    const message = detail.message as Record<string, unknown> | undefined;
+    const risk = detail.risk as { atp?: unknown } | null | undefined;
+    return Promise.resolve({
+      ...detail,
+      // Link-friendly: the portal's Email Details route takes the message public id.
+      messageId: incident.subjectPublicId,
+      atp: risk?.atp ?? messageAtp(message),
+    });
+  },
+};
+export const EMAIL_THREAT_INCIDENT_CATEGORY: IncidentCategoryDefinition =
+  Object.freeze(emailThreatCategory);
+
 /**
  * The registered categories, in registration order. ATP-4 appends its categories here (D24): the
  * generic routes' `RequireAnyPermission` lists, the service's category filtering and the subject
  * display grow from this list. `registerIncidentCategory` appends one before the incident routes
  * are first loaded (the permission lists are read once, when the controllers are decorated).
  */
-const DEFINITIONS: IncidentCategoryDefinition[] = [ATO_INCIDENT_CATEGORY];
+const DEFINITIONS: IncidentCategoryDefinition[] = [
+  ATO_INCIDENT_CATEGORY,
+  EMAIL_THREAT_INCIDENT_CATEGORY,
+];
 let sealed = false;
 
 export function registerIncidentCategory(definition: IncidentCategoryDefinition): void {
@@ -263,8 +366,8 @@ const unavailable = (): never => {
 };
 
 /**
- * The read and manage permissions of every registered category (8.4: exactly `ato:read` and
- * `ato:manage`), for the generic routes' `RequireAnyPermission` lists (D17, D24).
+ * The read and manage permissions of every registered category (8.4: `ato:read` / `ato:manage`;
+ * ATP-4: `threat_incidents:read` / `threat_incidents:manage`), for the generic routes' `RequireAnyPermission` lists (D17, D24).
  */
 export function incidentPermissionLists(): { read: string[]; manage: string[] } {
   const registry = buildIncidentRegistry({ ato: unavailable, reportMaxItems: 1 });

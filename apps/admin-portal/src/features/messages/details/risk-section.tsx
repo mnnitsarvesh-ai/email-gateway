@@ -2,6 +2,7 @@
 
 import { DateTime, RiskScore } from '@/components/domain';
 import { formatNumber, humanize } from '@/lib/format';
+import { AtpScore, ConfidenceBadge } from '../atp';
 import { CodeList, DetailList, EnumBadge, Section } from '../controls';
 import { FINAL_ACTION_TONE, RISK_LEVEL_TONE, SCAN_VERDICT_TONE } from '../semantic';
 import { Block, DataGrid, NoData } from './parts';
@@ -12,6 +13,9 @@ type Revision = ScanRound['risk'][number];
 const permille = (value: number | null) => (value === null ? '—' : `${(value / 10).toFixed(1)} %`);
 
 function RevisionBlock({ revision }: { revision: Revision }) {
+  // Step ATP-4 (ADR-0115): `risk-signals/2` rows record a confidence per contribution; older
+  // `risk-signals/1` rows have none, so the column is not shown for them.
+  const withConfidence = revision.contributions.some((c) => c.confidence !== undefined);
   return (
     <Block
       title={`Revision ${revision.revision}${revision.revision === 1 ? ' (with the late sandbox result)' : ''}`}
@@ -33,6 +37,15 @@ function RevisionBlock({ revision }: { revision: Revision }) {
                   Scoring failed (status error); the policy applied its floor.
                 </span>
               ),
+          },
+          {
+            label: 'ATP score',
+            value: <AtpScore atp={revision.atp} />,
+          },
+          {
+            label: 'ATP confidence',
+            hidden: revision.atp.confidence === null,
+            value: <ConfidenceBadge confidence={revision.atp.confidence} />,
           },
           { label: 'Level', value: <EnumBadge value={revision.level} tones={RISK_LEVEL_TONE} /> },
           { label: 'Verdict', value: humanize(revision.verdict) },
@@ -109,6 +122,16 @@ function RevisionBlock({ revision }: { revision: Revision }) {
               cell: (row) => row.applied,
               className: 'font-mono text-xs tabular-nums',
             },
+            ...(withConfidence
+              ? [
+                  {
+                    header: 'Confidence',
+                    cell: (row: Revision['contributions'][number]) => (
+                      <ConfidenceBadge confidence={row.confidence} />
+                    ),
+                  },
+                ]
+              : []),
             { header: 'Codes', cell: (row) => <CodeList codes={row.codes} /> },
           ]}
         />

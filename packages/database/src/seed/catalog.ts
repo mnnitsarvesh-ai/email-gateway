@@ -374,6 +374,23 @@ export const PERMISSIONS = Object.freeze([
     key: 'threat_intel:manage',
     description: "Add, change and remove the organization's own threat indicators (step ATP-1)",
   },
+  // Step ATP-4 (docs/plan/steps/44-atp-score-response-incidents.md A6, §3; ADR-0116): access to
+  // the `email_threat` security incidents (per-category incident permissions, ADR-0075).
+  // organization_admin and super_admin hold both through TENANT_PERMISSIONS / ALL_PERMISSIONS,
+  // security_analyst both explicitly (the holder of ato:manage), compliance_auditor and
+  // platform_admin threat_incidents:read explicitly (the holders of ato:read only). NOT in
+  // TENANT_READ_PERMISSIONS (read_only_user). The migration `atp_score_response_incidents` writes
+  // the same rows (category `threat_incidents`, the default of the key).
+  {
+    key: 'threat_incidents:read',
+    description: 'View advanced threat protection security incidents (step ATP-4)',
+  },
+  {
+    key: 'threat_incidents:manage',
+    description:
+      'Triage, assign, annotate and open advanced threat protection security incidents ' +
+      '(step ATP-4)',
+  },
 ] as const satisfies readonly PermissionDef[]);
 
 /** Every permission key of the catalog. */
@@ -512,6 +529,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'ato:read',
       // Step AI-1 (D13): the AI assistant (tools bounded by the role's own permissions).
       'assistant:use',
+      // Step ATP-4 (A6): ATP security incidents, read only (as ato:read).
+      'threat_incidents:read',
     ],
   },
   {
@@ -605,6 +624,9 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'remediation:purge',
       // Step ATP-1 (§3.4): the organization's own threat indicators.
       'threat_intel:manage',
+      // Step ATP-4 (A6): ATP security incidents (as ato:read / ato:manage).
+      'threat_incidents:read',
+      'threat_incidents:manage',
     ],
   },
   {
@@ -647,6 +669,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'ato:read',
       // Step AI-1 (D13).
       'assistant:use',
+      // Step ATP-4 (A6): ATP security incidents, read only (as ato:read).
+      'threat_incidents:read',
     ],
   },
   {

@@ -70,10 +70,64 @@ export class Fixtures {
     });
   }
 
+  /**
+   * A synthetic inbound `email_messages` row with its `message_identities` row (step ATP-4 tests:
+   * the subject of an `email_threat` incident). No content beyond synthetic `.test` addresses.
+   */
+  async message(organizationId: bigint, receivedAt: Date) {
+    const identity = await this.prisma.messageIdentity.create({
+      data: { organizationId, ingestKey: `it-si-${randomUUID()}`, receivedAt },
+      select: { id: true, publicId: true },
+    });
+    await this.prisma.emailMessage.create({
+      data: {
+        id: identity.id,
+        receivedAt,
+        organizationId,
+        direction: 'inbound',
+        status: 'approved',
+        statusChangedAt: receivedAt,
+        envelopeFrom: `sender-${this.suffix}@it-si.example.test`,
+        sizeBytes: 100,
+        recipientCount: 1,
+        emlObjectKey: `org/${organizationId.toString()}/eml/it/${randomUUID()}.eml`,
+        emlSha256: '0'.repeat(64),
+        finalVerdict: 'phishing',
+        finalAction: 'quarantine',
+        riskScore: 620,
+        atpSeverity: 'high',
+      },
+    });
+    this.messages.push({ id: identity.id, receivedAt });
+    return { id: identity.id, publicId: identity.publicId, receivedAt };
+  }
+
+  /** An active legal hold of the organization (no case; legacy criteria). */
+  async legalHold(organizationId: bigint) {
+    return this.prisma.archiveLegalHold.create({
+      data: {
+        organizationId,
+        name: `it-si-${this.suffix}`,
+        reason: 'security-incidents integration',
+        criteria: { custodians: [] },
+      },
+      select: { id: true },
+    });
+  }
+
+  readonly messages: Array<{ id: bigint; receivedAt: Date }> = [];
+
   async cleanup(): Promise<void> {
     const ids = this.organizationIds;
     if (ids.length > 0) {
       const where = { organizationId: { in: ids } };
+      await this.prisma.archiveLegalHold.deleteMany({ where });
+      for (const m of this.messages) {
+        await this.prisma.emailMessage.deleteMany({
+          where: { id: m.id, receivedAt: m.receivedAt },
+        });
+      }
+      await this.prisma.messageIdentity.deleteMany({ where });
       await this.prisma.securityIncidentLink.deleteMany({ where });
       await this.prisma.securityIncidentEvent.deleteMany({ where });
       await this.prisma.securityIncident.deleteMany({ where });

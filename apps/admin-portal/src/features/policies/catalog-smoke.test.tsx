@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderWithProviders } from '@/test';
 import {
@@ -10,7 +10,7 @@ import {
   summaryToText,
   type BuilderLeaf,
 } from './builder';
-import { EditorHarness, modelOf } from './builder/test-support/harness';
+import { currentDefinition, EditorHarness, modelOf, ruleOf } from './builder/test-support/harness';
 import { REAL_BUILDER_CATALOG, REAL_CATALOG } from './test-data';
 
 /**
@@ -53,7 +53,9 @@ describe('the real catalogue snapshot drives the builder', () => {
     expect(catalog.fields).toHaveLength(REAL_CATALOG.fields.length);
     expect(catalog.fields.length).toBeGreaterThanOrEqual(76);
     expect(catalog.operatorDefinitions).toHaveLength(18);
-    expect(catalog.actionDefinitions).toHaveLength(9);
+    // Step ATP-4: ESCALATE (optional severity) is the tenth action.
+    expect(catalog.actionDefinitions).toHaveLength(10);
+    expect(catalog.actionDefinitions.map((a) => a.type)).toContain('ESCALATE');
     expect(catalog.timeZones).toContain('UTC');
     expect(catalog.limits.documentBytes).toBe(262_144);
   });
@@ -95,5 +97,53 @@ describe('the real catalogue snapshot drives the builder', () => {
     expect(screen.queryByText(/value cannot be edited here/)).not.toBeInTheDocument();
     // The model builds back to the same document (nothing lost on the way through the editor).
     expect(buildDefinition(model).definition).toEqual(doc);
+  });
+
+  it('step ATP-4: offers ESCALATE with an optional severity and the threat protection fields', async () => {
+    expect(catalog.fields.map((f) => f.name)).toEqual(
+      expect.arrayContaining([
+        'atp.score',
+        'atp.severity',
+        'qr.present',
+        'qr.url_threat',
+        'qr.decode_incomplete',
+        'ti.match',
+        'ti.sender_match',
+        'ti.tenant_indicator',
+        'attachment.static_codes',
+      ]),
+    );
+    const escalate = catalog.actionDefinitions.find((a) => a.type === 'ESCALATE');
+    expect(escalate?.kind).toBe('non_terminal');
+    expect(escalate?.params.map((p) => [p.name, p.required])).toEqual([['severity', false]]);
+    const doc = {
+      dslVersion: 'policy-dsl/1',
+      direction: 'inbound',
+      priority: 120,
+      rules: [
+        {
+          id: 'escalate-high-atp',
+          priority: 10,
+          when: { field: 'atp.severity', op: 'gte', value: 'high' },
+          actions: [],
+        },
+      ],
+    };
+    const { user } = renderWithProviders(
+      <EditorHarness initial={modelOf(doc)} catalog={catalog} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Add action' }));
+    const menu = await screen.findByRole('menu');
+    await user.click(within(menu).getByRole('menuitem', { name: escalate!.label }));
+    // The optional severity is not written until chosen.
+    expect(ruleOf(currentDefinition()).actions).toEqual([{ type: 'ESCALATE' }]);
+    const group = screen.getByRole('group', { name: `Action 1 of 1: ${escalate!.label}` });
+    await user.click(within(group).getByRole('combobox', { name: /Incident severity/ }));
+    await user.click(await screen.findByRole('option', { name: /^Critical/ }));
+    expect(ruleOf(currentDefinition()).actions).toEqual([
+      { type: 'ESCALATE', severity: 'critical' },
+    ]);
+    const text = summaryToText(summarizeDefinition(currentDefinition(), catalog));
+    expect(text).toContain(catalog.fields.find((f) => f.name === 'atp.severity')!.label);
   });
 });

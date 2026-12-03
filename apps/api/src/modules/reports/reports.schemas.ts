@@ -532,3 +532,122 @@ export const TOP_DOMAINS_REPORT_EXAMPLE: TopDomainsReport = {
   ],
   unattributed: { inbound: 4, threats: 1 },
 };
+
+// ---------------------------------------------------------------- step ATP-4 A8: GET /reports/atp
+
+/** `email_messages.atp_severity` values plus `unscored` (NULL: no ATP severity recorded). */
+export const ATP_REPORT_SEVERITY_KEYS = ['low', 'medium', 'high', 'critical', 'unscored'] as const;
+/** Incident severities of the `incidents` section. */
+export const ATP_REPORT_INCIDENT_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+/** `sandbox_submissions.status` values. */
+export const SANDBOX_SUBMISSION_STATUSES = [
+  'pending',
+  'submitted',
+  'completed',
+  'failed',
+  'expired',
+  'skipped',
+] as const;
+/** `sandbox_submissions.sandbox_verdict` values plus `none` (no verdict yet or skipped). */
+export const SANDBOX_REPORT_VERDICT_KEYS = [
+  'clean',
+  'suspicious',
+  'malicious',
+  'unknown',
+  'error',
+  'timeout',
+  'none',
+] as const;
+
+export const AtpReportQuerySchema = z.strictObject(range);
+export type AtpReportQuery = z.output<typeof AtpReportQuerySchema>;
+
+const nonNegative = z.number().int().nonnegative();
+
+export const AtpReportSchema = z.object({
+  ...windowFields,
+  severity: z
+    .object({
+      total: nonNegative.describe('Gateway messages received in the window'),
+      ...counts(ATP_REPORT_SEVERITY_KEYS).shape,
+    })
+    .describe(
+      'Messages by ATP severity recorded at policy evaluation (`email_messages.atp_severity`, ' +
+        'under the risk profile bands); `unscored` = none recorded (no risk score, not yet ' +
+        'evaluated, or evaluated before step ATP-4)',
+    ),
+  bec: z
+    .object({ messages: nonNegative.describe('Messages with the final verdict `bec`') })
+    .describe('Business email compromise'),
+  maliciousUrls: z
+    .object({
+      messages: nonNegative.describe('Messages with at least one malicious URL result'),
+      results: nonNegative.describe('Malicious URL results (one per URL and scan round)'),
+    })
+    .describe('URL analysis results with the verdict `malicious`'),
+  sandbox: z
+    .object({
+      submissions: nonNegative.describe('Attachment submissions of messages in the window'),
+      statuses: counts(SANDBOX_SUBMISSION_STATUSES),
+      verdicts: counts(SANDBOX_REPORT_VERDICT_KEYS).describe(
+        'By sandbox verdict; `none` = no verdict (pending, failed, expired or skipped)',
+      ),
+    })
+    .describe('Sandbox (detonation) submissions of your organization by outcome'),
+  qr: z
+    .object({
+      decoded: nonNegative.describe('QR symbols decoded from images'),
+      threats: nonNegative.describe(
+        'Decoded symbols whose URL was judged suspicious or malicious in the same scan round',
+      ),
+    })
+    .describe('QR-code analysis (`qr_code_findings`)'),
+  incidents: z
+    .object({
+      active: z
+        .object({
+          total: nonNegative,
+          ...counts(ATP_REPORT_INCIDENT_SEVERITIES).shape,
+        })
+        .describe(
+          'Active (open, investigating, confirmed, mitigated) `email_threat` incidents now',
+        ),
+      openedInWindow: nonNegative.describe('`email_threat` incidents detected in the window'),
+    })
+    .describe('Advanced threat protection security incidents (category `email_threat`)'),
+  campaigns: z
+    .object({
+      available: z.literal(false),
+      availableFrom: z.literal('ATP-5'),
+    })
+    .describe('Campaign correlation is not available yet (step ATP-5)'),
+});
+export type AtpReport = z.output<typeof AtpReportSchema>;
+
+export const ATP_REPORT_EXAMPLE: AtpReport = {
+  from: '2026-11-05T09:00:00.000Z',
+  to: '2026-11-12T10:00:00.000Z',
+  generatedAt: '2026-11-12T09:30:00.000Z',
+  severity: { total: 12480, low: 11890, medium: 310, high: 92, critical: 18, unscored: 170 },
+  bec: { messages: 7 },
+  maliciousUrls: { messages: 21, results: 26 },
+  sandbox: {
+    submissions: 64,
+    statuses: { pending: 1, submitted: 2, completed: 58, failed: 1, expired: 0, skipped: 2 },
+    verdicts: {
+      clean: 49,
+      suspicious: 5,
+      malicious: 3,
+      unknown: 1,
+      error: 0,
+      timeout: 0,
+      none: 6,
+    },
+  },
+  qr: { decoded: 40, threats: 4 },
+  incidents: {
+    active: { total: 5, low: 0, medium: 1, high: 3, critical: 1 },
+    openedInWindow: 9,
+  },
+  campaigns: { available: false, availableFrom: 'ATP-5' },
+};
