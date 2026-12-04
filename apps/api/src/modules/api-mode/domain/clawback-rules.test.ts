@@ -397,6 +397,8 @@ describe('decideApproval (C6, Q14 rules)', () => {
       expiresAt: new Date(NOW.getTime() + H),
       requestedByUserId: 1n,
       submittedByUserId: 2n,
+      requestedByApiKeyCreatorUserId: null as bigint | null,
+      submittedByApiKeyCreatorUserId: null as bigint | null,
     },
     approver: { kind: 'user' as const, userId: 3n, permissions: ['remediation:purge'] },
     now: NOW,
@@ -420,6 +422,27 @@ describe('decideApproval (C6, Q14 rules)', () => {
     expect(decideApproval({ ...base, approver: { ...base.approver, userId: 2n } })).toMatchObject({
       reason: 'requester',
     });
+  });
+
+  it('the creator of the API key that requested or submitted it is forbidden (step 14.1 AUTHZ-01)', () => {
+    const viaKey = (approval: Partial<typeof base.approval>) =>
+      decideApproval({
+        ...base,
+        approval: {
+          ...base.approval,
+          requestedByUserId: null,
+          submittedByUserId: null,
+          ...approval,
+        },
+      });
+    expect(viaKey({ requestedByApiKeyCreatorUserId: 3n })).toMatchObject({
+      code: 'api_mode_purge_approval_forbidden',
+      reason: 'requester',
+    });
+    expect(viaKey({ submittedByApiKeyCreatorUserId: 3n })).toMatchObject({ reason: 'requester' });
+    expect(
+      viaKey({ requestedByApiKeyCreatorUserId: 9n, submittedByApiKeyCreatorUserId: 9n }),
+    ).toEqual({ allowed: true });
   });
 
   it('not pending, expired, and a stale version', () => {
@@ -690,6 +713,16 @@ describe('purge threshold separation of duties (P2 review fix)', () => {
       threshold: 50,
       selfRaised: false,
     });
+  });
+
+  it('a raise by a user applies to every key of the submit (their API key; step 14.1 AUTHZ-01)', () => {
+    const raise = { raisedBy: A, beforeRaise: 50 };
+    expect(
+      effectivePurgeThreshold({ threshold: 10_000, raise, submitter: ['api_key:k1', A] }),
+    ).toEqual({ threshold: 50, selfRaised: true });
+    expect(
+      effectivePurgeThreshold({ threshold: 10_000, raise, submitter: ['api_key:k1', B] }),
+    ).toEqual({ threshold: 10_000, selfRaised: false });
   });
 
   it('a self-raised threshold still sends a 60-mailbox purge to a second approver', () => {

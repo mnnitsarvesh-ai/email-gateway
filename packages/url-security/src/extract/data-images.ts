@@ -1,4 +1,5 @@
-import { parse } from 'parse5';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import { HtmlTooComplexError, parseHtmlBounded } from './bounded-parse';
 import { attr, elements, srcsetUrls } from './html';
 
 /**
@@ -70,7 +71,15 @@ export function collectDataImages(html: string, limits: DataImageLimits): DataIm
     images.push(image);
     return true;
   };
-  for (const element of elements(parse(html))) {
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html);
+  } catch (err) {
+    // Over the parse bound (step 14.1 CONTENT-01): reported as truncated (`limit.images`).
+    if (err instanceof HtmlTooComplexError) return { images, truncated: true };
+    throw err;
+  }
+  for (const element of elements(document)) {
     const tag = element.tagName;
     let more = true;
     if (tag === 'img') {

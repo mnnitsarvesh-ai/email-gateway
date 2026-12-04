@@ -193,12 +193,14 @@ describe('renderPreview sanitization corpus (Q11)', () => {
     );
     expect(p.body.text).toBe('One\n\nTwoboldbothitalic\n\na\tb\n\n- x\n- y');
   });
-  it('deeply nested HTML (20 000 levels) does not overflow the stack', () => {
-    const deep = '<div>'.repeat(20_000) + 'deep text' + '</div>'.repeat(20_000);
-    const p = html(deep);
-    expect(p.body.text).toBe('deep text');
-    const b = '<b><i>'.repeat(5_000) + 'formatted' + '</i></b>'.repeat(5_000);
+  it('deeply nested HTML is rendered up to the parse depth bound, refused beyond it', () => {
+    const deep = '<div>'.repeat(500) + 'deep text' + '</div>'.repeat(500);
+    expect(html(deep).body.text).toBe('deep text');
+    const b = '<b><i>'.repeat(200) + 'formatted' + '</i></b>'.repeat(200);
     expect(html(b).body.text).toBe('formatted');
+    // Step 14.1 CONTENT-02: 20 000 levels is over the bound (no stack overflow, no long parse).
+    const over = '<div>'.repeat(20_000) + 'deep text' + '</div>'.repeat(20_000);
+    expect(html(over).body).toMatchObject({ text: '', truncated: true });
   });
   it('huge input is bounded and flagged truncated', () => {
     const p = preview({ textPart: 'word '.repeat(60_000), limits: { maxTextChars: 1000 } });
@@ -342,5 +344,35 @@ describe('htmlToPreviewText', () => {
     );
     expect(seen).toEqual(['b', 'c']);
     expect(r.text).toBe('x [link 1] [link 2]');
+  });
+});
+
+describe('hostile bodies (step 14.1 CONTENT-02)', () => {
+  const timed = (patch: Partial<PreviewInput>) => {
+    const started = performance.now();
+    const p = preview(patch);
+    return { p, ms: performance.now() - started };
+  };
+
+  it('renders a URL followed by 256 KiB of closing brackets in bounded time', () => {
+    const { p, ms } = timed({ textPart: `http://a.example/${')'.repeat(262_144)}` });
+    expect(ms).toBeLessThan(3_000);
+    expect(p.body.text.startsWith('hxxp://a[.]example/ [link 1]')).toBe(true);
+    expect(p.links).toHaveLength(1);
+  });
+
+  it('defangs thousands of URLs in one pass', () => {
+    const { p, ms } = timed({ textPart: 'http://u.example/x '.repeat(14_000) });
+    expect(ms).toBeLessThan(3_000);
+    expect(p.body.text).not.toMatch(/http:\/\//);
+  });
+
+  it('reports an over-complex HTML body as truncated instead of parsing it', () => {
+    const { p, ms } = timed({ htmlPart: '<div>'.repeat(262_144 / 5) });
+    expect(ms).toBeLessThan(3_000);
+    expect(p.body).toEqual({ source: 'html', text: '', truncated: true, unavailableReason: null });
+    expect(
+      htmlToPreviewText('<b>'.repeat(10_000), { maxChars: 100, maxNodes: 100 }, () => 1),
+    ).toEqual({ text: '', truncated: true });
   });
 });

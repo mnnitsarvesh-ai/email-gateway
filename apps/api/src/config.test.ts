@@ -1111,6 +1111,13 @@ describe('loadApiConfig: quarantine (step 5.3 §5)', () => {
         LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS: '312',
       }),
     ).toContain('QUARANTINE_MAX_REVIEW_DAYS');
+    // Step 14.1 DATA-01: a mail-bucket expiry rule must outlive hold + review + 7 days.
+    expect(rejection({ ...valid, MAIL_OBJECT_EXPIRY_DAYS: '30' })).toContain(
+      'MAIL_OBJECT_EXPIRY_DAYS',
+    );
+    expect(loadApiConfig({ ...valid, MAIL_OBJECT_EXPIRY_DAYS: '100' })).toMatchObject({
+      MAIL_OBJECT_EXPIRY_DAYS: 100,
+    });
   });
 });
 

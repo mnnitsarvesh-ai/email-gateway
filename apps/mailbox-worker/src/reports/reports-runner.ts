@@ -21,7 +21,7 @@ import { loadOrgSettings } from '../domain/org-settings';
 import type { EmlSink } from '../feeds/eml-sink';
 import type { MailboxMetrics, ReportResult } from '../metrics/mailbox-metrics';
 import type { MailboxRedis } from '../runtime/redis-stores';
-import { big, TX_MAX_WAIT_MS, TX_OPTIONS, TX_TIMEOUT_MS } from '../shared/db';
+import { ACTIVE_ORGANIZATION, big, TX_MAX_WAIT_MS, TX_OPTIONS, TX_TIMEOUT_MS } from '../shared/db';
 import { errorCode, errorFields, InconsistentReadError } from '../shared/errors';
 import {
   latestRiskFacts,
@@ -287,7 +287,8 @@ export class ReportsRunner {
         SELECT id, organization_id, row_version FROM api_user_reports
         WHERE ((status = 'received' AND (next_attempt_at IS NULL OR next_attempt_at <= ${now})
                 AND (lease_until IS NULL OR lease_until < ${now}))
-            OR (status = 'parsing' AND lease_until < ${now})) ${orgs}
+            OR (status = 'parsing' AND lease_until < ${now}))
+          AND ${ACTIVE_ORGANIZATION} ${orgs}
         ORDER BY id
         LIMIT ${REPORT_BATCH}
         FOR UPDATE SKIP LOCKED`;

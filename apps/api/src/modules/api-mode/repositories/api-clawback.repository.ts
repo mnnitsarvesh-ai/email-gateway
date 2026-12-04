@@ -128,6 +128,9 @@ export interface ClawbackRow {
   requestedByType: ActorType;
   requestedByUserId: bigint | null;
   submittedByUserId: bigint | null;
+  /** The API key that created / submitted it (step 14.1 AUTHZ-01). */
+  requestedByApiKeyId: bigint | null;
+  submittedByApiKeyId: bigint | null;
   requestReason: string | null;
   submittedAt: Date | null;
   reportId: bigint | null;
@@ -162,6 +165,8 @@ export interface CreateClawbackRow {
   criteriaSha256: string;
   requestedByType: ActorType;
   requestedByUserId: bigint | null;
+  /** The acting API key (step 14.1 AUTHZ-01), null for a session. */
+  requestedByApiKeyId: bigint | null;
   requestReason: string;
   reportId: bigint | null;
   seedCopyId: bigint | null;
@@ -187,6 +192,7 @@ export type ClawbackUpdate = Partial<{
   approvalDecisionReason: string | null;
   approverPermissionsHash: string | null;
   submittedByUserId: bigint | null;
+  submittedByApiKeyId: bigint | null;
   submittedAt: Date;
   requestReason: string;
   cancelRequestedAt: Date;
@@ -386,6 +392,25 @@ export class ApiClawbackRepository {
     });
   }
 
+  /**
+   * Step 14.1 AUTHZ-01: the user accountable for an API key's requests (`api_keys.created_by_user_id`
+   * with that user's public id), in the organization (replica unless a client is given). Null when
+   * the key or its creator no longer exists.
+   */
+  async apiKeyCreator(
+    scope: TenantScope,
+    apiKeyId: bigint,
+    client?: Tx,
+  ): Promise<{ userId: bigint; userPublicId: string } | null> {
+    const db = client ?? this.reader.client;
+    const key = await db.apiKey.findFirst({
+      where: tenantWhere(scope, { id: apiKeyId }),
+      select: { createdByUserId: true, createdBy: { select: { publicId: true } } },
+    });
+    if (key === null || key.createdByUserId === null || key.createdBy === null) return null;
+    return { userId: key.createdByUserId, userPublicId: key.createdBy.publicId };
+  }
+
   /** Serializes the organization's settings and report-mailbox writes (organization row lock). */
   async lockOrganization(tx: Tx, scope: TenantScope): Promise<boolean> {
     const rows = await tx.$queryRaw<Array<{ id: bigint }>>`
@@ -487,6 +512,7 @@ export class ApiClawbackRepository {
         status: 'searching',
         requestedByType: row.requestedByType,
         requestedByUserId: row.requestedByUserId,
+        requestedByApiKeyId: row.requestedByApiKeyId,
         requestReason: row.requestReason,
         reportId: row.reportId,
         seedCopyId: row.seedCopyId,
@@ -520,7 +546,9 @@ export class ApiClawbackRepository {
              k.approved_by_user_id AS approvedByUserId,
              k.approval_decision_reason AS approvalDecisionReason,
              k.requested_by_type AS requestedByType, k.requested_by_user_id AS requestedByUserId,
-             k.submitted_by_user_id AS submittedByUserId, k.request_reason AS requestReason,
+             k.submitted_by_user_id AS submittedByUserId,
+             k.requested_by_api_key_id AS requestedByApiKeyId,
+             k.submitted_by_api_key_id AS submittedByApiKeyId, k.request_reason AS requestReason,
              k.submitted_at AS submittedAt, k.report_id AS reportId,
              k.seed_copy_id AS seedCopyId, k.seed_copy_received_at AS seedCopyReceivedAt,
              k.signal_at AS signalAt, k.last_error_code AS lastErrorCode,
@@ -582,6 +610,8 @@ export class ApiClawbackRepository {
       requestedByType: r.requestedByType as ActorType,
       requestedByUserId: nullableBig(r.requestedByUserId),
       submittedByUserId: nullableBig(r.submittedByUserId),
+      requestedByApiKeyId: nullableBig(r.requestedByApiKeyId),
+      submittedByApiKeyId: nullableBig(r.submittedByApiKeyId),
       requestReason: (r.requestReason as string | null) ?? null,
       submittedAt: date(r.submittedAt),
       reportId: nullableBig(r.reportId),

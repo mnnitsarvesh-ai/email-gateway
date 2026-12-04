@@ -10074,6 +10074,10 @@ model ApiClawback {
   requestedByUserId       BigInt?                    @map("requested_by_user_id") @db.UnsignedBigInt
   /// Who submitted it (also the requester of a `review_required` automatic clawback) (no FK).
   submittedByUserId       BigInt?                    @map("submitted_by_user_id") @db.UnsignedBigInt
+  /// api_keys.id of the key that created it (step 14.1 AUTHZ-01; its creator never approves) (no FK).
+  requestedByApiKeyId     BigInt?                    @map("requested_by_api_key_id") @db.UnsignedBigInt
+  /// api_keys.id of the key that submitted it (step 14.1 AUTHZ-01) (no FK).
+  submittedByApiKeyId     BigInt?                    @map("submitted_by_api_key_id") @db.UnsignedBigInt
   /// Untrusted operator text.
   requestReason           String?                    @map("request_reason") @db.VarChar(512)
   submittedAt             DateTime?                  @map("submitted_at") @db.DateTime(3)

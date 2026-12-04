@@ -15,7 +15,7 @@ import { classifyFailure } from '../feeds/schedule';
 import type { MailboxMetrics } from '../metrics/mailbox-metrics';
 import type { MailboxClients, ProviderRuntime } from '../runtime/provider-runtime';
 import type { CounterStore } from '../runtime/redis-stores';
-import { big, TX_OPTIONS } from '../shared/db';
+import { ACTIVE_ORGANIZATION, big, TX_OPTIONS } from '../shared/db';
 import { errorFields } from '../shared/errors';
 import { fromGoogleUser, fromGraphUser, inScope, type DirectoryUser } from './directory';
 
@@ -92,6 +92,7 @@ export class InventoryRunner {
         SELECT id FROM api_mode_connections
         WHERE (inventory_requested_at IS NOT NULL OR next_inventory_at IS NULL
                OR next_inventory_at <= ${now})
+          AND ${ACTIVE_ORGANIZATION}
           ${orgFilter}
         ORDER BY (inventory_requested_at IS NULL), next_inventory_at, id
         LIMIT 1

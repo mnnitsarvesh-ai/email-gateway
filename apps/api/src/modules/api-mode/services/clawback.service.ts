@@ -113,6 +113,17 @@ export function permissionsHash(principal: Principal): string {
 }
 
 const userIdOf = (p: Principal): bigint | null => (p.kind === 'user' ? p.userId : null);
+const apiKeyIdOf = (p: Principal): bigint | null => (p.kind === 'api_key' ? p.apiKeyId : null);
+
+/** `api_keys.created_by_user_id` of the requesting / submitting key (step 14.1 AUTHZ-01). */
+type ApiKeyCreators = {
+  requestedByApiKeyCreatorUserId: bigint | null;
+  submittedByApiKeyCreatorUserId: bigint | null;
+};
+const NO_API_KEY_CREATORS: ApiKeyCreators = {
+  requestedByApiKeyCreatorUserId: null,
+  submittedByApiKeyCreatorUserId: null,
+};
 
 /** The stored signal's kind and facts (lenient: unknown documents read as empty). */
 function signalOf(row: ClawbackRow): {
@@ -244,7 +255,12 @@ export class ClawbackService {
     };
   }
 
-  detailView(row: ClawbackRow, principal: Principal, now: Date): ClawbackDetailView {
+  detailView(
+    row: ClawbackRow,
+    principal: Principal,
+    now: Date,
+    creators: ApiKeyCreators = NO_API_KEY_CREATORS,
+  ): ClawbackDetailView {
     const signal = signalOf(row);
     const has = (p: string) => principal.permissions.has(p);
     const purge = has(REMEDIATION_PURGE_PERMISSION);
@@ -257,6 +273,7 @@ export class ClawbackService {
         expiresAt: row.approvalExpiresAt,
         requestedByUserId: row.requestedByUserId,
         submittedByUserId: row.submittedByUserId,
+        ...creators,
       },
       approver: {
         kind: principal.kind,
@@ -381,7 +398,7 @@ export class ClawbackService {
   ): Promise<ClawbackDetailView> {
     const row = await this.repository.clawback(scope, parsePublicId(rawId, 'clawbackId'));
     if (row === null) throw clawbackNotFound();
-    return this.detailView(row, principal, this.now());
+    return this.detailView(row, principal, this.now(), await this.apiKeyCreators(scope, row));
   }
 
   /** `GET /api-mode/clawbacks/{clawbackId}/targets` (v1 cursor bound to the clawback). */
@@ -479,6 +496,7 @@ export class ClawbackService {
           criteriaSha256,
           requestedByType: principal.kind,
           requestedByUserId: userIdOf(principal),
+          requestedByApiKeyId: apiKeyIdOf(principal),
           requestReason: body.reason,
           reportId: null,
           seedCopyId: seed?.id ?? null,
@@ -521,6 +539,25 @@ export class ClawbackService {
   }
 
   // ---- submit (C14 #5, #6) ----------------------------------------------------------------------
+
+  /**
+   * Step 14.1 AUTHZ-01: the users accountable for the API keys that created and submitted the
+   * clawback (their creators), for the C6 "not the requester" rule.
+   */
+  private async apiKeyCreators(
+    scope: TenantScope,
+    row: ClawbackRow,
+    tx?: Tx,
+  ): Promise<ApiKeyCreators> {
+    const creator = async (apiKeyId: bigint | null): Promise<bigint | null> =>
+      apiKeyId === null
+        ? null
+        : ((await this.repository.apiKeyCreator(scope, apiKeyId, tx))?.userId ?? null);
+    return {
+      requestedByApiKeyCreatorUserId: await creator(row.requestedByApiKeyId),
+      submittedByApiKeyCreatorUserId: await creator(row.submittedByApiKeyId),
+    };
+  }
 
   private async lock(tx: Tx, scope: TenantScope, publicId: string): Promise<ClawbackRow> {
     const row = await this.repository.lockClawback(tx, scope, publicId);
@@ -664,6 +701,7 @@ export class ClawbackService {
           approvalDecisionReason: null,
           approverPermissionsHash: null,
           submittedByUserId: userIdOf(principal),
+          submittedByApiKeyId: apiKeyIdOf(principal),
           submittedAt: now,
           ...(row.requestReason === null && { requestReason: s.reason }),
           nextStepAt: decision.status === 'queued' ? now : null,
@@ -831,6 +869,7 @@ export class ClawbackService {
             expiresAt: row.approvalExpiresAt,
             requestedByUserId: row.requestedByUserId,
             submittedByUserId: row.submittedByUserId,
+            ...(await this.apiKeyCreators(scope, row, tx)),
           },
           approver: {
             kind: principal.kind,

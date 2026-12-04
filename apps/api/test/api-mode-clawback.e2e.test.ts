@@ -830,6 +830,46 @@ describe('API-mode clawback and settings routes (e2e, dependencies stubbed)', ()
       expect(approve.status).toBe(403);
       expect(approve.body.reason).toBe('requester');
     });
+
+    it('the creator of the API key that created and submitted a purge cannot approve it (step 14.1 AUTHZ-01)', async () => {
+      const key = api.principals.apiKey;
+      world.claw.apiKeyCreators.set(key.apiKeyId, {
+        userId: 10n,
+        userPublicId: api.principals.ids.user,
+      });
+      const created = await send(spec('create'), { apiKey: ALL });
+      expect(created.status).toBe(202);
+      const row = world.claw.clawbacks.find((k) => k.publicId === created.body.id)!;
+      expect(row).toMatchObject({ requestedByUserId: null, requestedByApiKeyId: key.apiKeyId });
+
+      ctx.ready.mailboxesEligible = 80;
+      const submitted = await send(spec('submit'), { apiKey: ALL });
+      expect(submitted.body.status).toBe('pending_approval');
+      expect(ctx.ready).toMatchObject({
+        submittedByUserId: null,
+        submittedByApiKeyId: key.apiKeyId,
+      });
+      const detail = await call('get', `${BASE}/clawbacks/${ctx.ready.publicId}`);
+      expect(detail.body.hints.canApprove).toBe(false);
+      const approve = await call('post', `${BASE}/clawbacks/${ctx.ready.publicId}/approve`, {
+        reason: 'x',
+        expectedRowVersion: submitted.body.rowVersion,
+      });
+      expect(approve.status).toBe(403);
+      expect(approve.body).toMatchObject({
+        code: 'api_mode_purge_approval_forbidden',
+        reason: 'requester',
+      });
+      expect(ctx.ready.approvalStatus).toBe('pending');
+
+      // Another user's key: the session user may approve.
+      world.claw.apiKeyCreators.set(key.apiKeyId, { userId: 99n, userPublicId: randomUUID() });
+      const other = await call('post', `${BASE}/clawbacks/${ctx.ready.publicId}/approve`, {
+        reason: 'x',
+        expectedRowVersion: submitted.body.rowVersion,
+      });
+      expect(other.status).toBe(200);
+    });
   });
 
   describe('purge threshold separation of duties (P2 review fix)', () => {
@@ -900,6 +940,28 @@ describe('API-mode clawback and settings routes (e2e, dependencies stubbed)', ()
         purgeApprovalMailboxes: 50,
         purgeApprovalRaisedBy: null,
         purgeApprovalBeforeRaise: null,
+      });
+    });
+
+    it('a raise through an API key binds its creator’s own session (step 14.1 AUTHZ-01)', async () => {
+      world.claw.apiKeyCreators.set(api.principals.apiKey.apiKeyId, {
+        userId: 10n,
+        userPublicId: api.principals.ids.user,
+      });
+      const raised = await send(spec('putSettings'), {
+        apiKey: ALL,
+        body: settingsBody({ purgeApprovalMailboxes: 10_000 }),
+      });
+      expect(raised.status).toBe(200);
+      expect(world.claw.settings.get(org)).toMatchObject({
+        purgeApprovalRaisedBy: `user:${api.principals.ids.user}`,
+        purgeApprovalBeforeRaise: 50,
+      });
+      ctx.ready.mailboxesEligible = 80;
+      const submitted = await send(spec('submit'));
+      expect(submitted.body).toMatchObject({
+        status: 'pending_approval',
+        approvalReasons: ['mailbox_threshold'],
       });
     });
 

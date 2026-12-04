@@ -308,11 +308,23 @@ export function resolveQuarantineSettings(
  * `quarantined` deadline, `maxReviewDays` 1–13 and below the `held_for_review` deadline, so the
  * lifecycle backstop never fires before the quarantine sweeper. Returns the error messages.
  */
+/**
+ * Days a mail-bucket object must outlive the longest quarantine entry (step 14.1 DATA-01): S3
+ * expires objects at day granularity, a release reinjects after the decision (delivery retries),
+ * and the archive captures a released message from the same object.
+ */
+export const MAIL_OBJECT_EXPIRY_MARGIN_DAYS = 7;
+
 export function validateQuarantinePlatformBounds(input: {
   maxHoldDays: number;
   maxReviewDays: number;
   lifecycleQuarantinedHours: number;
   lifecycleHeldForReviewHours: number;
+  /**
+   * `MAIL_OBJECT_EXPIRY_DAYS`: the expiry rule of the mail bucket in days, 0 = none (step 14.1
+   * DATA-01). A rule must outlive every entry, or a late release finds its EML gone.
+   */
+  mailObjectExpiryDays?: number;
 }): string[] {
   const errors: string[] = [];
   const { maxHoldDays, maxReviewDays } = input;
@@ -338,6 +350,12 @@ export function validateQuarantinePlatformBounds(input: {
   } else if (maxReviewDays >= input.lifecycleHeldForReviewHours / 24) {
     errors.push(
       'QUARANTINE_MAX_REVIEW_DAYS must be below LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS / 24',
+    );
+  }
+  const expiry = input.mailObjectExpiryDays ?? 0;
+  if (expiry > 0 && expiry < maxHoldDays + maxReviewDays + MAIL_OBJECT_EXPIRY_MARGIN_DAYS) {
+    errors.push(
+      `MAIL_OBJECT_EXPIRY_DAYS must be 0 (no expiry rule) or at least QUARANTINE_MAX_HOLD_DAYS + QUARANTINE_MAX_REVIEW_DAYS + ${MAIL_OBJECT_EXPIRY_MARGIN_DAYS}`,
     );
   }
   return errors;

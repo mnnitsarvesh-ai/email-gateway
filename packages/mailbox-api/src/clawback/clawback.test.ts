@@ -1094,6 +1094,8 @@ describe('decidePurgeApproval (C6 "Rules", mirrors checkApprover)', () => {
     expiresAt: new Date(NOW.getTime() + 3600_000),
     requestedByUserId: '5',
     submittedByUserId: '6',
+    requestedByApiKeyCreatorUserId: null,
+    submittedByApiKeyCreatorUserId: null,
   };
   type Input = Parameters<typeof decidePurgeApproval>[0];
   const decide = (overrides: {
@@ -1123,6 +1125,27 @@ describe('decidePurgeApproval (C6 "Rules", mirrors checkApprover)', () => {
       'missing permission',
       { approver: { permissions: ['remediation:write'] } },
       { allowed: false, code: 'api_mode_purge_approval_forbidden', reason: 'missing_permission' },
+    ],
+    [
+      'creator of the API key that requested it (step 14.1 AUTHZ-01)',
+      {
+        approver: { userId: '7' },
+        request: { requestedByUserId: null, requestedByApiKeyCreatorUserId: '7' },
+      },
+      { allowed: false, code: 'api_mode_purge_approval_forbidden', reason: 'requester' },
+    ],
+    [
+      'creator of the API key that submitted it (step 14.1 AUTHZ-01)',
+      {
+        approver: { userId: '7' },
+        request: { submittedByUserId: null, submittedByApiKeyCreatorUserId: '7' },
+      },
+      { allowed: false, code: 'api_mode_purge_approval_forbidden', reason: 'requester' },
+    ],
+    [
+      'allowed when another user created the requesting key',
+      { request: { requestedByUserId: null, requestedByApiKeyCreatorUserId: '8' } },
+      { allowed: true },
     ],
     [
       'requester',

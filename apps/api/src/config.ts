@@ -864,6 +864,8 @@ const quarantineConfigShape = {
   /** Read for the hold/review validation only (the event-relay sweeper enforces them). */
   LIFECYCLE_DEADLINE_QUARANTINED_HOURS: int(1).default(2160),
   LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS: int(1).default(336),
+  /** Expiry rule of the mail bucket in days, 0 = none; validated against the holds (14.1 DATA-01). */
+  MAIL_OBJECT_EXPIRY_DAYS: int(0, 3650).default(0),
   QUARANTINE_TX_TIMEOUT_MS: int(120_000, 600_000).default(120_000),
   QUARANTINE_RELEASE_MAX_VERDICT_AGE_HOURS: int(1, 720).default(72),
   QUARANTINE_RELEASE_SIGNATURE_MAX_LAG_HOURS: int(1, 168).default(24),
@@ -1188,6 +1190,7 @@ export function validateQuarantineConfig(
     | 'QUARANTINE_MAX_REVIEW_DAYS'
     | 'LIFECYCLE_DEADLINE_QUARANTINED_HOURS'
     | 'LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS'
+    | 'MAIL_OBJECT_EXPIRY_DAYS'
   >,
   ctx: z.RefinementCtx,
 ): void {
@@ -1196,14 +1199,17 @@ export function validateQuarantineConfig(
     maxReviewDays: cfg.QUARANTINE_MAX_REVIEW_DAYS,
     lifecycleQuarantinedHours: cfg.LIFECYCLE_DEADLINE_QUARANTINED_HOURS,
     lifecycleHeldForReviewHours: cfg.LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS,
+    mailObjectExpiryDays: cfg.MAIL_OBJECT_EXPIRY_DAYS,
   });
   for (const message of errors) {
     ctx.addIssue({
       code: 'custom',
       path: [
-        message.startsWith('QUARANTINE_MAX_REVIEW_DAYS')
-          ? 'QUARANTINE_MAX_REVIEW_DAYS'
-          : 'QUARANTINE_MAX_HOLD_DAYS',
+        message.startsWith('MAIL_OBJECT_EXPIRY_DAYS')
+          ? 'MAIL_OBJECT_EXPIRY_DAYS'
+          : message.startsWith('QUARANTINE_MAX_REVIEW_DAYS')
+            ? 'QUARANTINE_MAX_REVIEW_DAYS'
+            : 'QUARANTINE_MAX_HOLD_DAYS',
       ],
       message,
     });

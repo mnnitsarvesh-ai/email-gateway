@@ -168,6 +168,21 @@ describe('connection health', () => {
     }
   });
 
+  it('step 14.1 DATA-02: a suspended or deleted organization’s connections are not claimed', async () => {
+    const { connection } = await healthyConnection('inactive-org');
+    const { components } = h.worker({ config });
+    try {
+      for (const status of ['suspended', 'deleted'] as const) {
+        await h.prisma.organization.update({ where: { id: org }, data: { status } });
+        expect(await components.health.claim(50)).not.toContain(connection.id);
+      }
+      await h.prisma.organization.update({ where: { id: org }, data: { status: 'active' } });
+      expect(await components.health.claim(50)).toContain(connection.id);
+    } finally {
+      await h.prisma.organization.update({ where: { id: org }, data: { status: 'active' } });
+    }
+  });
+
   it('no transition on an equal status', async () => {
     const { connection } = await healthyConnection('equal');
     const { components } = h.worker({ config });

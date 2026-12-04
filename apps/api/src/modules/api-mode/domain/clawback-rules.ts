@@ -475,6 +475,9 @@ export interface ApprovalDecisionInput {
     expiresAt: Date | null;
     requestedByUserId: bigint | null;
     submittedByUserId: bigint | null;
+    /** `api_keys.created_by_user_id` of the requesting / submitting key (step 14.1 AUTHZ-01). */
+    requestedByApiKeyCreatorUserId: bigint | null;
+    submittedByApiKeyCreatorUserId: bigint | null;
   };
   approver: { kind: 'user' | 'api_key'; userId: bigint | null; permissions: readonly string[] };
   now: Date;
@@ -502,6 +505,8 @@ export function decideApproval(input: ApprovalDecisionInput): ApprovalRouteDecis
       expiresAt: new Date(input.now.getTime() + 1),
       requestedByUserId: null,
       submittedByUserId: null,
+      requestedByApiKeyCreatorUserId: null,
+      submittedByApiKeyCreatorUserId: null,
     },
     now: input.now,
   });
@@ -527,6 +532,8 @@ export function decideApproval(input: ApprovalDecisionInput): ApprovalRouteDecis
       expiresAt: input.approval.expiresAt,
       requestedByUserId: id(input.approval.requestedByUserId),
       submittedByUserId: id(input.approval.submittedByUserId),
+      requestedByApiKeyCreatorUserId: id(input.approval.requestedByApiKeyCreatorUserId),
+      submittedByApiKeyCreatorUserId: id(input.approval.submittedByApiKeyCreatorUserId),
     },
     now: input.now,
   });
@@ -737,14 +744,23 @@ export function nextPurgeThresholdRaise(input: {
  * The purge approval threshold that applies to a submit by `submitter` (a principal key): the
  * stored threshold, except for the principal who raised it, whose purges are still checked
  * against the value before their raise — nobody can lift the second-approver rule for themselves.
+ * `submitter` may list several keys for one submit (step 14.1 AUTHZ-01: an API key and the user
+ * accountable for it, its creator); any of them matching the raiser applies the earlier value.
  */
 export function effectivePurgeThreshold(input: {
   threshold: number;
   raise: PurgeThresholdRaise;
-  submitter: string;
+  submitter: string | readonly string[];
 }): { threshold: number; selfRaised: boolean } {
-  const { threshold, raise, submitter } = input;
-  if (raise.raisedBy === submitter && raise.beforeRaise !== null && raise.beforeRaise < threshold) {
+  const { threshold, raise } = input;
+  const submitters: readonly string[] =
+    typeof input.submitter === 'string' ? [input.submitter] : input.submitter;
+  if (
+    raise.raisedBy !== null &&
+    submitters.includes(raise.raisedBy) &&
+    raise.beforeRaise !== null &&
+    raise.beforeRaise < threshold
+  ) {
     return { threshold: raise.beforeRaise, selfRaised: true };
   }
   return { threshold, selfRaised: false };

@@ -258,6 +258,9 @@ export async function approve(
       expiresAt: row.approvalExpiresAt,
       requestedByUserId: row.requestedByUserId?.toString() ?? null,
       submittedByUserId: row.submittedByUserId?.toString() ?? null,
+      // The api resolves the requesting keys' creators (step 14.1 AUTHZ-01); these tests act as users.
+      requestedByApiKeyCreatorUserId: null,
+      submittedByApiKeyCreatorUserId: null,
     },
     now,
   });

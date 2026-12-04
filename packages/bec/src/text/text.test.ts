@@ -18,6 +18,16 @@ const analyze = (text: string, over: Partial<TextInput> = {}) =>
   analyzeText(input(text, over), lexicon, { maxChars: 40_000 });
 
 describe('htmlToText', () => {
+  it('marks over-complex markup incomplete without a long parse (step 14.1 CONTENT-01)', () => {
+    const started = performance.now();
+    expect(htmlToText(`<p>pay now</p>${'<div>'.repeat(200_000)}`)).toEqual({
+      text: '',
+      incomplete: true,
+      nodes: 0,
+    });
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
   it('keeps text nodes, drops script/style/head/template/noscript, decodes entities', () => {
     const r = htmlToText(
       '<html><head><title>T</title><style>p{}</style></head><body><script>alert(1)</script><noscript>ns</noscript><template>tp</template><p>Buy&nbsp;gift &amp; cards</p><div>next</div></body></html>',
@@ -34,8 +44,11 @@ describe('htmlToText', () => {
     expect(r.incomplete).toBe(true);
   });
   it('handles deeply nested markup iteratively', () => {
-    const html = '<div>'.repeat(5000) + 'deep' + '</div>'.repeat(5000);
+    const html = '<div>'.repeat(500) + 'deep' + '</div>'.repeat(500);
     expect(htmlToText(html).text).toContain('deep');
+    // Beyond the parse depth bound (step 14.1 CONTENT-01) the result is incomplete instead.
+    const over = '<div>'.repeat(5000) + 'deep' + '</div>'.repeat(5000);
+    expect(htmlToText(over)).toMatchObject({ text: '', incomplete: true });
   });
 });
 

@@ -53,6 +53,13 @@ export interface PurgeApprovalDecisionInput {
     requestedByUserId: string | null;
     /** `api_clawbacks.submitted_by_user_id`. */
     submittedByUserId: string | null;
+    /**
+     * `api_keys.created_by_user_id` of the key that created / submitted the clawback (step 14.1
+     * AUTHZ-01): the user accountable for that key's requests, as quarantine Q14. Null for a
+     * session, a system clawback, or a key whose creator is gone.
+     */
+    requestedByApiKeyCreatorUserId: string | null;
+    submittedByApiKeyCreatorUserId: string | null;
   };
   now: Date;
 }
@@ -77,7 +84,8 @@ export type PurgeApprovalDecision =
  * C6 "Rules", in the order of `checkApprover`: not a user principal → `api_key`; without
  * `remediation:purge` → `missing_permission`; the request is not `pending` → `not_pending`; it
  * expired (`expiresAt ≤ now`, or no expiry stored) → `expired`; the approver is the requester or
- * the submitter (by user id) → `requester`. Applies to approve and deny alike.
+ * the submitter (by user id), or created the API key that requested or submitted it → `requester`.
+ * Applies to approve and deny alike.
  */
 export function decidePurgeApproval(input: PurgeApprovalDecisionInput): PurgeApprovalDecision {
   const { approver, request } = input;
@@ -93,10 +101,13 @@ export function decidePurgeApproval(input: PurgeApprovalDecisionInput): PurgeApp
   if (request.expiresAt === null || request.expiresAt.getTime() <= input.now.getTime()) {
     return notPending('expired');
   }
-  if (
-    (request.requestedByUserId !== null && request.requestedByUserId === approver.userId) ||
-    (request.submittedByUserId !== null && request.submittedByUserId === approver.userId)
-  ) {
+  const accountable = [
+    request.requestedByUserId,
+    request.submittedByUserId,
+    request.requestedByApiKeyCreatorUserId,
+    request.submittedByApiKeyCreatorUserId,
+  ];
+  if (accountable.some((userId) => userId !== null && userId === approver.userId)) {
     return forbidden('requester');
   }
   return { allowed: true };

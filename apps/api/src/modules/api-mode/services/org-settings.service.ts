@@ -98,6 +98,23 @@ export class OrgSettingsService {
   }
 
   /**
+   * Step 14.1 AUTHZ-01: the principal keys one action of `principal` counts for in the P2
+   * separation-of-duties rule: its own key and, for an API key, the user accountable for it (the
+   * key's creator), so a threshold raised through a key binds its creator's session and the reverse.
+   * The first entry is the one a raise records (the creator for a key that still has one).
+   */
+  private async accountableKeys(
+    scope: TenantScope,
+    principal: Principal,
+    tx: Tx,
+  ): Promise<string[]> {
+    const own = principalKey(principal);
+    if (principal.kind !== 'api_key') return [own];
+    const creator = await this.repository.apiKeyCreator(scope, principal.apiKeyId, tx);
+    return creator === null ? [own] : [`user:${creator.userPublicId}`, own];
+  }
+
+  /**
    * The settings a purge submit by `principal` is decided with (in the caller's transaction):
    * the effective settings and the purge approval threshold that applies to that principal —
    * the value before their own raise when they raised it (P2 separation of duties).
@@ -120,7 +137,7 @@ export class OrgSettingsService {
           raisedBy: row?.purgeApprovalRaisedBy ?? null,
           beforeRaise: row?.purgeApprovalBeforeRaise ?? null,
         },
-        submitter: principalKey(principal),
+        submitter: await this.accountableKeys(scope, principal, tx),
       }),
     };
   }
@@ -191,7 +208,7 @@ export class OrgSettingsService {
               raisedBy: current?.purgeApprovalRaisedBy ?? null,
               beforeRaise: current?.purgeApprovalBeforeRaise ?? null,
             },
-            actor: principalKey(principal),
+            actor: (await this.accountableKeys(scope, principal, tx))[0]!,
           });
           const write = {
             internalMailEnabled: body.internalMailEnabled,

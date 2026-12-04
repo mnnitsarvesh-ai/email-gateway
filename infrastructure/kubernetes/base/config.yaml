@@ -41,6 +41,9 @@ data:
   # token key is the Secret email-gateway-quarantine-download-key, mounted in the api only.
   QUARANTINE_MAX_HOLD_DAYS: '60'
   QUARANTINE_MAX_REVIEW_DAYS: '13'
+  # The mail bucket's lifecycle expiry in days (0 = none); set it to the bucket rule
+  # (mail_retention_days, default 100): validated ≥ hold + review + 7 (step 14.1 DATA-01).
+  MAIL_OBJECT_EXPIRY_DAYS: '100'
   QUARANTINE_RELEASE_MAX_VERDICT_AGE_HOURS: '72'
   QUARANTINE_RELEASE_SIGNATURE_MAX_LAG_HOURS: '24'
   LIFECYCLE_DEADLINE_QUARANTINED_HOURS: '2160'

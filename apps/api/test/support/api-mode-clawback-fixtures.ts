@@ -55,6 +55,8 @@ export class ClawbackStore {
   targets: StoredTarget[] = [];
   reports: StoredReport[] = [];
   settings = new Map<bigint, OrgSettingsRow>();
+  /** `api_keys.id` → its creator (`created_by_user_id`, public id) (step 14.1 AUTHZ-01). */
+  apiKeyCreators = new Map<bigint, { userId: bigint; userPublicId: string }>();
   outbox: OutboxRow[] = [];
   /** `notification_alert_windows` keys (`org:kind:scope:windowStart`) → event count. */
   alertWindows = new Map<string, number>();
@@ -80,6 +82,7 @@ export class ClawbackStore {
     this.targets = [];
     this.reports = [];
     this.settings.clear();
+    this.apiKeyCreators.clear();
     this.outbox = [];
     this.alertWindows.clear();
     this.reportMailboxes.clear();
@@ -141,6 +144,8 @@ export function seedClawback(
     requestedByType: 'user',
     requestedByUserId: null,
     submittedByUserId: null,
+    requestedByApiKeyId: null,
+    submittedByApiKeyId: null,
     requestReason: 'Seeded by the test',
     submittedAt: null,
     reportId: null,
@@ -396,6 +401,7 @@ export function clawbackRepositoryDouble(
         criteria: clone(row.criteria),
         requestedByType: row.requestedByType,
         requestedByUserId: row.requestedByUserId,
+        requestedByApiKeyId: row.requestedByApiKeyId,
         requestReason: row.requestReason,
         reportId: row.reportId,
         seedCopyId: row.seedCopyId,
@@ -438,6 +444,8 @@ export function clawbackRepositoryDouble(
       const k = findClawback(scope, publicId);
       return Promise.resolve(k ? clawbackView(k) : null);
     },
+    apiKeyCreator: (_scope: TenantScope, apiKeyId: bigint) =>
+      Promise.resolve(s.apiKeyCreators.get(apiKeyId) ?? null),
     lockClawback: (_tx: unknown, scope: TenantScope, publicId: string) => {
       const k = findClawback(scope, publicId);
       return Promise.resolve(k ? clawbackView(k) : null);

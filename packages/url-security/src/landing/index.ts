@@ -1,4 +1,5 @@
-import { parse, type DefaultTreeAdapterTypes } from 'parse5';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import { HtmlTooComplexError, parseHtmlBounded } from '../extract/bounded-parse';
 import { normalizeUrl, registrableDomainOf } from '../normalize/url';
 
 /**
@@ -64,7 +65,20 @@ export function extractLandingFeatures(
   brands: readonly TitleBrand[] = [],
   maxChars = 262_144,
 ): LandingFeatures {
-  const document = parse(html.slice(0, maxChars));
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html.slice(0, maxChars));
+  } catch (err) {
+    // Over the parse bound (step 14.1 CONTENT-01): no static features.
+    if (!(err instanceof HtmlTooComplexError)) throw err;
+    return {
+      passwordFields: 0,
+      forms: 0,
+      crossOriginFormAction: false,
+      formActionHosts: [],
+      titleBrandMatches: [],
+    };
+  }
   const page = normalizeUrl(pageUrl);
   const pageHost = page.ok ? page.url.host : null;
   const pageRegistrable = page.ok ? (page.url.registrableDomain ?? page.url.host) : null;

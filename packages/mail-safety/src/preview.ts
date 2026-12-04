@@ -170,15 +170,21 @@ class LinkRegistry {
 /** Replaces every http(s)/www URL of `text` with its defanged form (and a link number). */
 function defangInline(text: string, links: LinkRegistry | null): string {
   const { occurrences } = extractFromText(text, { maxOccurrences: 5000 });
-  let out = text;
-  for (const o of [...occurrences].sort((a, b) => b.range.start - a.range.start)) {
-    if (o.range.start < 0 || o.range.end > out.length) continue;
+  // Built in one forward pass (step 14.1 CONTENT-02): splicing each URL into the whole text
+  // copies it once per occurrence.
+  const pieces: string[] = [];
+  let at = 0;
+  for (const o of [...occurrences].sort((a, b) => a.range.start - b.range.start)) {
+    if (o.range.start < at || o.range.end > text.length) continue;
     const display = links
       ? links.register(o.candidate)
       : { n: 0, displayUrl: defangUrl(o.candidate).displayUrl };
     const marker = links ? ` [link ${display.n}]` : '';
-    out = out.slice(0, o.range.start) + display.displayUrl + marker + out.slice(o.range.end);
+    pieces.push(text.slice(at, o.range.start), display.displayUrl, marker);
+    at = o.range.end;
   }
+  pieces.push(text.slice(at));
+  const out = pieces.join('');
   // Anything that still says http(s):// (outside the extractor's rules) is defanged as text.
   return out.replace(/\bhttp(s?):\/\//gi, 'hxxp$1://');
 }

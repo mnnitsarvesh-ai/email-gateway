@@ -157,6 +157,14 @@ describe('policy-engine config: quarantine (step 5.3 §5, Q19, Q22, Q23, Q28)', 
     ).toEqual([]);
   });
 
+  it('refuses a mail-bucket expiry shorter than the longest entry (step 14.1 DATA-01)', () => {
+    expect(issues({ MAIL_OBJECT_EXPIRY_DAYS: '0' })).toEqual([]);
+    expect(issues({ MAIL_OBJECT_EXPIRY_DAYS: '100' })).toEqual([]);
+    // 60 + 13 + 7 = 80 days.
+    expect(issues({ MAIL_OBJECT_EXPIRY_DAYS: '79' }).join()).toContain('MAIL_OBJECT_EXPIRY_DAYS');
+    expect(issues({ MAIL_OBJECT_EXPIRY_DAYS: '30' }).join()).toContain('MAIL_OBJECT_EXPIRY_DAYS');
+  });
+
   it('requires the sign-only click-token key while policy URL rewriting is enabled', () => {
     const { URL_TOKEN_KEY_CURRENT: _key, ...rest } = base;
     expect(() => loadWorkerConfig(rest)).toThrow(ConfigValidationError);

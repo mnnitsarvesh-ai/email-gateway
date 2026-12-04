@@ -9,9 +9,13 @@ variable "kms_key_arn" {
 }
 
 variable "mail_retention_days" {
-  description = "Days to keep processed EML/attachments in the mail bucket. Archive retention is per tenant."
+  description = "Days to keep processed EML/attachments in the mail bucket (archive retention is per tenant). Must outlive the longest quarantine entry: QUARANTINE_MAX_HOLD_DAYS (max 80) + QUARANTINE_MAX_REVIEW_DAYS (max 13) + 7 days margin, so a late release still finds its EML (step 14.1 DATA-01). Pass the same value to the api and policy-engine as MAIL_OBJECT_EXPIRY_DAYS, which they validate at start-up."
   type        = number
-  default     = 30
+  default     = 100
+  validation {
+    condition     = var.mail_retention_days >= 100
+    error_message = "mail_retention_days must be at least 100 (QUARANTINE_MAX_HOLD_DAYS 80 + QUARANTINE_MAX_REVIEW_DAYS 13 + 7 days margin)."
+  }
 }
 
 variable "archive_export_expiry_days" {

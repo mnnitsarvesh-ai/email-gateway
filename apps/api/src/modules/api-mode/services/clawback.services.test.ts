@@ -106,6 +106,8 @@ function clawback(patch: Partial<ClawbackRow> = {}): ClawbackRow {
     requestedByType: 'user',
     requestedByUserId: 77n,
     submittedByUserId: 78n,
+    requestedByApiKeyId: null,
+    submittedByApiKeyId: null,
     requestReason: 'x',
     submittedAt: NOW,
     reportId: null,

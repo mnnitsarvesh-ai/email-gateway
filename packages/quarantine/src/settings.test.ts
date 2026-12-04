@@ -138,6 +138,21 @@ describe('quarantine settings (Q24)', () => {
     ]);
     expect(validateQuarantinePlatformBounds({ ...ok, maxReviewDays: 14 })).toHaveLength(1);
   });
+
+  it('a mail-bucket expiry must outlive every entry (step 14.1 DATA-01)', () => {
+    const ok = {
+      maxHoldDays: 60,
+      maxReviewDays: 13,
+      lifecycleQuarantinedHours: 2160,
+      lifecycleHeldForReviewHours: 336,
+    };
+    expect(validateQuarantinePlatformBounds({ ...ok, mailObjectExpiryDays: 0 })).toEqual([]);
+    expect(validateQuarantinePlatformBounds({ ...ok, mailObjectExpiryDays: 80 })).toEqual([]);
+    expect(validateQuarantinePlatformBounds({ ...ok, mailObjectExpiryDays: 30 })).toEqual([
+      'MAIL_OBJECT_EXPIRY_DAYS must be 0 (no expiry rule) or at least QUARANTINE_MAX_HOLD_DAYS + QUARANTINE_MAX_REVIEW_DAYS + 7',
+    ]);
+    expect(validateQuarantinePlatformBounds({ ...ok, mailObjectExpiryDays: 79 })).toHaveLength(1);
+  });
 });
 
 describe('computeExpiry (Q19)', () => {

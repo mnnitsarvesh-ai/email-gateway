@@ -122,6 +122,8 @@ export class HealthRunner {
          WHERE status IN ('configuring', 'active')
            AND (next_health_check_at IS NULL OR next_health_check_at <= ${now})
            AND (health_claimed_until IS NULL OR health_claimed_until < ${now})
+           -- Step 14.1 DATA-02: no provider call for a suspended or deleted organization.
+           AND organization_id IN (SELECT ao.id FROM organizations ao WHERE ao.status = 'active')
            ${orgFilter('organization_id', this.options.organizationIds)}
          ORDER BY next_health_check_at, id
          LIMIT ${limit}

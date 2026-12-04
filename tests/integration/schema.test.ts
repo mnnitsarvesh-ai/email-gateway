@@ -8063,6 +8063,9 @@ describe('step API-3 API-mode clawback and report schema (37-api-mode-clawback-r
       requested_by_type: ["enum('system','user','api_key')", 'NO'],
       requested_by_user_id: ['bigint unsigned', 'YES'],
       submitted_by_user_id: ['bigint unsigned', 'YES'],
+      // step 14.1 AUTHZ-01 (migration 56): the API key behind the request and the submit
+      requested_by_api_key_id: ['bigint unsigned', 'YES'],
+      submitted_by_api_key_id: ['bigint unsigned', 'YES'],
       request_reason: ['varchar(512)', 'YES'],
       submitted_at: ['datetime(3)', 'YES'],
       report_id: ['bigint unsigned', 'YES'],

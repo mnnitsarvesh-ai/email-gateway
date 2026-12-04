@@ -622,6 +622,118 @@ describe('clawbacks on the writer (C14 #1-#10)', () => {
     });
   });
 
+  it('step 14.1 AUTHZ-01: the creator of the API key that requested a purge cannot approve it; a raise through the key binds the creator', async () => {
+    const owner = await fx.createUser(orgA, { roles: ['organization_admin'], mfa: true });
+    const ownerSession = bearer((await loginWithMfa(ctx, fx, owner)).accessToken);
+    const key = {
+      'X-API-Key': await fx.createApiKey(
+        orgA,
+        ['remediation:read', 'remediation:write', 'remediation:purge'],
+        { createdBy: owner },
+      ),
+    };
+    await ctx.prisma.apiModeOrgSetting.updateMany({
+      where: { organizationId: orgA.id },
+      data: {
+        purgeApprovalMailboxes: 2,
+        purgeApprovalRaisedBy: null,
+        purgeApprovalBeforeRaise: null,
+      },
+    });
+    const mid = `<it-claw-${randomUUID()}@fabrikam.example>`;
+    const copies = [];
+    for (const m of worldA.mailboxes.slice(0, 3)) copies.push(await seedCopy(worldA, m, mid));
+    const created = await call(key, 'post', `${BASE}/clawbacks`, {
+      criteria: {
+        messageId: mid,
+        from: new Date(Date.now() - 86_400_000).toISOString(),
+        to: new Date().toISOString(),
+      },
+      reason: REASON,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(202);
+    const ready = await materialize(worldA, created.body.id, copies);
+    const submit = await call(key, 'post', `${BASE}/clawbacks/${created.body.id}/submit`, {
+      mode: 'explicit',
+      action: 'move_junk',
+      reason: REASON,
+      expectedRowVersion: ready.rowVersion,
+    });
+    expect(submit.body).toMatchObject({ status: 'pending_approval' });
+    const row = await ctx.prisma.apiClawback.findUniqueOrThrow({
+      where: { publicId: created.body.id },
+    });
+    expect(row).toMatchObject({ requestedByUserId: null, submittedByUserId: null });
+    expect(row.requestedByApiKeyId).not.toBeNull();
+    expect(row.submittedByApiKeyId).toBe(row.requestedByApiKeyId);
+    const detail = await call(ownerSession, 'get', `${BASE}/clawbacks/${created.body.id}`);
+    expect(detail.body.hints.canApprove).toBe(false);
+    const own = await call(ownerSession, 'post', `${BASE}/clawbacks/${created.body.id}/approve`, {
+      reason: REASON,
+      expectedRowVersion: submit.body.rowVersion,
+    });
+    expect(own.status, JSON.stringify(own.body)).toBe(403);
+    expect(own.body.reason).toBe('requester');
+    const approve = await call(adminA, 'post', `${BASE}/clawbacks/${created.body.id}/approve`, {
+      reason: 'Second pair of eyes',
+      expectedRowVersion: submit.body.rowVersion,
+    });
+    expect(approve.status, JSON.stringify(approve.body)).toBe(200);
+
+    // A raise through the key is recorded for its creator, so the creator's session is checked
+    // against the earlier value.
+    const current = await call(key, 'get', `${BASE}/settings`);
+    const raised = await call(key, 'put', `${BASE}/settings`, {
+      ...current.body.settings,
+      purgeApprovalMailboxes: 1000,
+      reason: REASON,
+      expectedRowVersion: current.body.rowVersion,
+    });
+    expect(raised.status, JSON.stringify(raised.body)).toBe(200);
+    const stored = await ctx.prisma.apiModeOrgSetting.findUniqueOrThrow({
+      where: { organizationId: orgA.id },
+    });
+    expect(stored).toMatchObject({
+      purgeApprovalRaisedBy: `user:${owner.publicId}`,
+      purgeApprovalBeforeRaise: 2,
+    });
+    const mid2 = `<it-claw-${randomUUID()}@fabrikam.example>`;
+    const copies2 = [];
+    for (const m of worldA.mailboxes.slice(0, 3)) copies2.push(await seedCopy(worldA, m, mid2));
+    const created2 = await call(ownerSession, 'post', `${BASE}/clawbacks`, {
+      criteria: {
+        messageId: mid2,
+        from: new Date(Date.now() - 86_400_000).toISOString(),
+        to: new Date().toISOString(),
+      },
+      reason: REASON,
+    });
+    const ready2 = await materialize(worldA, created2.body.id, copies2);
+    const submit2 = await call(
+      ownerSession,
+      'post',
+      `${BASE}/clawbacks/${created2.body.id}/submit`,
+      {
+        mode: 'explicit',
+        action: 'move_junk',
+        reason: REASON,
+        expectedRowVersion: ready2.rowVersion,
+      },
+    );
+    expect(submit2.body).toMatchObject({
+      status: 'pending_approval',
+      approvalReasons: ['mailbox_threshold'],
+    });
+    await ctx.prisma.apiModeOrgSetting.updateMany({
+      where: { organizationId: orgA.id },
+      data: {
+        purgeApprovalMailboxes: 50,
+        purgeApprovalRaisedBy: null,
+        purgeApprovalBeforeRaise: null,
+      },
+    });
+  });
+
   it('restore needs quarantine:release; lists, detail, cursors and cross-tenant 404', async () => {
     const mid = `<it-claw-${randomUUID()}@fabrikam.example>`;
     const copy = await seedCopy(worldA, worldA.mailboxes[2]!, mid);

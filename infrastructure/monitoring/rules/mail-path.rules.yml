@@ -1,0 +1,92 @@
+# Core mail-path alerts (step 14.1 audit finding MON-01). Series: Prometheus' own up of the jobs
+# smtp-adapter, email-worker, policy-engine and delivery-worker (prometheus.yml), and the
+# smtp-adapter's ingestion and policy series (step 2.2 D16; names are a dashboard contract):
+#   smtp_ingest_messages_total{direction,outcome}  one LMTP result per organization of a message;
+#                                                  direction = inbound, outbound or journal;
+#                                                  outcome = stored, duplicate, tempfail, loop,
+#                                                  from_mismatch, provider_proof_failed
+#   smtp_ingest_s3_errors_total, smtp_ingest_db_errors_total
+#   smtp_policy_decisions_total{context,action}    context = inbound, submission, relay,
+#                                                  reinject-inbound, reinject-outbound;
+#                                                  action = dunno, reject, defer, tempfail
+# A tempfail keeps the mail queued in Postfix, which bounces it after maximal_queue_lifetime (5 d,
+# infrastructure/postfix/main.cf), so sustained tempfails are critical. Labels are bounded enums
+# only (never a tenant, address or queue id).
+# Not covered here (no exporter yet): Postfix queue size and age, redis-dkim, host disk and
+# memory, and Alertmanager routing (docs/runbooks/mail-path.md "Not yet covered").
+# Every alert links its section of docs/runbooks/mail-path.md.
+# Validate with `promtool check rules` and `promtool test rules tests/mail-path.rules.test.yml`.
+groups:
+  - name: mail-path
+    rules:
+      - alert: SmtpAdapterDown
+        expr: up{job="smtp-adapter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: An smtp-adapter instance is down
+          description: >-
+            Prometheus cannot scrape smtp-adapter {{ $labels.instance }} for 2 minutes. Postfix
+            gets no policy, lookup, SASL or LMTP answers from it: inbound mail is deferred with
+            451 and submission fails. Mail waits in the Postfix queue (bounced after 5 days).
+          runbook_url: docs/runbooks/mail-path.md#smtpadapterdown
+      - alert: MailPathWorkerDown
+        expr: up{job=~"email-worker|policy-engine|delivery-worker"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'A {{ $labels.job }} instance is down'
+          description: >-
+            Prometheus cannot scrape {{ $labels.job }} {{ $labels.instance }} for 5 minutes.
+            Stored mail is not scanned, decided or delivered by that instance; messages wait in
+            RabbitMQ and resume when it is back.
+          runbook_url: docs/runbooks/mail-path.md#mailpathworkerdown
+      - alert: SmtpIngestTempfails
+        # Any tempfail in every 15-minute window for 15 minutes: a store (S3 or MySQL) is failing,
+        # not a single transient error.
+        expr: >-
+          sum by (job, instance, direction) (
+            increase(smtp_ingest_messages_total{outcome="tempfail"}[15m])
+          ) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'smtp-adapter keeps deferring {{ $labels.direction }} mail at LMTP ingestion'
+          description: >-
+            smtp-adapter {{ $labels.instance }} answered 451 to {{ $labels.direction }} LMTP
+            deliveries throughout the last 15 minutes: the EML upload to S3 or the MySQL writer
+            transaction fails. Postfix queues the mail and bounces it after 5 days.
+          runbook_url: docs/runbooks/mail-path.md#smtpingesttempfails
+      - alert: SmtpIngestStoreErrors
+        expr: >-
+          sum by (job, instance) (
+            increase(smtp_ingest_s3_errors_total[10m]) + increase(smtp_ingest_db_errors_total[10m])
+          ) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: smtp-adapter ingestion store errors
+          description: >-
+            smtp-adapter {{ $labels.instance }} recorded S3 or MySQL errors during ingestion in
+            every 10-minute window for 10 minutes. Check smtp_ingest_s3_errors_total and
+            smtp_ingest_db_errors_total to see which store.
+          runbook_url: docs/runbooks/mail-path.md#smtpingeststoreerrors
+      - alert: SmtpPolicyTempfails
+        expr: >-
+          sum by (job, instance, context) (
+            increase(smtp_policy_decisions_total{action="tempfail"}[10m])
+          ) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'smtp-adapter policy answers tempfail in context {{ $labels.context }}'
+          description: >-
+            smtp-adapter {{ $labels.instance }} answered "Policy service temporarily unavailable"
+            in context {{ $labels.context }} throughout the last 10 minutes: its Redis or MySQL
+            lookups fail. Senders get 4xx replies and mail is not accepted.
+          runbook_url: docs/runbooks/mail-path.md#smtppolicytempfails

@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@email-gateway/database';
-import { big, TX_OPTIONS } from '../shared/db';
+import { ACTIVE_ORGANIZATION, big, TX_OPTIONS } from '../shared/db';
 
 /** A clawback this replica holds: its lease is the claim token, `row_version` the CAS base. */
 export interface ClaimedClawback {
@@ -48,7 +48,7 @@ export async function claimClawbacks(
   const orgs = options.organizationIds
     ? Prisma.sql`AND organization_id IN (${Prisma.join(options.organizationIds)})`
     : Prisma.empty;
-  const free = Prisma.sql`(lease_until IS NULL OR lease_until < ${now})`;
+  const free = Prisma.sql`(lease_until IS NULL OR lease_until < ${now}) AND ${ACTIVE_ORGANIZATION}`;
   const scan = Math.min(options.batch * 4, 1000);
   return prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: bigint | number }>>`

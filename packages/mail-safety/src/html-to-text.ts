@@ -1,4 +1,5 @@
-import { parse, type DefaultTreeAdapterTypes } from 'parse5';
+import { HtmlTooComplexError, parseHtmlBounded } from '@email-gateway/url-security';
+import type { DefaultTreeAdapterTypes } from 'parse5';
 
 /**
  * HTML → plain text for the quarantine preview (step 5.3 Q11, ADR-0048). parse5 (the WHATWG
@@ -116,7 +117,14 @@ export function htmlToPreviewText(
   limits: HtmlToTextLimits,
   onLink: (href: string) => number,
 ): HtmlToTextResult {
-  const document = parse(html);
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html);
+  } catch (err) {
+    // Over the parse bound (step 14.1 CONTENT-02): nothing shown, reported as truncated.
+    if (err instanceof HtmlTooComplexError) return { text: '', truncated: true };
+    throw err;
+  }
   const out: string[] = [];
   let length = 0;
   let truncated = false;

@@ -16,7 +16,8 @@ import {
 } from '@email-gateway/url-security';
 import * as libbase64 from 'libbase64';
 import * as libqp from 'libqp';
-import { parse } from 'parse5';
+import { HtmlTooComplexError, parseHtmlBounded } from '@email-gateway/url-security';
+import type { DefaultTreeAdapterTypes } from 'parse5';
 import { detectSignedOrEncrypted, type SignedOrEncrypted } from './signed';
 
 /**
@@ -145,7 +146,14 @@ export function htmlBanner(level: BannerLevel, text: string | null): string {
 
 /** Offset right after the `<body …>` start tag in the source, or 0 when there is none. */
 export function bodyInsertOffset(html: string): number {
-  const document = parse(html, { sourceCodeLocationInfo: true });
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html, { sourceCodeLocationInfo: true });
+  } catch (err) {
+    // Over the parse bound (step 14.1 CONTENT-01): the banner goes first.
+    if (err instanceof HtmlTooComplexError) return 0;
+    throw err;
+  }
   const htmlEl = document.childNodes.find((n) => n.nodeName === 'html') as
     | {
         childNodes: Array<{

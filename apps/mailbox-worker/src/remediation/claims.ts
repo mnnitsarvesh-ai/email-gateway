@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@email-gateway/database';
-import { big, TX_OPTIONS } from '../shared/db';
+import { ACTIVE_ORGANIZATION, big, TX_OPTIONS } from '../shared/db';
 
 /** A claimed action: the key, its connection and the row version after the claim (CAS). */
 export interface ClaimedAction {
@@ -80,13 +80,13 @@ export async function claimDueActions(
         (SELECT id, organization_id, api_connection_id, next_attempt_at AS due
            FROM api_remediation_actions
           WHERE status = 'pending' AND next_attempt_at <= ${now}
-            AND (lease_until IS NULL OR lease_until < ${now}) ${orgs}
+            AND (lease_until IS NULL OR lease_until < ${now}) AND ${ACTIVE_ORGANIZATION} ${orgs}
           ORDER BY next_attempt_at, id
           LIMIT ${scan})
         UNION ALL
         (SELECT id, organization_id, api_connection_id, lease_until AS due
            FROM api_remediation_actions
-          WHERE status = 'in_progress' AND lease_until < ${now} ${orgs}
+          WHERE status = 'in_progress' AND lease_until < ${now} AND ${ACTIVE_ORGANIZATION} ${orgs}
           ORDER BY lease_until, id
           LIMIT ${scan})
       ) AS due_rows

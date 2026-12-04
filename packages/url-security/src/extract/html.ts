@@ -1,6 +1,8 @@
-import { parse, type DefaultTreeAdapterTypes } from 'parse5';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import { HtmlTooComplexError, parseHtmlBounded } from './bounded-parse';
 import { hasInnerControlChars, trimC0Space } from '../normalize/text';
 import { htmlStructureOf } from './html-structure';
+import { extractFromText } from './text';
 import {
   DEFAULT_EXTRACTION_LIMITS,
   type ExtractionFlag,
@@ -129,7 +131,10 @@ export function srcsetUrls(value: string): string[] {
     let url = value.slice(start, i);
     let endsCandidate = false;
     if (url.endsWith(',')) {
-      url = url.replace(/,+$/, '');
+      // Manual backward strip: `/,+$/` is quadratic on an interior comma run.
+      let end = url.length;
+      while (end > 0 && url[end - 1] === ',') end -= 1;
+      url = url.slice(0, end);
       endsCandidate = true;
     }
     if (url) urls.push(url);
@@ -210,7 +215,13 @@ export function extractFromHtml(
   limits: ExtractionLimits = DEFAULT_EXTRACTION_LIMITS,
   options: { structure?: boolean } = {},
 ): PartExtraction {
-  const document = parse(html, { sourceCodeLocationInfo: true });
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html, { sourceCodeLocationInfo: true });
+  } catch (err) {
+    if (!(err instanceof HtmlTooComplexError)) throw err;
+    return tooComplexHtml(html, limits);
+  }
   const occurrences: UrlOccurrence[] = [];
   const messageCodes: Partial<Record<MessageCode, number>> = {};
   const count = (code: MessageCode): void => {
@@ -314,9 +325,29 @@ export function extractFromHtml(
     : { occurrences, messageCodes, limitHit };
 }
 
+/**
+ * HTML over the parse bound (step 14.1 CONTENT-01): the part is incomplete (`limitHit`, rule E1).
+ * Its URLs are still found by the plain-text scan of the markup, for verdicts only: without a
+ * tree there is no attribute range to rewrite, so none is rewritable.
+ */
+function tooComplexHtml(html: string, limits: ExtractionLimits): PartExtraction {
+  const text = extractFromText(html, limits);
+  return {
+    occurrences: text.occurrences.map((occurrence) => ({ ...occurrence, rewritable: false })),
+    messageCodes: text.messageCodes,
+    limitHit: true,
+  };
+}
+
 /** The first `<meta http-equiv=refresh>` URL of a document (redirect hops, U8), or null. */
 export function findMetaRefresh(html: string): string | null {
-  const document = parse(html);
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html);
+  } catch (err) {
+    if (err instanceof HtmlTooComplexError) return null;
+    throw err;
+  }
   for (const element of elements(document)) {
     if (element.tagName !== 'meta') continue;
     if ((attr(element, 'http-equiv') ?? '').trim().toLowerCase() !== 'refresh') continue;

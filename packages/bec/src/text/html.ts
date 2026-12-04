@@ -1,4 +1,5 @@
-import { parse, type DefaultTreeAdapterTypes } from 'parse5';
+import { HtmlTooComplexError, parseHtmlBounded } from '@email-gateway/url-security';
+import type { DefaultTreeAdapterTypes } from 'parse5';
 import { Deadline } from './deadline';
 
 type Node = DefaultTreeAdapterTypes.Node;
@@ -68,7 +69,14 @@ export function htmlToText(
 ): HtmlTextResult {
   const maxNodes = options.maxNodes ?? MAX_HTML_NODES;
   const deadline = options.deadline ?? Deadline.none();
-  const document = parse(html);
+  let document: DefaultTreeAdapterTypes.Document;
+  try {
+    document = parseHtmlBounded(html);
+  } catch (err) {
+    // Over the parse bound (step 14.1 CONTENT-01): no text, marked incomplete.
+    if (err instanceof HtmlTooComplexError) return { text: '', incomplete: true, nodes: 0 };
+    throw err;
+  }
   const parts: string[] = [];
   let nodes = 0;
   let incomplete = false;

@@ -2,6 +2,8 @@
 
 This document lists the controls in place from Phase 0. A full threat model (STRIDE across the mail path, portal and tenant boundaries) is a dedicated follow-up task. Component threat models: the **[sandbox threat model](sandbox-threat-model.md)** (step 4.6: the sandbox-controller boundary, isolation backends, residual risks and the production preconditions for executing unknown files — execution is disabled) with its [escape-testing procedure and results](sandbox-escape-testing.md).
 
+Pre-production review: the **[step 14.1 audit and readiness report](../audit/14.1-readiness-report.md)** (2026-12-04) lists the findings of six review lenses, what was fixed, the open medium and low items (plan row 14.1F) and the production blockers.
+
 ## Secrets
 
 - No credentials in the repository. `.env` is git-ignored. `.env.example` contains only placeholders (`__GENERATE__`).

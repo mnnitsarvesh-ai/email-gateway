@@ -34,7 +34,7 @@ import {
 import type { MailboxMetrics } from '../metrics/mailbox-metrics';
 import type { MailboxClients, ProviderRuntime } from '../runtime/provider-runtime';
 import type { CounterDelta, CounterStore } from '../runtime/redis-stores';
-import { big, TX_OPTIONS } from '../shared/db';
+import { ACTIVE_ORGANIZATION, big, TX_OPTIONS } from '../shared/db';
 import { errorFields } from '../shared/errors';
 import { mapLimit } from '../shared/loops';
 import type { EmlSink } from './eml-sink';
@@ -220,6 +220,7 @@ export class FeedRunner {
         WHERE feed_status IN ('pending', 'active', 'error', 'throttled')
           AND (sync_requested_at IS NOT NULL OR next_sync_at <= ${now})
           AND (lease_until IS NULL OR lease_until < ${now})
+          AND ${ACTIVE_ORGANIZATION}
           ${orgFilter}
         ORDER BY (sync_requested_at IS NULL), COALESCE(sync_requested_at, next_sync_at), id
         LIMIT ${limit * 4}

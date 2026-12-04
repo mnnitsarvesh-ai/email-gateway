@@ -551,6 +551,33 @@ describe('throttling and budgets (D10.6, N7)', () => {
   });
 });
 
+describe('organization status gate (step 14.1 DATA-02)', () => {
+  it('a suspended or deleted organization’s mailboxes are never claimed; they resume when active', async () => {
+    const alex = await mailboxOf(org.id, ALEX);
+    const due = () =>
+      fx.prisma.apiMailbox.update({
+        where: { id: alex.id },
+        data: { feedStatus: 'active', syncRequestedAt: clock.now(), leaseUntil: null },
+      });
+    const claimedIds = async () => (await comps.feeds!.claim()).map((m) => m.id);
+    try {
+      for (const status of ['suspended', 'pending_deletion', 'deleted'] as const) {
+        await due();
+        await fx.prisma.organization.update({ where: { id: org.id }, data: { status } });
+        expect(await claimedIds()).not.toContain(alex.id);
+      }
+      await fx.prisma.organization.update({ where: { id: org.id }, data: { status: 'active' } });
+      expect(await claimedIds()).toContain(alex.id);
+    } finally {
+      await fx.prisma.organization.update({ where: { id: org.id }, data: { status: 'active' } });
+      await fx.prisma.apiMailbox.update({
+        where: { id: alex.id },
+        data: { syncRequestedAt: null, leaseUntil: null },
+      });
+    }
+  });
+});
+
 describe('revocation (D4)', () => {
   it('stops the feeds, clears cursors and subscriptions, and makes the inventory unavailable', async () => {
     await fx.prisma.providerConnectionGrant.update({

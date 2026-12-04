@@ -561,6 +561,7 @@ export class ReportsService {
           criteriaSha256,
           requestedByType: principal.kind,
           requestedByUserId: principal.kind === 'user' ? principal.userId : null,
+          requestedByApiKeyId: principal.kind === 'api_key' ? principal.apiKeyId : null,
           requestReason: body.reason,
           reportId: row.id,
           seedCopyId: null,

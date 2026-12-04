@@ -1,6 +1,15 @@
-import type { Prisma, PrismaClient } from '@email-gateway/database';
+import { Prisma, type PrismaClient } from '@email-gateway/database';
 
 export type Db = PrismaClient | Prisma.TransactionClient;
+
+/**
+ * Step 14.1 DATA-02: the claim condition that keeps the work of a suspended, pending-deletion or
+ * deleted organization unclaimed (no feed, inventory, remediation, clawback or report run touches
+ * its mailboxes; the rows resume when the organization is active again). A plain subquery: the
+ * locking read of a claim does not lock the organizations rows it reads.
+ */
+export const ACTIVE_ORGANIZATION = Prisma.sql`organization_id IN (
+  SELECT ao.id FROM organizations ao WHERE ao.status = 'active')`;
 
 /** Budget of a writer transaction (≥ 120 s, the 4.2 §6 wrong-read rule) and its pool wait. */
 export const TX_TIMEOUT_MS = 120_000;

@@ -95,6 +95,8 @@ export const quarantineConfigShape = {
   /** Read for validation only (the event-relay's lifecycle sweeper owns these deadlines). */
   LIFECYCLE_DEADLINE_QUARANTINED_HOURS: int.min(1).max(87_600).default(2160),
   LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS: int.min(1).max(87_600).default(336),
+  /** Expiry rule of the mail bucket in days, 0 = none; validated against the holds (14.1 DATA-01). */
+  MAIL_OBJECT_EXPIRY_DAYS: int.min(0).max(3650).default(0),
   /** Prefetch of the `email.quarantine` release executor. */
   QUARANTINE_RELEASE_PREFETCH: int.min(1).max(32).default(4),
   /** Budget of one executor / sweeper writer transaction (≥ 120 s, step 4.2 §6). */
@@ -203,13 +205,16 @@ export const configSchema = objectSchema.superRefine((cfg, ctx) => {
     maxReviewDays: cfg.QUARANTINE_MAX_REVIEW_DAYS,
     lifecycleQuarantinedHours: cfg.LIFECYCLE_DEADLINE_QUARANTINED_HOURS,
     lifecycleHeldForReviewHours: cfg.LIFECYCLE_DEADLINE_HELD_FOR_REVIEW_HOURS,
+    mailObjectExpiryDays: cfg.MAIL_OBJECT_EXPIRY_DAYS,
   })) {
     ctx.addIssue({
       code: 'custom',
       path: [
-        message.startsWith('QUARANTINE_MAX_HOLD')
-          ? 'QUARANTINE_MAX_HOLD_DAYS'
-          : 'QUARANTINE_MAX_REVIEW_DAYS',
+        message.startsWith('MAIL_OBJECT_EXPIRY_DAYS')
+          ? 'MAIL_OBJECT_EXPIRY_DAYS'
+          : message.startsWith('QUARANTINE_MAX_HOLD')
+            ? 'QUARANTINE_MAX_HOLD_DAYS'
+            : 'QUARANTINE_MAX_REVIEW_DAYS',
       ],
       message,
     });

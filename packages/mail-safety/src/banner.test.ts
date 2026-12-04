@@ -43,6 +43,8 @@ describe('banner templates', () => {
       '<html><head><title>t</title></head><body class="x" onload="y">',
     );
     expect(bodyInsertOffset('<p>no body</p>')).toBe(0);
+    // Step 14.1 CONTENT-01: over the parse bound, the banner goes first instead of a long parse.
+    expect(bodyInsertOffset(`<body>${'<div>'.repeat(200_000)}`)).toBe(0);
     expect(bodyInsertOffset('<!doctype html><BODY>x')).toBe('<!doctype html><BODY>'.length);
   });
 });

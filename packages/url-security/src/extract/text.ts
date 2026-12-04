@@ -20,30 +20,30 @@ const TERMINATOR = /[\s<>"\u0000-\u001f\u007f]/;
 const TRAILING = new Set(['.', ',', ';', ':', '!', '?', "'"]);
 const PAIRS: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' };
 
+/**
+ * Strips trailing punctuation and unbalanced closing brackets. Linear: the bracket counts are taken
+ * once and kept current while characters are dropped (a candidate is bounded only by the part size,
+ * so rescanning it per dropped character is quadratic on hostile input).
+ */
 function trimTrailing(url: string): string {
-  let text = url;
-  for (;;) {
-    const last = text[text.length - 1];
-    if (last === undefined) return text;
+  const counts: Record<string, number> = { '(': 0, ')': 0, '[': 0, ']': 0, '{': 0, '}': 0 };
+  for (const c of url) if (c in counts) counts[c] = (counts[c] as number) + 1;
+  let end = url.length;
+  while (end > 0) {
+    const last = url[end - 1] as string;
     if (TRAILING.has(last)) {
-      text = text.slice(0, -1);
+      end -= 1;
       continue;
     }
     const open = PAIRS[last];
-    if (open !== undefined) {
-      let opens = 0;
-      let closes = 0;
-      for (const c of text) {
-        if (c === open) opens += 1;
-        else if (c === last) closes += 1;
-      }
-      if (closes > opens) {
-        text = text.slice(0, -1);
-        continue;
-      }
+    if (open !== undefined && (counts[last] as number) > (counts[open] as number)) {
+      counts[last] = (counts[last] as number) - 1;
+      end -= 1;
+      continue;
     }
-    return text;
+    break;
   }
+  return url.slice(0, end);
 }
 
 export function extractFromText(
