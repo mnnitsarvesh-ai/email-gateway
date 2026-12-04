@@ -17,6 +17,7 @@ import { IncidentsService } from './services/incidents.service';
   imports: [IdempotencyModule, AuthModule],
   controllers: [IncidentsController],
   providers: [IncidentStores, IncidentsReadRepository, IncidentMetrics, IncidentsService],
-  exports: [IncidentStores, IncidentsReadRepository],
+  // Step ATP-8 (A1): IncidentsService for the AI-assisted analysis's incident facts.
+  exports: [IncidentStores, IncidentsReadRepository, IncidentsService],
 })
 export class IncidentsModule {}

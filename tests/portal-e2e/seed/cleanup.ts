@@ -87,6 +87,8 @@ const ORDER = [
   'ai_chat_usage_daily',
   'ai_chat_usage_user_daily',
   'ai_chat_provider_keys',
+  // Step ATP-8: AI analysis authorizations (organizations RESTRICT, users SET NULL).
+  'ai_feature_authorizations',
   'ai_chat_settings',
   // Step 8.4: account takeover and security incident rows (seed/ato.ts ATO_TABLES order).
   ...ATO_TABLES,

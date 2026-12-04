@@ -32,6 +32,31 @@ import { IncidentReportPage } from './report-page';
 
 function mockIncident(extra: Parameters<typeof mockApi>[0] = {}, detail = incident()) {
   mockApi({
+    // Step ATP-8: the AI analysis panel of email_threat incidents reads the status.
+    AiAnalysisController_status_v1: () =>
+      okJson({
+        features: [
+          {
+            feature: 'message_analysis',
+            aiAvailable: false,
+            reason: 'ai_disabled',
+            authorization: null,
+          },
+          {
+            feature: 'incident_analysis',
+            aiAvailable: false,
+            reason: 'ai_disabled',
+            authorization: null,
+          },
+          {
+            feature: 'campaign_analysis',
+            aiAvailable: false,
+            reason: 'ai_disabled',
+            authorization: null,
+          },
+        ],
+        offer: [],
+      }),
     IncidentsController_get_v1: ({ params }) =>
       params.incidentId === INCIDENT_ID
         ? okJson(detail)

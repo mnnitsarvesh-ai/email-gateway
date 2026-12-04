@@ -14,5 +14,7 @@ import { CampaignsService } from './services/campaigns.service';
   imports: [MessagesModule],
   controllers: [CampaignsController],
   providers: [CampaignsReadRepository, CampaignsService],
+  // Step ATP-8 (A1): the AI-assisted analysis's campaign facts.
+  exports: [CampaignsService],
 })
 export class CampaignsModule {}

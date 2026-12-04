@@ -36,6 +36,8 @@ export const ASSISTANT_PURGE_ORDER = [
   'ai_chat_usage_daily',
   'ai_chat_usage_user_daily',
   'ai_chat_provider_keys',
+  // Step ATP-8 (§3): the per-feature AI analysis authorizations (history rows).
+  'ai_feature_authorizations',
   'ai_chat_settings',
 ] as const;
 export type AssistantPurgeTable = (typeof ASSISTANT_PURGE_ORDER)[number];
@@ -194,6 +196,10 @@ export class AssistantTenantDataRepository {
         // Step AI-6. Primary key (organization_id): at most one row.
         return this.prisma.$executeRaw`DELETE FROM ai_chat_provider_keys
           WHERE organization_id = ${organizationId} ORDER BY organization_id LIMIT ${batch}`;
+      case 'ai_feature_authorizations':
+        // Step ATP-8. Index (organization_id, granted_at); the id breaks ties.
+        return this.prisma.$executeRaw`DELETE FROM ai_feature_authorizations
+          WHERE organization_id = ${organizationId} ORDER BY granted_at, id LIMIT ${batch}`;
       case 'ai_chat_settings':
         // Primary key (organization_id): at most one row.
         return this.prisma.$executeRaw`DELETE FROM ai_chat_settings

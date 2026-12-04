@@ -28,6 +28,7 @@ import { RouteGate } from '@/lib/auth/route-gate';
 import { humanize } from '@/lib/format';
 import { CursorPager, DetailList, EnumBadge, Section } from '@/features/messages/controls';
 import { AtoErrorSummary, AtoReasonDialog, pagerOf } from '@/features/ato/components';
+import { AnalysisPanel } from '@/features/ai-analysis/analysis-panel';
 import { categoryLabel, categoryUi } from './categories';
 import {
   INCIDENT_SEVERITIES,
@@ -208,6 +209,10 @@ function IncidentView({ incident }: { incident: IncidentDetail }) {
         <WorkflowSection incident={incident} />
       </div>
       {ui ? <ui.DetailPanels incident={incident} /> : null}
+      {incident.category === 'email_threat' ? (
+        // Step ATP-8 A13: advisory analysis of email threat incidents (ATO: ATP-8F).
+        <AnalysisPanel targetType="incident" targetId={incident.id} />
+      ) : null}
       <MessagesSection incident={incident} />
       <TimelineSection incident={incident} />
     </div>

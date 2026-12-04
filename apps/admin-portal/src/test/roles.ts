@@ -10,7 +10,8 @@
  * security_analyst); step ATP-4 `threat_incidents:read` (super_admin, platform_admin,
  * organization_admin, security_analyst, compliance_auditor) and `threat_incidents:manage`
  * (super_admin, organization_admin, security_analyst); step ATP-5 `threat_campaigns:read` (every
- * holder of `threat_incidents:read`).
+ * holder of `threat_incidents:read`); step ATP-8 `ai_analysis:use` (super_admin, organization_admin,
+ * security_analyst) and `ai_analysis:authorize` (super_admin, organization_admin).
  */
 export const SYSTEM_ROLE_KEYS = [
   'super_admin',
@@ -113,6 +114,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'threat_incidents:read',
     'threat_incidents:manage',
     'threat_campaigns:read',
+    'ai_analysis:use',
+    'ai_analysis:authorize',
   ],
   platform_admin: [
     'organization:read',
@@ -213,6 +216,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'threat_incidents:read',
     'threat_incidents:manage',
     'threat_campaigns:read',
+    'ai_analysis:use',
+    'ai_analysis:authorize',
   ],
   domain_admin: [
     'organization:read',
@@ -279,6 +284,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'threat_incidents:read',
     'threat_incidents:manage',
     'threat_campaigns:read',
+    'ai_analysis:use',
   ],
   quarantine_reviewer: [
     'organization:read',

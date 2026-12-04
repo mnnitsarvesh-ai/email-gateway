@@ -170,6 +170,8 @@ export const SECTION_TABLE: ReadonlyArray<{
     operations: ['QuarantineEntriesController_search_v1'],
   },
   { id: 'audit', label: 'Audit history', operations: ['AuditLogsController_search_v1'] },
+  // Step ATP-8 A13: the advisory AI analysis (template with `message:read`).
+  { id: 'ai_analysis', label: 'AI analysis', operations: ['AiAnalysisController_message_v1'] },
 ];
 
 /** The sections a user with `permissions` may open (in §1.4 order). */

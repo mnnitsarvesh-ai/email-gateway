@@ -17,6 +17,10 @@
 # keys stay off (`ASSISTANT_TENANT_KEYS_ENABLED=false`): the AI administration page shows its
 # "not offered by the platform" state and no key or key-encryption secret is needed. The live
 # event-relay must know topology v16 (rebuild it before the run when its image is older).
+#
+# Step ATP-8 (docs/plan/steps/47-atp-ai-assisted-analysis.md §3): AI-assisted analysis on, with the
+# fake primary labelled region `test-local` so `ai-analysis.spec.ts` can authorize it (the region
+# `unspecified` is never offered). Off by default everywhere else (AI_ANALYSIS_ENABLED=false).
 services:
   api:
     environment:
@@ -30,3 +34,5 @@ services:
       ASSISTANT_REPORT_JOBS_CONSUMER: 'true'
       ASSISTANT_TENANT_KEYS_ENABLED: 'false'
       ASSISTANT_FALLBACK_PROVIDER: none
+      AI_ANALYSIS_ENABLED: 'true'
+      ASSISTANT_PROVIDER_REGION: test-local

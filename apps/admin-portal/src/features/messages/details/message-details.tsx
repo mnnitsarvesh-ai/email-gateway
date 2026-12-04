@@ -13,6 +13,7 @@ import { Can } from '@/lib/auth/can';
 import { useCan, usePermissions } from '@/lib/auth/me';
 import { RouteGate } from '@/lib/auth/route-gate';
 import { scansHref } from '../links';
+import { AnalysisPanel } from '@/features/ai-analysis/analysis-panel';
 import { AuditSection } from './audit-section';
 import { AttachmentsSection, UrlsSection } from './content-sections';
 import { DeliverySection } from './delivery-section';
@@ -183,5 +184,7 @@ function SectionPanel({ id, message }: { id: SectionId; message: MessageDetailBo
       return <QuarantineSection message={message} />;
     case 'audit':
       return <AuditSection message={message} />;
+    case 'ai_analysis':
+      return <AnalysisPanel targetType="message" targetId={message.id} />;
   }
 }

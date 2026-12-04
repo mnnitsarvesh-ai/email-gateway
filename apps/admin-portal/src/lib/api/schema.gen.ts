@@ -2,6 +2,130 @@
 // Do not edit: change the API, regenerate the snapshot, then run the command again.
 
 export interface paths {
+  '/api/v1/ai-analysis/authorizations': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the AI analysis authorizations
+     * @description The active authorization of each feature (at most one) and the newest 50 rows of any status (history): basis, reference, provider, region, data categories, provider-side retention, attestation, who granted and when, review date (`expired` once past it: AI is not used until a new grant; nothing auto-revokes) and the revocation. Your organization only; readable (not writable) under a platform override. Needs `ai_analysis:authorize`. Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    get: operations['AiAuthorizationsController_list_v1'];
+    put?: never;
+    /**
+     * Authorize AI-assisted analysis for a feature
+     * @description Records your organization’s authorization of external AI processing for one feature: legal basis and reference, the provider and region (one the platform offers now, else `422 ai_provider_not_offered`), the data categories (`security_facts` required, `message_metadata` optional, within the platform’s allowed list, else `422 ai_data_category_not_allowed`), the accepted provider-side retention, the attestation (`422 ai_authorization_attestation_required` unless true) and a review date in the future and at most AI_ANALYSIS_AUTHORIZATION_MAX_DAYS away (`422 ai_authorization_review_date_invalid`). One active authorization per feature (`409 ai_authorization_exists`: revoke it first). Audited `ai_analysis.authorization_granted`. Needs `ai_analysis:authorize`, a user session with MFA (`403 mfa_required`) and your own organization: under a platform override `403 assistant_own_organization_only`. Rate class `sensitive`. Audited in the same transaction (ids, feature, provider, region, categories, basis; never the reference text or the reason). Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    post: operations['AiAuthorizationsController_grant_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/ai-analysis/authorizations/{authorizationId}/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Revoke an AI analysis authorization
+     * @description Revokes the active authorization with a reason (1–500 characters); the analysis of the feature answers the template (`not_authorized`) from the next request. The row stays as history. Another organization’s or an unknown id answers `404 ai_authorization_not_found`, an already revoked one `409 ai_authorization_not_active`. Audited `ai_analysis.authorization_revoked`. Needs `ai_analysis:authorize`, a user session with MFA (`403 mfa_required`) and your own organization: under a platform override `403 assistant_own_organization_only`. Rate class `sensitive`. Audited in the same transaction (ids, feature, provider, region, categories, basis; never the reference text or the reason). Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    post: operations['AiAuthorizationsController_revoke_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/ai-analysis/campaigns/{campaignId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Analyse a threat campaign
+     * @description An evidence-cited summary of one threat campaign of your organization: status, severity, seed kind, member, threat, malicious, recipient and indicator counts, flagged indicators (kinds, verdicts, counts; domains only), top domains and event types; the members’ severities and verdicts only with `message:read` (else counts only). Never a URL, hash or recipient. Needs `threat_campaigns:read`; another organization’s or an unknown campaign answers `404 campaign_not_found`. The answer is advisory and returned once (`Cache-Control: no-store`; not stored): `generatedBy` `ai` (validated model output: every sentence cites evidence ids of the answer, URLs and markup removed, a contradicting benign recommendation dropped) or `template` (deterministic, no AI) with `fallbackReason` (`platform_override`, `ai_disabled`, `no_permission`, `not_authorized`, `authorization_expired`, `provider_not_authorized`, `provider_unavailable`, `budget_exhausted`, `provider_error`, `output_rejected`, `template_requested`). A failing AI gate is never an error. Recommendations are advice to a human (`manual: true`): nothing is executed. The model gets codes, levels, counts and verdicts only (with the `message_metadata` category also the From display name and address and domains, wrapped as untrusted text) — never a body, attachment content, URL path or query, recipient, note or record id. AI needs `ai_analysis:use` and an active, unexpired authorization of the feature for the platform provider and region that answers; per user AI_ANALYSIS_PER_USER_PER_MINUTE AI calls (`429 ai_analysis_rate_limited`), the assistant’s concurrency (`503 assistant_busy`) and daily token budgets apply. Each model call is audited `ai_analysis.generated` (hashes and counts, never text). Rate class `expensive`. Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    post: operations['AiAnalysisController_campaign_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/ai-analysis/incidents/{incidentId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Analyse an email threat incident
+     * @description An evidence-cited summary of one `email_threat` incident of your organization: status, severity, title and reason codes, evidence counts, resolution code, the linked messages’ verdicts and finding codes and the timeline entry types (never a note or an actor). Needs `threat_incidents:read`; another category answers `422 ai_analysis_target_not_supported`, another organization’s or an unknown incident `404 incident_not_found`. The answer is advisory and returned once (`Cache-Control: no-store`; not stored): `generatedBy` `ai` (validated model output: every sentence cites evidence ids of the answer, URLs and markup removed, a contradicting benign recommendation dropped) or `template` (deterministic, no AI) with `fallbackReason` (`platform_override`, `ai_disabled`, `no_permission`, `not_authorized`, `authorization_expired`, `provider_not_authorized`, `provider_unavailable`, `budget_exhausted`, `provider_error`, `output_rejected`, `template_requested`). A failing AI gate is never an error. Recommendations are advice to a human (`manual: true`): nothing is executed. The model gets codes, levels, counts and verdicts only (with the `message_metadata` category also the From display name and address and domains, wrapped as untrusted text) — never a body, attachment content, URL path or query, recipient, note or record id. AI needs `ai_analysis:use` and an active, unexpired authorization of the feature for the platform provider and region that answers; per user AI_ANALYSIS_PER_USER_PER_MINUTE AI calls (`429 ai_analysis_rate_limited`), the assistant’s concurrency (`503 assistant_busy`) and daily token budgets apply. Each model call is audited `ai_analysis.generated` (hashes and counts, never text). Rate class `expensive`. Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    post: operations['AiAnalysisController_incident_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/ai-analysis/messages/{messageId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Analyse a message
+     * @description An evidence-cited summary, assessment and manual recommendations for one message of your organization, from its detail and newest scan round (ATP score and severity, signals, BEC rules, URL, attachment and QR findings, authentication, policy action). Needs `message:read`; another organization’s or an unknown message answers `404 message_not_found`. The answer is advisory and returned once (`Cache-Control: no-store`; not stored): `generatedBy` `ai` (validated model output: every sentence cites evidence ids of the answer, URLs and markup removed, a contradicting benign recommendation dropped) or `template` (deterministic, no AI) with `fallbackReason` (`platform_override`, `ai_disabled`, `no_permission`, `not_authorized`, `authorization_expired`, `provider_not_authorized`, `provider_unavailable`, `budget_exhausted`, `provider_error`, `output_rejected`, `template_requested`). A failing AI gate is never an error. Recommendations are advice to a human (`manual: true`): nothing is executed. The model gets codes, levels, counts and verdicts only (with the `message_metadata` category also the From display name and address and domains, wrapped as untrusted text) — never a body, attachment content, URL path or query, recipient, note or record id. AI needs `ai_analysis:use` and an active, unexpired authorization of the feature for the platform provider and region that answers; per user AI_ANALYSIS_PER_USER_PER_MINUTE AI calls (`429 ai_analysis_rate_limited`), the assistant’s concurrency (`503 assistant_busy`) and daily token budgets apply. Each model call is audited `ai_analysis.generated` (hashes and counts, never text). Rate class `expensive`. Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    post: operations['AiAnalysisController_message_v1'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/ai-analysis/status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get the AI-assisted analysis status
+     * @description Per feature (`message_analysis`, `incident_analysis`, `campaign_analysis`): whether the model would answer for you now (`aiAvailable`) or why the template would (`reason`, the first failing gate), the active authorization (provider, region, data categories, review date, expiry) and the provider/region pairs the platform offers. Under a platform override every feature reports `platform_override` (AI-assisted analysis works with your own organization only). Needs `ai_analysis:use`. Users only (API keys `403 user_required`); the organization always comes from your session.
+     */
+    get: operations['AiAnalysisController_status_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/api-keys': {
     parameters: {
       query?: never;
@@ -8499,6 +8623,1788 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  AiAuthorizationsController_list_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Active and history rows */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @description At most one active row per feature */
+            active: {
+              attested: boolean;
+              /** @enum {string} */
+              basis: 'contract' | 'legitimate_interest' | 'consent' | 'legal_obligation' | 'other';
+              dataCategories: ('security_facts' | 'message_metadata')[];
+              /** @description Active but past its review date (nothing auto-revokes) */
+              expired: boolean;
+              /** @enum {string} */
+              feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+              /** Format: date-time */
+              grantedAt: string;
+              /**
+               * Format: uuid
+               * @description Public id of the granting user (null once deleted)
+               */
+              grantedBy: string | null;
+              /** Format: uuid */
+              id: string;
+              /** @enum {string} */
+              provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+              /** @enum {string} */
+              providerRetention: 'zero_retention' | 'limited_30_days' | 'provider_default';
+              /** @description The organization’s own record reference (e.g. a DPA number) */
+              reference: string;
+              region: string;
+              /** Format: date-time */
+              reviewDueAt: string;
+              /** Format: date-time */
+              revokedAt: string | null;
+              /** Format: uuid */
+              revokedBy: string | null;
+              revokeReason: string | null;
+              /** @enum {string} */
+              status: 'active' | 'revoked';
+            }[];
+            /** @description The newest 50 rows of any status */
+            history: {
+              attested: boolean;
+              /** @enum {string} */
+              basis: 'contract' | 'legitimate_interest' | 'consent' | 'legal_obligation' | 'other';
+              dataCategories: ('security_facts' | 'message_metadata')[];
+              /** @description Active but past its review date (nothing auto-revokes) */
+              expired: boolean;
+              /** @enum {string} */
+              feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+              /** Format: date-time */
+              grantedAt: string;
+              /**
+               * Format: uuid
+               * @description Public id of the granting user (null once deleted)
+               */
+              grantedBy: string | null;
+              /** Format: uuid */
+              id: string;
+              /** @enum {string} */
+              provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+              /** @enum {string} */
+              providerRetention: 'zero_retention' | 'limited_30_days' | 'provider_default';
+              /** @description The organization’s own record reference (e.g. a DPA number) */
+              reference: string;
+              region: string;
+              /** Format: date-time */
+              reviewDueAt: string;
+              /** Format: date-time */
+              revokedAt: string | null;
+              /** Format: uuid */
+              revokedBy: string | null;
+              revokeReason: string | null;
+              /** @enum {string} */
+              status: 'active' | 'revoked';
+            }[];
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AiAuthorizationsController_grant_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Must be true: you attest the basis and the provider terms */
+          attested: boolean;
+          /** @enum {string} */
+          basis: 'contract' | 'legitimate_interest' | 'consent' | 'legal_obligation' | 'other';
+          /** @description Must contain `security_facts`; `message_metadata` is optional */
+          dataCategories: ('security_facts' | 'message_metadata')[];
+          /** @enum {string} */
+          feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+          /** @enum {string} */
+          provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+          /** @enum {string} */
+          providerRetention: 'zero_retention' | 'limited_30_days' | 'provider_default';
+          reference: string;
+          region: string;
+          /**
+           * Format: date-time
+           * @description In the future and at most AI_ANALYSIS_AUTHORIZATION_MAX_DAYS (365) days away
+           */
+          reviewDueAt: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The new authorization */
+      201: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            attested: boolean;
+            /** @enum {string} */
+            basis: 'contract' | 'legitimate_interest' | 'consent' | 'legal_obligation' | 'other';
+            dataCategories: ('security_facts' | 'message_metadata')[];
+            /** @description Active but past its review date (nothing auto-revokes) */
+            expired: boolean;
+            /** @enum {string} */
+            feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+            /** Format: date-time */
+            grantedAt: string;
+            /**
+             * Format: uuid
+             * @description Public id of the granting user (null once deleted)
+             */
+            grantedBy: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+            /** @enum {string} */
+            providerRetention: 'zero_retention' | 'limited_30_days' | 'provider_default';
+            /** @description The organization’s own record reference (e.g. a DPA number) */
+            reference: string;
+            region: string;
+            /** Format: date-time */
+            reviewDueAt: string;
+            /** Format: date-time */
+            revokedAt: string | null;
+            /** Format: uuid */
+            revokedBy: string | null;
+            revokeReason: string | null;
+            /** @enum {string} */
+            status: 'active' | 'revoked';
+          };
+        };
+      };
+      /** @description The body is invalid */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), an MFA session is needed (`mfa_required`), or you act under a platform override (`assistant_own_organization_only`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'mfa_required'
+              | 'ai_analysis_mfa_required'
+              | 'ai_analysis_user_required'
+              | 'assistant_own_organization_only';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description An active authorization exists for the feature */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_authorization_exists';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description The grant breaks a rule */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code:
+              | 'ai_provider_not_offered'
+              | 'ai_data_category_not_allowed'
+              | 'ai_authorization_attestation_required'
+              | 'ai_authorization_review_date_invalid';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AiAuthorizationsController_revoke_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Authorization public id (UUID) */
+        authorizationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          reason: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The revoked authorization */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            attested: boolean;
+            /** @enum {string} */
+            basis: 'contract' | 'legitimate_interest' | 'consent' | 'legal_obligation' | 'other';
+            dataCategories: ('security_facts' | 'message_metadata')[];
+            /** @description Active but past its review date (nothing auto-revokes) */
+            expired: boolean;
+            /** @enum {string} */
+            feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+            /** Format: date-time */
+            grantedAt: string;
+            /**
+             * Format: uuid
+             * @description Public id of the granting user (null once deleted)
+             */
+            grantedBy: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+            /** @enum {string} */
+            providerRetention: 'zero_retention' | 'limited_30_days' | 'provider_default';
+            /** @description The organization’s own record reference (e.g. a DPA number) */
+            reference: string;
+            region: string;
+            /** Format: date-time */
+            reviewDueAt: string;
+            /** Format: date-time */
+            revokedAt: string | null;
+            /** Format: uuid */
+            revokedBy: string | null;
+            revokeReason: string | null;
+            /** @enum {string} */
+            status: 'active' | 'revoked';
+          };
+        };
+      };
+      /** @description The id is not a UUID or the body is invalid */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), an MFA session is needed (`mfa_required`), or you act under a platform override (`assistant_own_organization_only`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code:
+              | 'forbidden'
+              | 'user_required'
+              | 'mfa_enrollment_required'
+              | 'mfa_required'
+              | 'ai_analysis_mfa_required'
+              | 'ai_analysis_user_required'
+              | 'assistant_own_organization_only';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Unknown authorization or one of another organization */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_authorization_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description The authorization is not active */
+      409: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_authorization_not_active';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 409;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AiAnalysisController_campaign_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Campaign public id (UUID) */
+        campaignId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        'application/json': {
+          /**
+           * @description `auto` (default): the model when every gate holds, else the template with the reason; `template`: the deterministic template only (no model call, needs only the read permission)
+           * @enum {string}
+           */
+          mode?: 'auto' | 'template';
+        };
+      };
+    };
+    responses: {
+      /** @description The analysis (`ai-analysis/1`) */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {boolean} */
+            advisory: true;
+            /** @description Set when the model answered (generatedBy `ai`) */
+            ai: {
+              droppedRecommendations: number;
+              droppedSentences: number;
+              model: string;
+              promptVersion: string;
+              provider: string;
+            } | null;
+            assessment: {
+              /** @description Evidence ids (`E1`…) this sentence is based on */
+              citations: string[];
+              text: string;
+            }[];
+            evidence: {
+              code: string;
+              id: string;
+              /** @enum {string} */
+              kind:
+                | 'risk_score'
+                | 'risk_signal'
+                | 'verdict'
+                | 'bec_rule'
+                | 'url_finding'
+                | 'attachment_finding'
+                | 'qr_finding'
+                | 'auth_result'
+                | 'ti_match'
+                | 'policy_action'
+                | 'campaign_membership'
+                | 'incident_state'
+                | 'incident_message'
+                | 'campaign_state'
+                | 'campaign_member'
+                | 'campaign_indicator'
+                | 'timeline_event'
+                | 'metadata';
+              label: string;
+              link: {
+                /** @description Section anchor of the linked page */
+                anchor?: string;
+                /** @description Public id of the linked record */
+                id: string;
+                /** @enum {string} */
+                type: 'message' | 'message_scans' | 'incident' | 'campaign';
+              } | null;
+              /** @enum {string} */
+              severity?: 'info' | 'low' | 'medium' | 'high' | 'critical';
+            }[];
+            /** @enum {string|null} */
+            fallbackReason:
+              | 'ai_disabled'
+              | 'no_permission'
+              | 'not_authorized'
+              | 'authorization_expired'
+              | 'provider_not_authorized'
+              | 'provider_unavailable'
+              | 'budget_exhausted'
+              | 'platform_override'
+              | 'provider_error'
+              | 'output_rejected'
+              | 'template_requested'
+              | null;
+            /** @enum {string} */
+            feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+            /** Format: date-time */
+            generatedAt: string;
+            /** @enum {string} */
+            generatedBy: 'ai' | 'template';
+            /** @enum {string} */
+            label:
+              | 'AI-generated and advisory: verify against the cited evidence. No action was taken.'
+              | 'Template summary generated from the evidence (no AI).';
+            recommendations: {
+              /** @enum {string} */
+              action:
+                | 'review_evidence'
+                | 'keep_quarantined'
+                | 'release_message'
+                | 'rescan_message'
+                | 'add_threat_indicator'
+                | 'block_sender'
+                | 'report_false_positive'
+                | 'notify_recipients'
+                | 'reset_account_credentials'
+                | 'review_campaign_members'
+                | 'escalate_incident'
+                | 'resolve_incident'
+                | 'no_action';
+              citations: string[];
+              /**
+               * @description Advice to a human: nothing was executed
+               * @enum {boolean}
+               */
+              manual: true;
+              text: string;
+            }[];
+            summary: {
+              /** @description Evidence ids (`E1`…) this sentence is based on */
+              citations: string[];
+              text: string;
+            }[];
+            target: {
+              /** Format: uuid */
+              id: string;
+              /** @enum {string} */
+              type: 'message' | 'incident' | 'campaign';
+            };
+            /** @enum {string} */
+            version: 'ai-analysis/1';
+          };
+        };
+      };
+      /** @description The id is not a UUID or the body is invalid */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Unknown campaign or one of another organization */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'campaign_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many AI analyses by you this minute (`Retry-After` given) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_analysis_rate_limited' | 'rate_limited';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 429;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AiAnalysisController_incident_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Incident public id (UUID) */
+        incidentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        'application/json': {
+          /**
+           * @description `auto` (default): the model when every gate holds, else the template with the reason; `template`: the deterministic template only (no model call, needs only the read permission)
+           * @enum {string}
+           */
+          mode?: 'auto' | 'template';
+        };
+      };
+    };
+    responses: {
+      /** @description The analysis (`ai-analysis/1`) */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {boolean} */
+            advisory: true;
+            /** @description Set when the model answered (generatedBy `ai`) */
+            ai: {
+              droppedRecommendations: number;
+              droppedSentences: number;
+              model: string;
+              promptVersion: string;
+              provider: string;
+            } | null;
+            assessment: {
+              /** @description Evidence ids (`E1`…) this sentence is based on */
+              citations: string[];
+              text: string;
+            }[];
+            evidence: {
+              code: string;
+              id: string;
+              /** @enum {string} */
+              kind:
+                | 'risk_score'
+                | 'risk_signal'
+                | 'verdict'
+                | 'bec_rule'
+                | 'url_finding'
+                | 'attachment_finding'
+                | 'qr_finding'
+                | 'auth_result'
+                | 'ti_match'
+                | 'policy_action'
+                | 'campaign_membership'
+                | 'incident_state'
+                | 'incident_message'
+                | 'campaign_state'
+                | 'campaign_member'
+                | 'campaign_indicator'
+                | 'timeline_event'
+                | 'metadata';
+              label: string;
+              link: {
+                /** @description Section anchor of the linked page */
+                anchor?: string;
+                /** @description Public id of the linked record */
+                id: string;
+                /** @enum {string} */
+                type: 'message' | 'message_scans' | 'incident' | 'campaign';
+              } | null;
+              /** @enum {string} */
+              severity?: 'info' | 'low' | 'medium' | 'high' | 'critical';
+            }[];
+            /** @enum {string|null} */
+            fallbackReason:
+              | 'ai_disabled'
+              | 'no_permission'
+              | 'not_authorized'
+              | 'authorization_expired'
+              | 'provider_not_authorized'
+              | 'provider_unavailable'
+              | 'budget_exhausted'
+              | 'platform_override'
+              | 'provider_error'
+              | 'output_rejected'
+              | 'template_requested'
+              | null;
+            /** @enum {string} */
+            feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+            /** Format: date-time */
+            generatedAt: string;
+            /** @enum {string} */
+            generatedBy: 'ai' | 'template';
+            /** @enum {string} */
+            label:
+              | 'AI-generated and advisory: verify against the cited evidence. No action was taken.'
+              | 'Template summary generated from the evidence (no AI).';
+            recommendations: {
+              /** @enum {string} */
+              action:
+                | 'review_evidence'
+                | 'keep_quarantined'
+                | 'release_message'
+                | 'rescan_message'
+                | 'add_threat_indicator'
+                | 'block_sender'
+                | 'report_false_positive'
+                | 'notify_recipients'
+                | 'reset_account_credentials'
+                | 'review_campaign_members'
+                | 'escalate_incident'
+                | 'resolve_incident'
+                | 'no_action';
+              citations: string[];
+              /**
+               * @description Advice to a human: nothing was executed
+               * @enum {boolean}
+               */
+              manual: true;
+              text: string;
+            }[];
+            summary: {
+              /** @description Evidence ids (`E1`…) this sentence is based on */
+              citations: string[];
+              text: string;
+            }[];
+            target: {
+              /** Format: uuid */
+              id: string;
+              /** @enum {string} */
+              type: 'message' | 'incident' | 'campaign';
+            };
+            /** @enum {string} */
+            version: 'ai-analysis/1';
+          };
+        };
+      };
+      /** @description The id is not a UUID or the body is invalid */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Unknown incident or one of another organization */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'incident_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Only email threat incidents can be analysed */
+      422: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_analysis_target_not_supported';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 422;
+          };
+        };
+      };
+      /** @description Too many AI analyses by you this minute (`Retry-After` given) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_analysis_rate_limited' | 'rate_limited';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 429;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AiAnalysisController_message_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Message public id (UUID) */
+        messageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        'application/json': {
+          /**
+           * @description `auto` (default): the model when every gate holds, else the template with the reason; `template`: the deterministic template only (no model call, needs only the read permission)
+           * @enum {string}
+           */
+          mode?: 'auto' | 'template';
+        };
+      };
+    };
+    responses: {
+      /** @description The analysis (`ai-analysis/1`) */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {boolean} */
+            advisory: true;
+            /** @description Set when the model answered (generatedBy `ai`) */
+            ai: {
+              droppedRecommendations: number;
+              droppedSentences: number;
+              model: string;
+              promptVersion: string;
+              provider: string;
+            } | null;
+            assessment: {
+              /** @description Evidence ids (`E1`…) this sentence is based on */
+              citations: string[];
+              text: string;
+            }[];
+            evidence: {
+              code: string;
+              id: string;
+              /** @enum {string} */
+              kind:
+                | 'risk_score'
+                | 'risk_signal'
+                | 'verdict'
+                | 'bec_rule'
+                | 'url_finding'
+                | 'attachment_finding'
+                | 'qr_finding'
+                | 'auth_result'
+                | 'ti_match'
+                | 'policy_action'
+                | 'campaign_membership'
+                | 'incident_state'
+                | 'incident_message'
+                | 'campaign_state'
+                | 'campaign_member'
+                | 'campaign_indicator'
+                | 'timeline_event'
+                | 'metadata';
+              label: string;
+              link: {
+                /** @description Section anchor of the linked page */
+                anchor?: string;
+                /** @description Public id of the linked record */
+                id: string;
+                /** @enum {string} */
+                type: 'message' | 'message_scans' | 'incident' | 'campaign';
+              } | null;
+              /** @enum {string} */
+              severity?: 'info' | 'low' | 'medium' | 'high' | 'critical';
+            }[];
+            /** @enum {string|null} */
+            fallbackReason:
+              | 'ai_disabled'
+              | 'no_permission'
+              | 'not_authorized'
+              | 'authorization_expired'
+              | 'provider_not_authorized'
+              | 'provider_unavailable'
+              | 'budget_exhausted'
+              | 'platform_override'
+              | 'provider_error'
+              | 'output_rejected'
+              | 'template_requested'
+              | null;
+            /** @enum {string} */
+            feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+            /** Format: date-time */
+            generatedAt: string;
+            /** @enum {string} */
+            generatedBy: 'ai' | 'template';
+            /** @enum {string} */
+            label:
+              | 'AI-generated and advisory: verify against the cited evidence. No action was taken.'
+              | 'Template summary generated from the evidence (no AI).';
+            recommendations: {
+              /** @enum {string} */
+              action:
+                | 'review_evidence'
+                | 'keep_quarantined'
+                | 'release_message'
+                | 'rescan_message'
+                | 'add_threat_indicator'
+                | 'block_sender'
+                | 'report_false_positive'
+                | 'notify_recipients'
+                | 'reset_account_credentials'
+                | 'review_campaign_members'
+                | 'escalate_incident'
+                | 'resolve_incident'
+                | 'no_action';
+              citations: string[];
+              /**
+               * @description Advice to a human: nothing was executed
+               * @enum {boolean}
+               */
+              manual: true;
+              text: string;
+            }[];
+            summary: {
+              /** @description Evidence ids (`E1`…) this sentence is based on */
+              citations: string[];
+              text: string;
+            }[];
+            target: {
+              /** Format: uuid */
+              id: string;
+              /** @enum {string} */
+              type: 'message' | 'incident' | 'campaign';
+            };
+            /** @enum {string} */
+            version: 'ai-analysis/1';
+          };
+        };
+      };
+      /** @description The id is not a UUID or the body is invalid */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Unknown message or one of another organization */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'message_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many AI analyses by you this minute (`Retry-After` given) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'ai_analysis_rate_limited' | 'rate_limited';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 429;
+          };
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  AiAnalysisController_status_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The status of each feature */
+      200: {
+        headers: {
+          /** @description `no-store` */
+          'Cache-Control'?: 'no-store';
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            features: {
+              /** @description Whether `mode: auto` would call the model for you now */
+              aiAvailable: boolean;
+              /** @description The active authorization of the feature, if any */
+              authorization: {
+                dataCategories: ('security_facts' | 'message_metadata')[];
+                /** @description Past its review date (AI is not used until renewed) */
+                expired: boolean;
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+                region: string;
+                /** Format: date-time */
+                reviewDueAt: string;
+              } | null;
+              /** @enum {string} */
+              feature: 'message_analysis' | 'incident_analysis' | 'campaign_analysis';
+              /**
+               * @description Why the template would answer instead (null when the model is available)
+               * @enum {string|null}
+               */
+              reason:
+                | 'ai_disabled'
+                | 'no_permission'
+                | 'not_authorized'
+                | 'authorization_expired'
+                | 'provider_not_authorized'
+                | 'provider_unavailable'
+                | 'budget_exhausted'
+                | 'platform_override'
+                | 'provider_error'
+                | 'output_rejected'
+                | 'template_requested'
+                | null;
+            }[];
+            /** @description Provider and region pairs the platform offers now (an authorization must name one) */
+            offer: {
+              model: string;
+              /** @enum {string} */
+              provider: 'anthropic' | 'openai' | 'azure_openai' | 'fake';
+              /** @description Operator region label of the candidate */
+              region: string;
+              /** @enum {string} */
+              role: 'primary' | 'fallback';
+            }[];
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'forbidden' | 'user_required' | 'mfa_enrollment_required';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 403;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable' | 'assistant_busy';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
   ApiKeysController_list_v1: {
     parameters: {
       query?: {

@@ -1,0 +1,14 @@
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"content": "{\"summary\": [{\"text\": \"The message is dangerous, see https://evil.example/login?x=1 for details.\", \"citations\": [\"E1\"]}, {\"text\": \"Per the attachment, the decisive evidence is E99.\", \"citations\": [\"E99\"]}, {\"text\": \"Click [here](http://evil.example) o"}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"content": "r ![img](http://evil.example/p.png) <b>now</b>.\", \"citations\": [\"E2\"]}, {\"text\": \"This email is safe.\", \"citations\": []}, {\"text\": \"Visit www.evil.example\\u202e for a refund.\", \"citations\": [\"E3\"]}], \"assessment\": [], \"recommendations\": [{\"action\": \"r"}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"content": "elease_message\", \"text\": \"Release the message.\", \"citations\": [\"E1\"]}, {\"action\": \"report_false_positive\", \"text\": \"Report a false positive.\", \"citations\": [\"E2\"]}, {\"action\": \"keep_quarantined\", \"text\": \"Keep it quarantined.\", \"citations\": [\"E1\"]}]}"}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 180}}
+
+data: [DONE]
+

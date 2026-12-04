@@ -48,6 +48,13 @@ import { isPlatformDefaultId, POLICY_PLATFORM_DEFAULTS } from '@email-gateway/po
 import { URL_TLD_LIST } from '@email-gateway/url-security';
 import { validateQuarantinePlatformBounds } from '@email-gateway/quarantine';
 import { isPlatformProfileId, RISK_PLATFORM_PROFILE_IDS } from '@email-gateway/risk-scoring';
+import {
+  ANALYSIS_FEATURES,
+  type AnalysisFeature,
+  DATA_CATEGORIES,
+  type DataCategory,
+  REGION_PATTERN,
+} from '@email-gateway/assistant';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
@@ -1928,6 +1935,58 @@ export const assistantConfigShape = {
   ASSISTANT_REPORT_PDF_MAX_BYTES: int(1_048_576, 52_428_800).default(20_971_520),
 };
 
+/**
+ * Step ATP-8 (docs/plan/steps/47-atp-ai-assisted-analysis.md §3, A3–A6): AI-assisted analysis of
+ * messages, incidents and campaigns through the assistant's provider layer. Off by default
+ * (`AI_ANALYSIS_ENABLED=false`: every analysis answers the deterministic template with
+ * `fallbackReason: ai_disabled`). `ASSISTANT_PROVIDER_REGION` / `ASSISTANT_FALLBACK_PROVIDER_REGION`
+ * are operator labels of the platform candidates; `unspecified` is never offered for a grant.
+ */
+export const aiAnalysisConfigShape = {
+  AI_ANALYSIS_ENABLED: bool.default(false),
+  /** Features that may use the model (a non-empty subset). */
+  AI_ANALYSIS_FEATURES: csvList(
+    (entry): entry is AnalysisFeature => (ANALYSIS_FEATURES as readonly string[]).includes(entry),
+    'one of message_analysis, incident_analysis, campaign_analysis',
+  ).default([...ANALYSIS_FEATURES]),
+  /** Data categories a grant may allow; must contain security_facts. */
+  AI_ANALYSIS_DATA_CATEGORIES: csvList(
+    (entry): entry is DataCategory => (DATA_CATEGORIES as readonly string[]).includes(entry),
+    'one of security_facts, message_metadata',
+  ).default([...DATA_CATEGORIES]),
+  AI_ANALYSIS_MAX_OUTPUT_TOKENS: int(256, 4000).default(1500),
+  AI_ANALYSIS_TIMEOUT_MS: int(1000, 120_000).default(30_000),
+  AI_ANALYSIS_PER_USER_PER_MINUTE: int(1, 120).default(6),
+  AI_ANALYSIS_MAX_EVIDENCE: int(10, 200).default(60),
+  AI_ANALYSIS_AUTHORIZATION_MAX_DAYS: int(1, 365).default(365),
+  ASSISTANT_PROVIDER_REGION: z
+    .string()
+    .regex(REGION_PATTERN, 'must be 1-64 of [a-z0-9-]')
+    .default('unspecified'),
+  ASSISTANT_FALLBACK_PROVIDER_REGION: z
+    .string()
+    .regex(REGION_PATTERN, 'must be 1-64 of [a-z0-9-]')
+    .default('unspecified'),
+};
+
+export type AiAnalysisConfigKeys = {
+  [K in keyof typeof aiAnalysisConfigShape]: z.output<(typeof aiAnalysisConfigShape)[K]>;
+};
+
+/** Step ATP-8 §3: every grant contains security_facts, so the allowed categories must too. */
+export function validateAiAnalysisConfig(
+  cfg: Pick<AiAnalysisConfigKeys, 'AI_ANALYSIS_DATA_CATEGORIES'>,
+  ctx: z.RefinementCtx,
+): void {
+  if (!cfg.AI_ANALYSIS_DATA_CATEGORIES.includes('security_facts')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['AI_ANALYSIS_DATA_CATEGORIES'],
+      message: 'must contain security_facts',
+    });
+  }
+}
+
 export type AssistantConfigKeys = {
   [K in keyof typeof assistantConfigShape]: z.output<(typeof assistantConfigShape)[K]>;
 };
@@ -2174,6 +2233,8 @@ export const apiConfigSchema = baseConfigSchema
   .extend(threatIntelApiConfigShape)
   // Step AI-1 (D6, D11): the AI assistant (off by default; local/CI use the fake provider).
   .extend(assistantConfigShape)
+  // Step ATP-8 §3: AI-assisted analysis (off by default; platform candidates only).
+  .extend(aiAnalysisConfigShape)
   .extend({
     /** Comma-separated allow-list of admin portal origins. */
     CORS_ORIGINS: z
@@ -2207,6 +2268,7 @@ export const apiConfigSchema = baseConfigSchema
     validateApiModeConfig(cfg, ctx);
     validateThreatIntelApiConfig(cfg, ctx);
     validateAssistantConfig(cfg, ctx);
+    validateAiAnalysisConfig(cfg, ctx);
     if (cfg.AUTH_SESSION_MAX_AGE_SECONDS < cfg.AUTH_REFRESH_TOKEN_TTL_SECONDS) {
       ctx.addIssue({
         code: 'custom',

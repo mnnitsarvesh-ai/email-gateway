@@ -339,6 +339,9 @@ export class Fixtures {
     // (RESTRICT); report jobs, feedback and pseudonyms went with their conversations (CASCADE).
     await p.aiChatUsageUserDaily.deleteMany(byOrgOnly);
     await p.aiChatProviderKey.deleteMany(byOrgOnly);
+    // Step ATP-8: AI analysis authorizations reference the organization (RESTRICT) and the user
+    // (SET NULL).
+    await p.aiFeatureAuthorization.deleteMany(byOrgOnly);
     await p.aiChatSettings.deleteMany(byOrgOnly);
     await p.loginAuditLog.deleteMany({
       where: { OR: [...byOrgOrUser.OR, { emailAttempted: { in: emails } }] },

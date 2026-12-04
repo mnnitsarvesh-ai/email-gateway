@@ -1071,6 +1071,8 @@ describe('retention and organization purge (D7, D12, ADR-0094)', () => {
       ai_chat_usage_daily: 1,
       ai_chat_usage_user_daily: 1,
       ai_chat_provider_keys: 0,
+      // Step ATP-8: no AI analysis authorization here.
+      ai_feature_authorizations: 0,
       ai_chat_settings: 1,
     });
     const where = { where: { organizationId: org.id } };

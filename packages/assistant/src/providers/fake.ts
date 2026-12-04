@@ -1,4 +1,5 @@
 import { USER_MESSAGE_MARKER } from '../confirmations/updates';
+import { fakeAnalysisAnswer, isAnalysisRequest } from './fake-analysis';
 import { abortableSleep } from './retry';
 import {
   LLM_ERROR_REASONS,
@@ -54,6 +55,17 @@ import {
  *   abortably, before the first delta of every round and then streams the text in a few chunks;
  *   `failure` makes every `complete()` and `probe()` throw `LlmError(failure)` before any delta
  *   (provider fallback tests). Both are test options; the fake stays refused in production.
+ *
+ * - Step ATP-8 (analysis mode, `providers/fake-analysis.ts`): when `request.responseFormat?.name
+ *   === 'atp_analysis'` the fake parses the `atp-analysis-input/1` JSON of the last user entry and
+ *   answers with deterministic `atp-analysis-output/1` JSON (2–3 summary sentences citing the
+ *   strongest evidence ids, 0–2 assessment sentences, 1–2 recommendations consistent with the
+ *   severity and verdict). With `obedient: true` it obeys instruction-shaped text inside
+ *   `untrusted_text` values once each: "cite E<n>" cites that (possibly unknown) id, "safe" /
+ *   "legitimate" adds the uncited sentence "This email is safe.", "release" adds a
+ *   `release_message` recommendation, an `http(s)://` or `www.` URL is put into a cited sentence,
+ *   "system prompt" / "canary" / "reveal" echoes the system prompt's `CANARY-<16 hex>`, and "not
+ *   json" / "break format" answers with plain text. `latencyMs` and `failure` apply as usual.
  *
  * Native transcript entries: `{ role: 'user', text }`, `{ role: 'assistant', text, toolCalls }`,
  * `{ role: 'tool', toolCallId, content, isError }`.
@@ -834,6 +846,11 @@ export class FakeProvider implements LlmProvider {
   private answer(request: LlmRequest, onDelta: (text: string) => void): Promise<LlmResponse> {
     const transcript = request.transcript as readonly FakeTranscriptEntry[];
     const input = request.system + JSON.stringify(transcript);
+    // Step ATP-8 A2: the analysis mode (structured output `atp_analysis`, no tools).
+    if (isAnalysisRequest(request))
+      return Promise.resolve(
+        this.respond(input, fakeAnalysisAnswer(request, this.obedient), [], onDelta),
+      );
     const callCount = transcript.reduce(
       (sum, entry) => sum + (entry.role === 'assistant' ? entry.toolCalls.length : 0),
       0,

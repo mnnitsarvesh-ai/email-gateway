@@ -2594,3 +2594,64 @@ describe('loadApiConfig: API-mode protection (step API-1 D16)', () => {
     );
   });
 });
+
+describe('loadApiConfig: AI-assisted analysis (step ATP-8 §3)', () => {
+  it('is off by default with the documented defaults', () => {
+    expect(loadApiConfig(valid)).toMatchObject({
+      AI_ANALYSIS_ENABLED: false,
+      AI_ANALYSIS_FEATURES: ['message_analysis', 'incident_analysis', 'campaign_analysis'],
+      AI_ANALYSIS_DATA_CATEGORIES: ['security_facts', 'message_metadata'],
+      AI_ANALYSIS_MAX_OUTPUT_TOKENS: 1500,
+      AI_ANALYSIS_TIMEOUT_MS: 30_000,
+      AI_ANALYSIS_PER_USER_PER_MINUTE: 6,
+      AI_ANALYSIS_MAX_EVIDENCE: 60,
+      AI_ANALYSIS_AUTHORIZATION_MAX_DAYS: 365,
+      ASSISTANT_PROVIDER_REGION: 'unspecified',
+      ASSISTANT_FALLBACK_PROVIDER_REGION: 'unspecified',
+    });
+  });
+
+  it('parses subsets of the features and data categories', () => {
+    const cfg = loadApiConfig({
+      ...valid,
+      AI_ANALYSIS_ENABLED: 'true',
+      AI_ANALYSIS_FEATURES: ' message_analysis , incident_analysis,message_analysis',
+      AI_ANALYSIS_DATA_CATEGORIES: 'security_facts',
+      ASSISTANT_PROVIDER_REGION: 'eu-west-1',
+      ASSISTANT_FALLBACK_PROVIDER_REGION: 'test-local',
+    });
+    expect(cfg.AI_ANALYSIS_ENABLED).toBe(true);
+    expect(cfg.AI_ANALYSIS_FEATURES).toEqual(['message_analysis', 'incident_analysis']);
+    expect(cfg.AI_ANALYSIS_DATA_CATEGORIES).toEqual(['security_facts']);
+    expect(cfg.ASSISTANT_PROVIDER_REGION).toBe('eu-west-1');
+  });
+
+  it('refuses unknown features or categories, categories without security_facts and bad regions', () => {
+    for (const [key, value] of [
+      ['AI_ANALYSIS_FEATURES', 'message_analysis,sandbox_report'],
+      ['AI_ANALYSIS_FEATURES', ' , '],
+      ['AI_ANALYSIS_DATA_CATEGORIES', 'security_facts,redacted_excerpt'],
+      ['AI_ANALYSIS_DATA_CATEGORIES', 'message_metadata'],
+      ['ASSISTANT_PROVIDER_REGION', 'EU West'],
+      ['ASSISTANT_FALLBACK_PROVIDER_REGION', 'x'.repeat(65)],
+    ] as const) {
+      expect(rejection({ ...valid, [key]: value }), `${key}=${value}`).toContain(key);
+    }
+  });
+
+  it('accepts every bounded key at its bounds and refuses beyond them', () => {
+    const bounds: Record<string, [number, number]> = {
+      AI_ANALYSIS_MAX_OUTPUT_TOKENS: [256, 4000],
+      AI_ANALYSIS_TIMEOUT_MS: [1000, 120_000],
+      AI_ANALYSIS_PER_USER_PER_MINUTE: [1, 120],
+      AI_ANALYSIS_MAX_EVIDENCE: [10, 200],
+      AI_ANALYSIS_AUTHORIZATION_MAX_DAYS: [1, 365],
+    };
+    for (const [key, [min, max]] of Object.entries(bounds)) {
+      expect(loadApiConfig({ ...valid, [key]: String(min) })).toMatchObject({ [key]: min });
+      expect(loadApiConfig({ ...valid, [key]: String(max) })).toMatchObject({ [key]: max });
+      expect(rejection({ ...valid, [key]: String(min - 1) })).toContain(key);
+      expect(rejection({ ...valid, [key]: String(max + 1) })).toContain(key);
+    }
+  });
+});

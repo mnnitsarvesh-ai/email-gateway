@@ -67,6 +67,8 @@ import { MessageScansReadService } from './services/message-scans-read.service';
     MessageLifecycleRepository,
     MessageDataService,
     MessageDataRepository,
+    // Step ATP-8 (A1): the AI-assisted analysis reads the newest scan round as message facts.
+    MessageScansReadService,
   ],
 })
 export class MessagesModule {}

@@ -98,10 +98,12 @@ The `permissions` table is seeded from `PERMISSIONS` in `packages/database/src/s
 | `threat_incidents:read`        | View advanced threat protection security incidents (step ATP-4; category `threat_incidents`)                                             |
 | `threat_incidents:manage`      | Triage, assign, annotate and open advanced threat protection security incidents (step ATP-4; category `threat_incidents`)                |
 | `threat_campaigns:read`        | View advanced threat protection campaigns (step ATP-5; category `threat_incidents`)                                                      |
+| `ai_analysis:use`              | Request AI-assisted analysis of messages, incidents and campaigns you can read (step ATP-8; category `assistant`)                        |
+| `ai_analysis:authorize`        | Authorize or revoke external AI processing per analysis feature; MFA (step ATP-8; category `assistant`)                                  |
 
 Step 8.6 (ADR-0089) also re-scoped `archive:read` to "View archive configuration, retention policies, key versions and status (no records)" (it is in the read set) and exports `ARCHIVE_ACCESS_PERMISSIONS` = `archive:search`, `archive:retrieve`, `archive:export`, `archive:legal_hold`, `archive:manage`, `ediscovery:manage` (the permissions that open archived mail or govern it).
 
-The catalog has **77** permissions (76 before step API-3, 74 before step API-1, 72 before step AI-1, 70 before step 8.6, 68 before step 8.2, 64 before step 8.4, 60 before step 8.1, 59 before step 7.2, 58 before step 6.2, 55 before step 6.1, 49 before step 5.3). There is no generic `incident:*` permission: access to security incidents is per category (see [Account takeover and security incidents](#account-takeover-and-security-incidents-step-84)).
+The catalog has **83** permissions (81 before step ATP-8; 77 before steps ATP-1, ATP-4 and ATP-5; 76 before step API-3, 74 before step API-1, 72 before step AI-1, 70 before step 8.6, 68 before step 8.2, 64 before step 8.4, 60 before step 8.1, 59 before step 7.2, 58 before step 6.2, 55 before step 6.1, 49 before step 5.3). There is no generic `incident:*` permission: access to security incidents is per category (see [Account takeover and security incidents](#account-takeover-and-security-incidents-step-84)).
 
 `GET /permissions` lists `platform:*` keys only to users of the platform organization who are not under an override; customer users and API keys see the tenant permissions only.
 
@@ -208,6 +210,8 @@ Generated from the seed catalog (`SYSTEM_ROLES`); if the catalog changes, regene
 | `threat_incidents:read`        |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
 | `threat_incidents:manage`      |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 | `threat_campaigns:read`        |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
+| `ai_analysis:use`              |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
+| `ai_analysis:authorize`        |  ✓  |     |  ✓  |     |     |     |     |     |     |     |
 
 **Platform roles** are the roles that hold any `platform:*` permission: `super_admin` and `platform_admin` (`PLATFORM_ROLE_KEYS`). They can be assigned only to users of the platform organization (`kind = platform`); assigning one in a customer organization is `400`. Customer organizations never see platform roles in `GET /roles` or `GET /roles/{key}` (`404`). Domain Admin is organization-wide; per-domain scoping of roles is out of scope for now.
 
@@ -648,6 +652,17 @@ Design [45-atp-campaign-correlation.md](../plan/steps/45-atp-campaign-correlatio
 | `threat_campaigns:read` | `GET /campaigns`, `GET /campaigns/{id}`, `…/indicators`, `…/timeline`; `…/members` also needs `message:read`; the Email Explorer filter `GET /messages?campaign=` (else `403 message_filter_forbidden`) | super_admin, platform_admin, organization_admin, security_analyst, compliance_auditor |
 
 A campaign of another organization is `404 campaign_not_found` (never 403). The incident link of a campaign is shown only to holders of `threat_incidents:read`. Campaign reads are tenant-scoped metadata (not audited, like the incident detail reads).
+
+## AI-assisted analysis (step ATP-8)
+
+Design [47-atp-ai-assisted-analysis.md](../plan/steps/47-atp-ai-assisted-analysis.md) A10, A11; [ADR-0119](../architecture/adr/0119-ai-assisted-analysis.md). Two new tenant permissions (migration `atp_ai_analysis`, category `assistant`; NOT in `TENANT_READ_PERMISSIONS`; `platform_admin` holds neither; additive grants). Every route is users only (API keys `403 user_required`) and never an assistant tool.
+
+| Permission              | Routes                                                                                                                                                                                                                                                            | Holders (seed catalog)                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `ai_analysis:use`       | `GET /ai-analysis/status`; AI (not the template) in `POST /ai-analysis/messages/{id}` (route: `message:read`), `POST /ai-analysis/incidents/{id}` (`threat_incidents:read`, `email_threat` only) and `POST /ai-analysis/campaigns/{id}` (`threat_campaigns:read`) | super_admin, organization_admin, security_analyst |
+| `ai_analysis:authorize` | `GET /ai-analysis/authorizations`; `POST /ai-analysis/authorizations` and `POST /ai-analysis/authorizations/{id}/revoke` (MFA session, rate class `sensitive`, never under a platform override: `403 assistant_own_organization_only`)                            | super_admin, organization_admin                   |
+
+The three analysis routes answer the deterministic template to anyone holding the target's read permission; the model is used only with `ai_analysis:use`, an active, unexpired authorization of the feature and the other gates of A3 (`fallbackReason` otherwise). Under a platform override the analyses answer the template (`platform_override`) and the authorization list is read-only.
 
 ## Threat intelligence (step ATP-1)
 

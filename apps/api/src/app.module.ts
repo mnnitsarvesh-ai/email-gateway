@@ -18,6 +18,7 @@ import type { ApiConfig } from './config';
 import { MetaModule } from './meta/meta.module';
 import { ApiKeysModule } from './modules/api-keys/api-keys.module';
 import { ApiModeModule } from './modules/api-mode/api-mode.module';
+import { AiAnalysisModule } from './modules/ai-analysis/ai-analysis.module';
 import { AssistantModule } from './modules/assistant/assistant.module';
 import { AssistantInsightsModule } from './modules/assistant-insights/assistant-insights.module';
 import { ArchiveModule } from './modules/archive/archive.module';
@@ -161,6 +162,9 @@ export class AppModule {
         // Step AI-6: assistant insights (content search, ratings, tenant AI administration
         // reads and the metadata-only conversation audit view; no model or tool calls).
         AssistantInsightsModule,
+        // Step ATP-8: AI-assisted analysis of messages, incidents and campaigns (the assistant's
+        // provider layer; per-feature authorizations; deterministic template fallback).
+        AiAnalysisModule,
       ],
       providers: [{ provide: API_CONFIG, useValue: config }],
       exports: [API_CONFIG],

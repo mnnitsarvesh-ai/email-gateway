@@ -74,6 +74,11 @@
  * switch (`SENSITIVE_RESERVED_ATP_1`), three v1 lists. Step AI-7b
  * (docs/plan/steps/41-assistant-report-pdf.md §4.2) adds the report PDF (`NEW_IN_AI_7B`, the
  * assistant manifest): `expensive`, a binary `application/pdf` answer (`BINARY_DOWNLOADS`).
+ * Step ATP-8 (docs/plan/steps/47-atp-ai-assisted-analysis.md A10) adds the 7 AI-assisted analysis
+ * operations (`NEW_IN_ATP_8`, examples required, the ai-analysis manifest): the three analyses
+ * `expensive`, grant and revoke `sensitive` without an Idempotency-Key
+ * (`SENSITIVE_UNKEYED_ATP_8`: one active row per feature by a unique key, revoke a
+ * compare-and-set on the status).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -781,6 +786,29 @@ const NEW_IN_ATP_7 = [
   'delete /api/v1/bec/trusted-relationships/:id',
 ];
 
+/**
+ * Step ATP-8 A10 (docs/plan/steps/47-atp-ai-assisted-analysis.md): the AI-assisted analysis
+ * routes (examples required, exactly the ai-analysis manifest).
+ */
+const NEW_IN_ATP_8 = [
+  'get /api/v1/ai-analysis/status',
+  'post /api/v1/ai-analysis/messages/:messageId',
+  'post /api/v1/ai-analysis/incidents/:incidentId',
+  'post /api/v1/ai-analysis/campaigns/:campaignId',
+  'get /api/v1/ai-analysis/authorizations',
+  'post /api/v1/ai-analysis/authorizations',
+  'post /api/v1/ai-analysis/authorizations/:authorizationId/revoke',
+];
+
+/**
+ * Step ATP-8 A4: grant and revoke are `sensitive` without an Idempotency-Key (a second active
+ * grant is `409` by the unique key; revoke is a compare-and-set on the status).
+ */
+const SENSITIVE_UNKEYED_ATP_8 = [
+  'post /api/v1/ai-analysis/authorizations',
+  'post /api/v1/ai-analysis/authorizations/:authorizationId/revoke',
+];
+
 const NEW_IN_ATP_1 = [
   'get /api/v1/platform/threat-intel/sources',
   'post /api/v1/platform/threat-intel/sources',
@@ -910,6 +938,10 @@ const EXPENSIVE = [
   'get /api/v1/assistant/search',
   // Step AI-7b D3: the report PDF (a cache miss renders it).
   'get /api/v1/assistant/reports/:reportId/pdf',
+  // Step ATP-8 A10: the analyses (a model call when the gates hold).
+  'post /api/v1/ai-analysis/messages/:messageId',
+  'post /api/v1/ai-analysis/incidents/:incidentId',
+  'post /api/v1/ai-analysis/campaigns/:campaignId',
 ];
 
 /**
@@ -1131,8 +1163,8 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // the 25 threat-intelligence operations of step ATP-1 (§6.2), plus the report PDF of step
     // AI-7b (§4.2), plus `GET /reports/atp` of step ATP-4 (A8), plus the 5 campaign reads of
     // step ATP-5 (C11), plus the 10 protected brand and trusted relationship routes of step
-    // ATP-7 (G11).
-    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(530);
+    // ATP-7 (G11), plus the 7 AI-assisted analysis operations of step ATP-8 (A10).
+    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(537);
     expect(
       facts
         .filter((f) => isInternal(f.key))
@@ -1254,6 +1286,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       ...NEW_IN_ATP_1,
       ...NEW_IN_ATP_4,
       ...NEW_IN_ATP_5,
+      ...NEW_IN_ATP_8,
     ]) {
       const op = operation(key);
       if (!op) {
@@ -1382,6 +1415,10 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // NEW_IN_ATP_7 is exactly the step ATP-7 bec-brands manifest.
     expect(COVERAGE_BY_AREA['bec-brands'].map((c) => c.route).sort()).toEqual(
       [...NEW_IN_ATP_7].sort(),
+    );
+    // NEW_IN_ATP_8 is exactly the step ATP-8 ai-analysis manifest.
+    expect(COVERAGE_BY_AREA['ai-analysis'].map((c) => c.route).sort()).toEqual(
+      [...NEW_IN_ATP_8].sort(),
     );
   });
 
@@ -1647,6 +1684,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
           ...SENSITIVE_UNKEYED_AI_2,
           ...SENSITIVE_UNKEYED_AI_6,
           ...SENSITIVE_RESERVED_ATP_1,
+          ...SENSITIVE_UNKEYED_ATP_8,
         ]),
       ].sort(),
     );

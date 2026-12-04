@@ -178,6 +178,58 @@ export class ProviderRouterService {
   }
 
   /**
+   * Step ATP-8 (A3, A4): the configured platform candidates without building a provider (the
+   * analysis offer and its authorization check must not need credentials to be valid).
+   */
+  platformSpecs(): Array<{
+    role: 'primary' | 'fallback';
+    providerId: string;
+    model: string;
+    breakerKey: string;
+  }> {
+    const out: Array<{
+      role: 'primary' | 'fallback';
+      providerId: string;
+      model: string;
+      breakerKey: string;
+    }> = [];
+    for (const role of ['primary', 'fallback'] as const) {
+      const spec = this.spec(role);
+      if (!spec) continue;
+      out.push({
+        role,
+        providerId: spec.provider,
+        model: spec.model,
+        breakerKey: breakerKeyFor(role, spec.provider),
+      });
+    }
+    return out;
+  }
+
+  /** Step ATP-8 (A3): whether a candidate's breaker is open (same Redis breaker as the chat). */
+  isCandidateOpen(candidate: Pick<RouteCandidate, 'breakerKey'>): Promise<boolean> {
+    return this.breaker.isOpen(candidate.breakerKey);
+  }
+
+  /**
+   * Step ATP-8 (A3): a single-candidate route on one platform role, for callers that never
+   * switch providers (the analysis must stay on the authorized provider and region).
+   */
+  platformRoute(role: 'primary' | 'fallback'): TurnRoute | null {
+    const spec = this.spec(role);
+    if (!spec) return null;
+    const candidate: RouteCandidate = {
+      role,
+      providerId: spec.provider,
+      model: spec.model,
+      breakerKey: breakerKeyFor(role, spec.provider),
+      keySource: 'platform',
+      provider: this.platformProvider(role),
+    };
+    return { candidates: [candidate], current: candidate, fallbackFrom: null, switched: false };
+  }
+
+  /**
    * D6 turn-start selection (also the status view's `keySource`/`fallbackActive`). `who` gives the
    * organization public id of the tenant breaker; without it no tenant candidate is considered.
    */

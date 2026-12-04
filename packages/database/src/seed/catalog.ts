@@ -402,6 +402,22 @@ export const PERMISSIONS = Object.freeze([
     description: 'View advanced threat protection campaigns (step ATP-5)',
     category: 'threat_incidents',
   },
+  // Step ATP-8 (docs/plan/steps/47-atp-ai-assisted-analysis.md A11, §3): AI-assisted analysis of
+  // messages, incidents and campaigns and its per-feature external processing authorization.
+  // organization_admin and super_admin hold both through TENANT_PERMISSIONS / ALL_PERMISSIONS;
+  // security_analyst gets ai_analysis:use explicitly; platform_admin neither. NOT in
+  // TENANT_READ_PERMISSIONS. The migration `atp_ai_analysis` writes the same rows (category
+  // `assistant`, explicit).
+  {
+    key: 'ai_analysis:use',
+    description: 'Request AI-assisted analysis of messages, incidents and campaigns you can read',
+    category: 'assistant',
+  },
+  {
+    key: 'ai_analysis:authorize',
+    description: 'Authorize or revoke external AI processing per analysis feature; MFA',
+    category: 'assistant',
+  },
 ] as const satisfies readonly PermissionDef[]);
 
 /** Every permission key of the catalog. */
@@ -642,6 +658,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'threat_incidents:manage',
       // Step ATP-5 (C11): ATP campaigns (as threat_incidents:read).
       'threat_campaigns:read',
+      // Step ATP-8 (A11): AI-assisted analysis (not its authorization).
+      'ai_analysis:use',
     ],
   },
   {

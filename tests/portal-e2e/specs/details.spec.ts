@@ -1,6 +1,6 @@
 /**
  * Email Details (step 7.2 §2 E11–E13, §9) against the real api and the seeded engine rows
- * (seed/details.ts): the 14 sections with seeded data and axe; section access per role equal to
+ * (seed/details.ts): the 15 sections (step ATP-8: AI analysis) with seeded data and axe; section access per role equal to
  * the §1.4 gates evaluated from the OpenAPI snapshot; masking for a read-only user (recipients,
  * To/Cc/Subject header values, no reveal, the reveal api refuses); the audited reveal listed in
  * the audit history section and on the writer; the sanitized preview requested only after the
@@ -87,13 +87,13 @@ const PHISH_MARKERS: Record<string, Array<string | RegExp>> = {
   audit: ['message.rescan_requested'],
 };
 
-test('organization admin: the 14 sections show the seeded data and pass axe', async ({ page }) => {
+test('organization admin: the 15 sections show the seeded data and pass axe', async ({ page }) => {
   const phish = messageOf('alpha-detail-phish');
   await signIn(page, 'alphaAdmin', { next: `/messages/${phish}` });
   await expect(page.getByRole('heading', { level: 1, name: 'Email details' })).toBeVisible();
-  // Desktop: the vertical section navigation lists all 14 sections.
+  // Desktop: the vertical section navigation lists all 15 sections (step ATP-8: AI analysis).
   const tabs = page.getByRole('tablist', { name: 'Message sections' }).getByRole('tab');
-  await expect(tabs).toHaveCount(14);
+  await expect(tabs).toHaveCount(15);
   for (const section of SECTION_TABLE) {
     await clickSection(page, section.id);
     for (const marker of PHISH_MARKERS[section.id] ?? []) {

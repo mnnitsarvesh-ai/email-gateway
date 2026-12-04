@@ -43,6 +43,8 @@ export const DETAIL_ROUTE_PATTERNS: readonly string[] = [
   '/quarantine/releases/:releaseId',
   '/quarantine/settings',
   '/roles/:roleKey',
+  // Step ATP-8 A13: the AI-assisted analysis authorizations.
+  '/settings/ai-analysis',
   '/settings/journaling/intake/:sourceId',
   '/users/:userId',
   '/webhooks/:webhookId',

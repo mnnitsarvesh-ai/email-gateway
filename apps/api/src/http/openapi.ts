@@ -606,6 +606,19 @@ export const OPENAPI_TAGS: ReadonlyArray<{ name: string; description: string }> 
       'for high risk, re-authentication). Users only; these routes are never tools themselves.',
   },
   {
+    name: 'ai-analysis',
+    description:
+      'Step ATP-8 (docs/plan/steps/47-atp-ai-assisted-analysis.md, ADR-0119): optional, ' +
+      'advisory AI-assisted analysis of a message, an email threat incident or a threat ' +
+      'campaign of your organization through the AI assistant’s provider layer, with a ' +
+      'deterministic template whenever AI is off, not authorized or fails. Every sentence cites ' +
+      'evidence of the answer; recommendations are manual (nothing is executed); the AI is never ' +
+      'a verdict input and outputs are not stored. AI needs `ai_analysis:use` and an active ' +
+      'per-feature authorization (basis, reference, provider, region, data categories, provider ' +
+      'retention, attestation, review date) granted with `ai_analysis:authorize` and MFA. Users ' +
+      'only; never an assistant tool.',
+  },
+  {
     name: 'platform',
     description:
       'Platform staff only: overrides (1.3), dead letters (3.2), scan training (4.1), threat ' +

@@ -158,8 +158,17 @@ import { TurnEngineService } from './services/turn-engine.service';
     AssistantReadPrimaryMiddleware,
     AssistantOwnOrganizationGuard,
   ],
-  // Step AI-7a D1: also guards the owner's chat routes of `AssistantInsightsModule`.
-  exports: [AssistantOwnOrganizationGuard],
+  // Step AI-7a D1: also guards the owner's chat routes of `AssistantInsightsModule`. Step ATP-8
+  // (A1): the AI-assisted analysis reuses the provider router (candidates, breakers, retry),
+  // the daily budgets and concurrency slot, the usage tables and the settings' budgets.
+  exports: [
+    AssistantOwnOrganizationGuard,
+    AssistantProviderService,
+    AssistantLimitsService,
+    UsageRepository,
+    AssistantMetrics,
+    AssistantSettingsRepository,
+  ],
 })
 export class AssistantModule implements NestModule {
   /**

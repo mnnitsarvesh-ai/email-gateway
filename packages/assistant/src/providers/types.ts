@@ -36,6 +36,18 @@ export interface LlmRequest {
   transcript: ProviderTranscript;
   tools: readonly MetaToolDef[];
   maxOutputTokens: number;
+  /**
+   * Structured output (step ATP-8 A2): the model answers with JSON matching `schema` (Anthropic
+   * `output_config.format`, OpenAI/Azure `response_format: json_schema` strict). Absent for the
+   * chat; requests without it are byte-identical to the earlier shape.
+   */
+  responseFormat?: LlmResponseFormat;
+}
+
+/** A named JSON schema for structured output (types, enums, `required`, `additionalProperties`). */
+export interface LlmResponseFormat {
+  name: string;
+  schema: Record<string, unknown>;
 }
 
 export type LlmStop = 'end_turn' | 'tool_use' | 'max_tokens' | 'refusal' | 'pause_turn';

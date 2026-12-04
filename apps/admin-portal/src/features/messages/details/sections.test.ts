@@ -13,9 +13,10 @@ import {
 } from './sections';
 
 describe('details sections (§1.4)', () => {
-  it('lists the 14 sections in §1.4 order, 4–10 round-scoped', () => {
+  it('lists the 15 sections in §1.4 order (ATP-8: AI analysis last), 4–10 round-scoped', () => {
     expect(SECTIONS.map((s) => s.id)).toEqual([...SECTION_IDS]);
-    expect(SECTIONS).toHaveLength(14);
+    expect(SECTIONS).toHaveLength(15);
+    expect(SECTION_IDS.at(-1)).toBe('ai_analysis');
     expect(SECTIONS.filter((s) => s.roundScoped).map((s) => s.id)).toEqual([
       'authentication',
       'spam',
@@ -36,6 +37,7 @@ describe('details sections (§1.4)', () => {
     );
     const all = [...SECTION_IDS];
     const noDlpAudit = all.filter((id) => id !== 'dlp' && id !== 'audit');
+    // Step ATP-8: the AI analysis section needs `message:read` only (the template).
     expect(visible).toEqual({
       super_admin: all,
       platform_admin: all.filter((id) => id !== 'dlp'),

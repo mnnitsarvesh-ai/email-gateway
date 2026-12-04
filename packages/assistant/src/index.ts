@@ -45,6 +45,7 @@ export {
 } from './registry/native';
 export * from './reports';
 export * from './pseudonym';
+export * from './analysis';
 export {
   CAPABILITY_REPORT_PREAMBLE,
   CAPABILITY_REPORT_TITLE,

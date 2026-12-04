@@ -3,7 +3,7 @@
 // (or the API and its OpenAPI snapshot), then run the command again.
 import type { NotApplicableOperation, OperationTool } from './types';
 
-export const REGISTRY_VERSION = '305d8249705b836c';
+export const REGISTRY_VERSION = 'e8b429e022e777de';
 
 export const OPERATION_TOOLS: readonly OperationTool[] = [
   {
@@ -26289,6 +26289,104 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
 ];
 
 export const NOT_APPLICABLE_OPERATIONS: readonly NotApplicableOperation[] = [
+  {
+    operationId: 'AiAuthorizationsController_list_v1',
+    method: 'GET',
+    pathTemplate: '/api/v1/ai-analysis/authorizations',
+    module: 'ai-analysis',
+    summary: 'List the AI analysis authorizations',
+    requirement: { mode: 'all', permissions: ['ai_analysis:authorize'] },
+    access: 'read',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis', '/settings'],
+  },
+  {
+    operationId: 'AiAuthorizationsController_grant_v1',
+    method: 'POST',
+    pathTemplate: '/api/v1/ai-analysis/authorizations',
+    module: 'ai-analysis',
+    summary: 'Authorize AI-assisted analysis for a feature',
+    requirement: { mode: 'all', permissions: ['ai_analysis:authorize'] },
+    access: 'write',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis'],
+  },
+  {
+    operationId: 'AiAuthorizationsController_revoke_v1',
+    method: 'POST',
+    pathTemplate: '/api/v1/ai-analysis/authorizations/{authorizationId}/revoke',
+    module: 'ai-analysis',
+    summary: 'Revoke an AI analysis authorization',
+    requirement: { mode: 'all', permissions: ['ai_analysis:authorize'] },
+    access: 'write',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis'],
+  },
+  {
+    operationId: 'AiAnalysisController_campaign_v1',
+    method: 'POST',
+    pathTemplate: '/api/v1/ai-analysis/campaigns/{campaignId}',
+    module: 'ai-analysis',
+    summary: 'Analyse a threat campaign',
+    requirement: { mode: 'all', permissions: ['threat_campaigns:read'] },
+    access: 'write',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis'],
+  },
+  {
+    operationId: 'AiAnalysisController_incident_v1',
+    method: 'POST',
+    pathTemplate: '/api/v1/ai-analysis/incidents/{incidentId}',
+    module: 'ai-analysis',
+    summary: 'Analyse an email threat incident',
+    requirement: { mode: 'all', permissions: ['threat_incidents:read'] },
+    access: 'write',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis'],
+  },
+  {
+    operationId: 'AiAnalysisController_message_v1',
+    method: 'POST',
+    pathTemplate: '/api/v1/ai-analysis/messages/{messageId}',
+    module: 'ai-analysis',
+    summary: 'Analyse a message',
+    requirement: { mode: 'all', permissions: ['message:read'] },
+    access: 'write',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis', '/messages'],
+  },
+  {
+    operationId: 'AiAnalysisController_status_v1',
+    method: 'GET',
+    pathTemplate: '/api/v1/ai-analysis/status',
+    module: 'ai-analysis',
+    summary: 'Get the AI-assisted analysis status',
+    requirement: { mode: 'all', permissions: ['ai_analysis:use'] },
+    access: 'read',
+    risk: null,
+    reason:
+      'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+    portalRoute: '/ai-analysis',
+    portalPages: ['/ai-analysis', '/campaigns', '/incidents'],
+  },
   {
     operationId: 'ApiKeysController_create_v1',
     method: 'POST',

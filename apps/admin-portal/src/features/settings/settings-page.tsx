@@ -76,6 +76,17 @@ export function SettingsPage() {
                 Policy management
               </Link>
               .
+              <Can op="AiAuthorizationsController_list_v1">
+                {' '}
+                Authorizations of AI-assisted analysis are under{' '}
+                <Link
+                  href="/settings/ai-analysis"
+                  className="text-primary underline underline-offset-2"
+                >
+                  AI-assisted analysis
+                </Link>
+                .
+              </Can>
             </>
           }
         />

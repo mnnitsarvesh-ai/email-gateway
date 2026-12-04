@@ -149,8 +149,24 @@ export class AnthropicProvider implements LlmProvider {
     ];
   }
 
-  /** The request body (exported for request-shape tests through `buildRequest`). */
+  /**
+   * The request body (exported for request-shape tests through `buildRequest`). Without tools
+   * (step ATP-8 A2) `tools` and `tool_choice` are omitted; with `responseFormat` the structured
+   * output format joins `output_config` (`BetaOutputConfig.format: BetaJSONOutputFormat`).
+   */
   buildRequest(request: LlmRequest) {
+    const tools =
+      request.tools.length > 0
+        ? {
+            tools: request.tools.map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              input_schema: { ...tool.inputSchema, type: 'object' as const },
+              strict: true,
+            })),
+            tool_choice: { type: 'auto' as const },
+          }
+        : {};
     return {
       model: this.options.model,
       max_tokens: request.maxOutputTokens,
@@ -161,15 +177,14 @@ export class AnthropicProvider implements LlmProvider {
           cache_control: { type: 'ephemeral' as const },
         },
       ],
-      tools: request.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: { ...tool.inputSchema, type: 'object' as const },
-        strict: true,
-      })),
-      tool_choice: { type: 'auto' as const },
+      ...tools,
       messages: request.transcript as Anthropic.Beta.Messages.BetaMessageParam[],
-      output_config: { effort: this.options.effort },
+      output_config: request.responseFormat
+        ? {
+            effort: this.options.effort,
+            format: { type: 'json_schema' as const, schema: request.responseFormat.schema },
+          }
+        : { effort: this.options.effort },
     };
   }
 

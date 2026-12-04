@@ -55,6 +55,31 @@ const page = <T,>(data: T[]) => ({ data, nextCursor: null });
 
 function mockCampaign() {
   mockApi({
+    // Step ATP-8: the AI analysis panel on the overview reads the status.
+    AiAnalysisController_status_v1: () =>
+      okJson({
+        features: [
+          {
+            feature: 'message_analysis',
+            aiAvailable: false,
+            reason: 'ai_disabled',
+            authorization: null,
+          },
+          {
+            feature: 'incident_analysis',
+            aiAvailable: false,
+            reason: 'ai_disabled',
+            authorization: null,
+          },
+          {
+            feature: 'campaign_analysis',
+            aiAvailable: false,
+            reason: 'ai_disabled',
+            authorization: null,
+          },
+        ],
+        offer: [],
+      }),
     CampaignsController_get_v1: ({ params }) =>
       params.campaignId === CAMPAIGN_ID
         ? okJson(detail())

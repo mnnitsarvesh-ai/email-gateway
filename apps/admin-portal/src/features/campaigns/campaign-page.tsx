@@ -21,6 +21,7 @@ import { formatNumber, humanize } from '@/lib/format';
 import { AtpSeverityBadge } from '@/features/messages/atp';
 import { DetailList, EnumBadge, Section } from '@/features/messages/controls';
 import { campaignMessagesHref, messageHref } from '@/features/messages/links';
+import { AnalysisPanel } from '@/features/ai-analysis/analysis-panel';
 import { CampaignIncidentLink } from './campaigns-page';
 import {
   CAMPAIGN_TAB_LABELS,
@@ -102,7 +103,11 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
           ))}
         </TabsList>
         <TabsContent value="overview">
-          <OverviewTab campaign={campaign} />
+          <div className="grid min-w-0 gap-4">
+            <OverviewTab campaign={campaign} />
+            {/* Step ATP-8 A13: advisory analysis of the campaign. */}
+            <AnalysisPanel targetType="campaign" targetId={campaign.id} />
+          </div>
         </TabsContent>
         {canMembers ? (
           <TabsContent value="emails">

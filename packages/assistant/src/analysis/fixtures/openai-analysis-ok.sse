@@ -1,0 +1,14 @@
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"content": "{\"summary\": [{\"text\": \"The message has a critical ATP score driven by a malicious URL.\", \"citations\": [\"E1\", \"E2\"]}, {\"text\": \"Sender authentication failed.\", \"c"}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"content": "itations\": [\"E3\"]}], \"assessment\": [{\"text\": \"The URL finding matches a known phishing pattern.\", \"citations\": [\"E2\"]}], \"recommendations\": [{\"action\": \"keep_qua"}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {"content": "rantined\", \"text\": \"Keep the message quarantined.\", \"citations\": [\"E1\"]}, {\"action\": \"review_evidence\", \"text\": \"Review the URL finding.\", \"citations\": [\"E2\"]}]}"}}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+data: {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "gpt-fixture-1", "choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 180}}
+
+data: [DONE]
+

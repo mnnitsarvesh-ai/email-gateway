@@ -241,7 +241,9 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // /api/v1.
     // Step ATP-7 G11 (docs/plan/steps/46-atp-bec-impersonation-ato.md): + 10 protected brand and
     // trusted relationship routes = 530.
-    expect(count).toBe(530);
+    // Step ATP-8 A10 (docs/plan/steps/47-atp-ai-assisted-analysis.md): + 7 AI-assisted analysis
+    // operations = 537.
+    expect(count).toBe(537);
   });
 
   it('gives every /api/v1 operation a tag', () => {
@@ -2489,6 +2491,84 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     expect(JSON.stringify(lookup)).toContain('tenant_indicator');
     const tag = (doc.tags ?? []).find((t) => t.name === 'threat-intelligence')!;
     expect(tag.description).toContain('ATP-1');
+  });
+
+  it('documents the 7 step ATP-8 AI-assisted analysis operations: ids, permissions, classes, users only, MFA and codes (A10, contracts §48)', () => {
+    const expected: Record<string, [string, string, string | null]> = {
+      'GET /api/v1/ai-analysis/status': ['AiAnalysisController_status_v1', 'ai_analysis:use', null],
+      'POST /api/v1/ai-analysis/messages/{messageId}': [
+        'AiAnalysisController_message_v1',
+        'message:read',
+        'expensive',
+      ],
+      'POST /api/v1/ai-analysis/incidents/{incidentId}': [
+        'AiAnalysisController_incident_v1',
+        'threat_incidents:read',
+        'expensive',
+      ],
+      'POST /api/v1/ai-analysis/campaigns/{campaignId}': [
+        'AiAnalysisController_campaign_v1',
+        'threat_campaigns:read',
+        'expensive',
+      ],
+      'GET /api/v1/ai-analysis/authorizations': [
+        'AiAuthorizationsController_list_v1',
+        'ai_analysis:authorize',
+        null,
+      ],
+      'POST /api/v1/ai-analysis/authorizations': [
+        'AiAuthorizationsController_grant_v1',
+        'ai_analysis:authorize',
+        'sensitive',
+      ],
+      'POST /api/v1/ai-analysis/authorizations/{authorizationId}/revoke': [
+        'AiAuthorizationsController_revoke_v1',
+        'ai_analysis:authorize',
+        'sensitive',
+      ],
+    };
+    const ops = operations(doc).filter((op) => op.tags.includes('ai-analysis'));
+    expect(ops.map((op) => op.key).sort()).toEqual(Object.keys(expected).sort());
+    for (const [key, [operationId, permission, rateClass]] of Object.entries(expected)) {
+      const [method, path] = key.split(' ') as [string, string];
+      const raw = (doc.paths[path] as Record<string, Record<string, unknown>>)[
+        method.toLowerCase()
+      ]!;
+      expect(raw.operationId, key).toBe(operationId);
+      expect(raw.tags, key).toEqual(['ai-analysis']);
+      expect(raw['x-eg-permissions'], key).toEqual({ mode: 'all', permissions: [permission] });
+      expect(raw['x-eg-rate-class'] ?? null, key).toBe(rateClass);
+      expect(raw['x-eg-idempotency'], key).toBeUndefined();
+      const schemes = ((raw.security ?? []) as Array<Record<string, unknown>>).flatMap((s) =>
+        Object.keys(s),
+      );
+      expect(schemes, key).toEqual([ACCESS_TOKEN_SCHEME]);
+    }
+    const text = JSON.stringify(
+      Object.entries(doc.paths).filter(([path]) => path.startsWith('/api/v1/ai-analysis')),
+    );
+    for (const code of [
+      'ai_analysis_rate_limited',
+      'ai_analysis_target_not_supported',
+      'ai_authorization_exists',
+      'ai_authorization_not_active',
+      'ai_authorization_not_found',
+      'ai_provider_not_offered',
+      'ai_data_category_not_allowed',
+      'ai_authorization_attestation_required',
+      'ai_authorization_review_date_invalid',
+      'assistant_own_organization_only',
+      'mfa_required',
+      'assistant_busy',
+    ]) {
+      expect(text, code).toContain(code);
+    }
+    // The view is advisory, every recommendation manual; no excerpt category is offered.
+    expect(text).toContain('ai-analysis/1');
+    expect(text).not.toContain('redacted_excerpt');
+    expect(text).not.toMatch(/whsec_|AKIA|ghp_|BEGIN [A-Z ]*PRIVATE KEY|egk_|sk-[A-Za-z0-9]{8}/);
+    const tag = (doc.tags ?? []).find((t) => t.name === 'ai-analysis')!;
+    expect(tag.description).toContain('ATP-8');
   });
 
   it('matches the committed snapshot docs/api/openapi.json', async () => {

@@ -180,7 +180,7 @@ describe('Email details (/messages/[messageId]): page', () => {
     });
     const select = await screen.findByRole('combobox', { name: 'Section' });
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-    expect(within(select).getAllByRole('option')).toHaveLength(12);
+    expect(within(select).getAllByRole('option')).toHaveLength(13); // 12 + AI analysis (step ATP-8)
     await user.selectOptions(select, 'headers');
     await waitFor(() => expect(currentTestUrl()).toContain('section=headers'));
     expect(await screen.findByRole('region', { name: 'Email headers' })).toBeInTheDocument();

@@ -81,9 +81,10 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
   it('deletes deliveries, jobs, reports (objects first), feedback, pseudonyms, confirmations, executions, messages, turns, conversations, usage, the provider key, then settings', async () => {
     // deliveries 2+0; jobs 1; reports: batch of 2 (objects, then 2 rows), short batch of 1 (no
     // object); feedback 1; pseudonyms 2+0; confirmations 2+1, executions 2+2+1, messages 0, turns
-    // 2+0, conversations 1, usage 2+2+0, user usage 1, provider key 1, settings 1.
+    // 2+0, conversations 1, usage 2+2+0, user usage 1, provider key 1, AI analysis
+    // authorizations 1 (step ATP-8), settings 1.
     const { writer, statements } = writerDouble(
-      [2, 0, 1, 2, 1, 1, 2, 0, 2, 1, 2, 2, 1, 0, 2, 0, 1, 2, 2, 0, 1, 1, 1],
+      [2, 0, 1, 2, 1, 1, 2, 0, 2, 1, 2, 2, 1, 0, 2, 0, 1, 2, 2, 0, 1, 1, 1, 1],
       [
         [
           { id: 1n, organization_id: 42n, object_key: KEY(1) },
@@ -110,6 +111,7 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
       ai_chat_usage_daily: 4,
       ai_chat_usage_user_daily: 1,
       ai_chat_provider_keys: 1,
+      ai_feature_authorizations: 1,
       ai_chat_settings: 1,
       reportObjects: 2,
     });
@@ -143,6 +145,7 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
       'ai_chat_usage_daily',
       'ai_chat_usage_user_daily',
       'ai_chat_provider_keys',
+      'ai_feature_authorizations',
       'ai_chat_settings',
     ]);
     for (const s of statements) {
@@ -175,9 +178,11 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
     expect(counts.reportObjects).toBe(0);
   });
 
-  it('deletes children before their parents (FK-safe order) and covers all fourteen tables', () => {
+  it('deletes children before their parents (FK-safe order) and covers all fifteen tables', () => {
     const at = (t: (typeof ASSISTANT_PURGE_ORDER)[number]) => ASSISTANT_PURGE_ORDER.indexOf(t);
-    expect(new Set(ASSISTANT_PURGE_ORDER).size).toBe(14);
+    expect(new Set(ASSISTANT_PURGE_ORDER).size).toBe(15);
+    // Step ATP-8: the authorizations go before the settings row (last).
+    expect(at('ai_feature_authorizations')).toBe(ASSISTANT_PURGE_ORDER.length - 2);
     // Step AI-6: jobs reference their report; feedback its message; pseudonyms, jobs and
     // feedback their conversation.
     expect(at('ai_chat_report_jobs')).toBeLessThan(at('ai_chat_reports'));
@@ -203,8 +208,8 @@ describe('AssistantTenantDataRepository.purgeOrganization (step AI-1 D12, AI-2 D
     const { writer, statements } = writerDouble([]);
     const { s3, deleted } = s3Double();
     const counts = await new AssistantTenantDataRepository(writer, s3).purgeOrganization(SCOPE);
-    expect(Object.values(counts)).toEqual(new Array(15).fill(0));
-    expect(statements).toHaveLength(14);
+    expect(Object.values(counts)).toEqual(new Array(16).fill(0));
+    expect(statements).toHaveLength(15);
     for (const s of statements) expect(s.values).toEqual([42n, ASSISTANT_PURGE_BATCH]);
     expect(deleted).toEqual([]);
   });

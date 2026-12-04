@@ -173,20 +173,41 @@ abstract class ChatCompletionsProvider implements LlmProvider {
     }));
   }
 
+  /**
+   * The request body. Without tools (step ATP-8 A2) `tools` and `tool_choice` are omitted (the
+   * API rejects `tool_choice` without tools); with `responseFormat` a strict `json_schema`
+   * `response_format` is added. The chat's body (tools, no format) is unchanged.
+   */
   buildBody(request: LlmRequest): Record<string, unknown> {
     return {
       ...(this.sendsModel ? { model: this.base.model } : {}),
       messages: [{ role: 'system', content: request.system }, ...request.transcript],
-      tools: request.tools.map((tool) => ({
-        type: 'function',
-        function: {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.inputSchema,
-          strict: true,
-        },
-      })),
-      tool_choice: 'auto',
+      ...(request.tools.length > 0
+        ? {
+            tools: request.tools.map((tool) => ({
+              type: 'function',
+              function: {
+                name: tool.name,
+                description: tool.description,
+                parameters: tool.inputSchema,
+                strict: true,
+              },
+            })),
+            tool_choice: 'auto',
+          }
+        : {}),
+      ...(request.responseFormat
+        ? {
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                name: request.responseFormat.name,
+                schema: request.responseFormat.schema,
+                strict: true,
+              },
+            },
+          }
+        : {}),
       stream: true,
       stream_options: { include_usage: true },
       max_completion_tokens: request.maxOutputTokens,

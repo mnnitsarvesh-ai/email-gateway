@@ -22,12 +22,14 @@
  * - `threat-intel.ts` (step ATP-1): platform threat-intelligence sources, sync runs, search and
  *   suppression, and the organization's own threat indicators;
  * - `campaigns.ts` (step ATP-5): the tenant threat campaign reads;
- * - `bec-brands.ts` (step ATP-7): the protected brand and trusted relationship routes.
+ * - `bec-brands.ts` (step ATP-7): the protected brand and trusted relationship routes;
+ * - `ai-analysis.ts` (step ATP-8): AI-assisted analysis and its per-feature authorizations.
  *
  * Consumed by `test/route-inventory.e2e.test.ts`, which fails when a served route has no entry,
  * when an entry names a route that does not exist, or when a named test file is missing or does
  * not carry the marker comment `@covers <method> <path>`.
  */
+import { COVERAGE as AI_ANALYSIS } from './ai-analysis';
 import { COVERAGE as API_MODE } from './api-mode';
 import { COVERAGE as ARCHIVE } from './archive';
 import { COVERAGE as ASSISTANT } from './assistant';
@@ -77,7 +79,8 @@ export type CoverageArea =
   | 'api-mode'
   | 'threat-intel'
   | 'campaigns'
-  | 'bec-brands';
+  | 'bec-brands'
+  | 'ai-analysis';
 
 export const COVERAGE_BY_AREA: Readonly<Record<CoverageArea, readonly RouteCoverage[]>> =
   Object.freeze({
@@ -98,6 +101,7 @@ export const COVERAGE_BY_AREA: Readonly<Record<CoverageArea, readonly RouteCover
     'threat-intel': THREAT_INTEL,
     campaigns: CAMPAIGNS,
     'bec-brands': BEC_BRANDS,
+    'ai-analysis': AI_ANALYSIS,
   });
 
 export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
@@ -118,4 +122,5 @@ export const COVERAGE: readonly RouteCoverage[] = Object.freeze([
   ...THREAT_INTEL,
   ...CAMPAIGNS,
   ...BEC_BRANDS,
+  ...AI_ANALYSIS,
 ]);

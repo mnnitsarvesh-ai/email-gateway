@@ -2134,7 +2134,27 @@ Every mutation writes an `audit_logs` row in its transaction. Since step 6.1 the
 | Signing the v0 cursors                                                                                                                                                                               | Follow-up (14.1 or a 7.x need)                                                                                                                                                                     |
 | `sort` and the shared filter operators on the 33 v0 lists                                                                                                                                            | Not offered in 6.1: fixed order and module-specific filters ([Filtering and sorting](#filtering-and-sorting)); follow-up with the portal (7.x)                                                     |
 
+## AI-assisted analysis (`ai-analysis` tag, step ATP-8)
+
+Optional, advisory analysis of one message, one `email_threat` incident or one threat campaign of your organization ([design note 47](../plan/steps/47-atp-ai-assisted-analysis.md), [ADR-0119](../architecture/adr/0119-ai-assisted-analysis.md), [contracts §48](../architecture/contracts.md#48-ai-assisted-analysis-step-atp-8)). Users only (API keys `403 user_required`); never an assistant tool.
+
+| Operation                                      | Permission                   | Notes                                                                                                                                                                                                       |
+| ---------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /ai-analysis/status`                      | `ai_analysis:use`            | Per feature: `aiAvailable`, `reason`, the active authorization; the platform's provider/region offer                                                                                                        |
+| `POST /ai-analysis/messages/{messageId}`       | `message:read`               | Body `{ mode?: 'auto' \| 'template' }`; `expensive`; answers `ai-analysis/1` once (`no-store`, not stored)                                                                                                  |
+| `POST /ai-analysis/incidents/{incidentId}`     | `threat_incidents:read`      | `email_threat` only (`422 ai_analysis_target_not_supported`)                                                                                                                                                |
+| `POST /ai-analysis/campaigns/{campaignId}`     | `threat_campaigns:read`      | Member facts only with `message:read`                                                                                                                                                                       |
+| `GET /ai-analysis/authorizations`              | `ai_analysis:authorize`      | Active row per feature and the newest 50 rows                                                                                                                                                               |
+| `POST /ai-analysis/authorizations`             | `ai_analysis:authorize`, MFA | Grant: basis, reference, provider and region from the offer, data categories (`security_facts` required, `message_metadata` optional), provider retention, attestation, review date ≤ 365 days; `sensitive` |
+| `POST /ai-analysis/authorizations/{id}/revoke` | `ai_analysis:authorize`, MFA | Body `{ reason }`; `sensitive`                                                                                                                                                                              |
+
+The model is called only when every gate holds (not under a platform override, `AI_ANALYSIS_ENABLED`, the organization feature `ai_assistant`, `ai_analysis:use`, an active unexpired authorization of the feature, a platform candidate with the authorized provider and region, the assistant's daily token budgets); otherwise the answer is the deterministic template with `fallbackReason` (HTTP 200). Every sentence cites evidence ids of the answer; recommendations are `manual: true` (nothing is executed). Errors: `429 ai_analysis_rate_limited` (per user, `Retry-After`), `503 assistant_busy`, and the authorization codes of contracts §48.2.
+
 ## Changelog
+
+### Step ATP-8 (2026-12-04)
+
+Additive: 7 operations under the new tag `ai-analysis` (537 in total; [AI-assisted analysis](#ai-assisted-analysis-ai-analysis-tag-step-atp-8)); the permissions `ai_analysis:use` and `ai_analysis:authorize`. No existing operation changes.
 
 ### Step ATP-3 (2026-12-03)
 

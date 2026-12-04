@@ -3,8 +3,8 @@ import type { OperationId } from '@/lib/api/types';
 import { canPerform, describeRequirement } from '@/lib/auth/permissions';
 
 /**
- * The 14 sections of Email Details (step 7.2 §1.4, §2 E11): ids in §1.4 order, labels and the
- * gate of each section. A section is listed only when the user satisfies its gate; a direct
+ * The 15 sections of Email Details (step 7.2 §1.4, §2 E11; step ATP-8 A13 adds "AI analysis"):
+ * ids in §1.4 order, labels and the gate of each section. A section is listed only when the user satisfies its gate; a direct
  * `?section=` without it renders the forbidden state of that panel. UI only: the api decides.
  */
 export const SECTION_IDS = [
@@ -22,6 +22,9 @@ export const SECTION_IDS = [
   'delivery',
   'quarantine',
   'audit',
+  // Step ATP-8 A13: the advisory AI analysis (template with `message:read`; AI with
+  // `ai_analysis:use` and an authorization).
+  'ai_analysis',
 ] as const;
 
 export type SectionId = (typeof SECTION_IDS)[number];
@@ -103,6 +106,12 @@ export const SECTIONS: readonly SectionDefinition[] = [
     id: 'audit',
     label: 'Audit history',
     operations: ['AuditLogsController_search_v1'],
+    roundScoped: false,
+  },
+  {
+    id: 'ai_analysis',
+    label: 'AI analysis',
+    operations: ['AiAnalysisController_message_v1'],
     roundScoped: false,
   },
 ];

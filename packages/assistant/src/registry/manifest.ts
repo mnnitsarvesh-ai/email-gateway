@@ -460,6 +460,9 @@ export const NOT_APPLICABLE_REASONS = {
     'platform threat-intelligence administration: portal only (licences, source credentials, feed trust)',
   crossOrganization:
     "another organization's data or a cross-organization action: the assistant works only within your own organization (portal only, ADR-0111)",
+  // Step ATP-8 A12 (docs/plan/steps/47-atp-ai-assisted-analysis.md; ADR-0119).
+  aiAnalysis:
+    'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
 } as const;
 
 /**
@@ -589,6 +592,8 @@ export const NOT_APPLICABLE_TAGS: Readonly<Record<string, string>> = {
   assistant: NOT_APPLICABLE_REASONS.assistant,
   // Step API-1 D12.4: the public Microsoft Graph notification callbacks.
   'provider-notifications': 'provider callback (no user principal)',
+  // Step ATP-8 A12: the analysis and its authorizations are never tools or writes.
+  'ai-analysis': NOT_APPLICABLE_REASONS.aiAnalysis,
 };
 
 /**

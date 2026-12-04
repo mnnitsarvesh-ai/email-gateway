@@ -233568,6 +233568,3059 @@
         "x-eg-cursor": "v1",
         "x-eg-permissions": { "mode": "all", "permissions": ["audit:read"] }
       }
+    },
+    "/api/v1/ai-analysis/status": {
+      "get": {
+        "description": "Per feature (`message_analysis`, `incident_analysis`, `campaign_analysis`): whether the model would answer for you now (`aiAvailable`) or why the template would (`reason`, the first failing gate), the active authorization (provider, region, data categories, review date, expiry) and the provider/region pairs the platform offers. Under a platform override every feature reports `platform_override` (AI-assisted analysis works with your own organization only). Needs `ai_analysis:use`. Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAnalysisController_status_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The status of each feature",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "features": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "feature": {
+                            "type": "string",
+                            "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                          },
+                          "aiAvailable": {
+                            "type": "boolean",
+                            "description": "Whether `mode: auto` would call the model for you now"
+                          },
+                          "reason": {
+                            "nullable": true,
+                            "description": "Why the template would answer instead (null when the model is available)",
+                            "type": "string",
+                            "enum": [
+                              "ai_disabled",
+                              "no_permission",
+                              "not_authorized",
+                              "authorization_expired",
+                              "provider_not_authorized",
+                              "provider_unavailable",
+                              "budget_exhausted",
+                              "platform_override",
+                              "provider_error",
+                              "output_rejected",
+                              "template_requested"
+                            ]
+                          },
+                          "authorization": {
+                            "nullable": true,
+                            "description": "The active authorization of the feature, if any",
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "provider": {
+                                "type": "string",
+                                "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                              },
+                              "region": { "type": "string" },
+                              "dataCategories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": ["security_facts", "message_metadata"]
+                                }
+                              },
+                              "reviewDueAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
+                              "expired": {
+                                "type": "boolean",
+                                "description": "Past its review date (AI is not used until renewed)"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "provider",
+                              "region",
+                              "dataCategories",
+                              "reviewDueAt",
+                              "expired"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["feature", "aiAvailable", "reason", "authorization"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "offer": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string",
+                            "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                          },
+                          "region": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{1,64}$",
+                            "description": "Operator region label of the candidate"
+                          },
+                          "model": { "type": "string" },
+                          "role": { "type": "string", "enum": ["primary", "fallback"] }
+                        },
+                        "required": ["provider", "region", "model", "role"],
+                        "additionalProperties": false
+                      },
+                      "description": "Provider and region pairs the platform offers now (an authorization must name one)"
+                    }
+                  },
+                  "required": ["features", "offer"],
+                  "additionalProperties": false,
+                  "example": {
+                    "features": [
+                      {
+                        "feature": "message_analysis",
+                        "aiAvailable": true,
+                        "reason": null,
+                        "authorization": {
+                          "id": "0193b000-0000-7000-8000-00000000b001",
+                          "provider": "anthropic",
+                          "region": "eu-central",
+                          "dataCategories": ["security_facts", "message_metadata"],
+                          "reviewDueAt": "2027-06-01T00:00:00.000Z",
+                          "expired": false
+                        }
+                      },
+                      {
+                        "feature": "incident_analysis",
+                        "aiAvailable": false,
+                        "reason": "not_authorized",
+                        "authorization": null
+                      },
+                      {
+                        "feature": "campaign_analysis",
+                        "aiAvailable": false,
+                        "reason": "not_authorized",
+                        "authorization": null
+                      }
+                    ],
+                    "offer": [
+                      {
+                        "provider": "anthropic",
+                        "region": "eu-central",
+                        "model": "claude-opus-5-5",
+                        "role": "primary"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["forbidden", "user_required", "mfa_enrollment_required"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "Get the AI-assisted analysis status",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["ai_analysis:use"] }
+      }
+    },
+    "/api/v1/ai-analysis/messages/{messageId}": {
+      "post": {
+        "description": "An evidence-cited summary, assessment and manual recommendations for one message of your organization, from its detail and newest scan round (ATP score and severity, signals, BEC rules, URL, attachment and QR findings, authentication, policy action). Needs `message:read`; another organization’s or an unknown message answers `404 message_not_found`. The answer is advisory and returned once (`Cache-Control: no-store`; not stored): `generatedBy` `ai` (validated model output: every sentence cites evidence ids of the answer, URLs and markup removed, a contradicting benign recommendation dropped) or `template` (deterministic, no AI) with `fallbackReason` (`platform_override`, `ai_disabled`, `no_permission`, `not_authorized`, `authorization_expired`, `provider_not_authorized`, `provider_unavailable`, `budget_exhausted`, `provider_error`, `output_rejected`, `template_requested`). A failing AI gate is never an error. Recommendations are advice to a human (`manual: true`): nothing is executed. The model gets codes, levels, counts and verdicts only (with the `message_metadata` category also the From display name and address and domains, wrapped as untrusted text) — never a body, attachment content, URL path or query, recipient, note or record id. AI needs `ai_analysis:use` and an active, unexpired authorization of the feature for the platform provider and region that answers; per user AI_ANALYSIS_PER_USER_PER_MINUTE AI calls (`429 ai_analysis_rate_limited`), the assistant’s concurrency (`503 assistant_busy`) and daily token budgets apply. Each model call is audited `ai_analysis.generated` (hashes and counts, never text). Rate class `expensive`. Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAnalysisController_message_v1",
+        "parameters": [
+          {
+            "name": "messageId",
+            "required": true,
+            "in": "path",
+            "description": "Message public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "description": "`auto` (default): the model when every gate holds, else the template with the reason; `template`: the deterministic template only (no model call, needs only the read permission)",
+                    "type": "string",
+                    "enum": ["auto", "template"]
+                  }
+                },
+                "additionalProperties": false,
+                "example": { "mode": "auto" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The analysis (`ai-analysis/1`)",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": { "type": "string", "enum": ["ai-analysis/1"] },
+                    "feature": {
+                      "type": "string",
+                      "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "type": { "type": "string", "enum": ["message", "incident", "campaign"] },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "generatedBy": { "type": "string", "enum": ["ai", "template"] },
+                    "advisory": { "type": "boolean", "enum": [true] },
+                    "label": {
+                      "type": "string",
+                      "enum": [
+                        "AI-generated and advisory: verify against the cited evidence. No action was taken.",
+                        "Template summary generated from the evidence (no AI)."
+                      ]
+                    },
+                    "ai": {
+                      "nullable": true,
+                      "description": "Set when the model answered (generatedBy `ai`)",
+                      "type": "object",
+                      "properties": {
+                        "provider": { "type": "string" },
+                        "model": { "type": "string" },
+                        "promptVersion": { "type": "string" },
+                        "droppedSentences": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "droppedRecommendations": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model",
+                        "promptVersion",
+                        "droppedSentences",
+                        "droppedRecommendations"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "fallbackReason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "ai_disabled",
+                        "no_permission",
+                        "not_authorized",
+                        "authorization_expired",
+                        "provider_not_authorized",
+                        "provider_unavailable",
+                        "budget_exhausted",
+                        "platform_override",
+                        "provider_error",
+                        "output_rejected",
+                        "template_requested"
+                      ]
+                    },
+                    "summary": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                            "description": "Evidence ids (`E1`…) this sentence is based on"
+                          }
+                        },
+                        "required": ["text", "citations"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "assessment": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                            "description": "Evidence ids (`E1`…) this sentence is based on"
+                          }
+                        },
+                        "required": ["text", "citations"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "recommendations": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "review_evidence",
+                              "keep_quarantined",
+                              "release_message",
+                              "rescan_message",
+                              "add_threat_indicator",
+                              "block_sender",
+                              "report_false_positive",
+                              "notify_recipients",
+                              "reset_account_credentials",
+                              "review_campaign_members",
+                              "escalate_incident",
+                              "resolve_incident",
+                              "no_action"
+                            ]
+                          },
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" }
+                          },
+                          "manual": {
+                            "type": "boolean",
+                            "enum": [true],
+                            "description": "Advice to a human: nothing was executed"
+                          }
+                        },
+                        "required": ["action", "text", "citations", "manual"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "risk_score",
+                              "risk_signal",
+                              "verdict",
+                              "bec_rule",
+                              "url_finding",
+                              "attachment_finding",
+                              "qr_finding",
+                              "auth_result",
+                              "ti_match",
+                              "policy_action",
+                              "campaign_membership",
+                              "incident_state",
+                              "incident_message",
+                              "campaign_state",
+                              "campaign_member",
+                              "campaign_indicator",
+                              "timeline_event",
+                              "metadata"
+                            ]
+                          },
+                          "code": { "type": "string" },
+                          "label": { "type": "string" },
+                          "severity": {
+                            "type": "string",
+                            "enum": ["info", "low", "medium", "high", "critical"]
+                          },
+                          "link": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["message", "message_scans", "incident", "campaign"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "description": "Public id of the linked record"
+                              },
+                              "anchor": {
+                                "description": "Section anchor of the linked page",
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["id", "kind", "code", "label", "link"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "feature",
+                    "target",
+                    "generatedAt",
+                    "generatedBy",
+                    "advisory",
+                    "label",
+                    "ai",
+                    "fallbackReason",
+                    "summary",
+                    "assessment",
+                    "recommendations",
+                    "evidence"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "version": "ai-analysis/1",
+                    "feature": "message_analysis",
+                    "target": { "type": "message", "id": "0193b000-0000-7000-8000-00000000a001" },
+                    "generatedAt": "2026-12-04T10:00:00.000Z",
+                    "generatedBy": "ai",
+                    "advisory": true,
+                    "label": "AI-generated and advisory: verify against the cited evidence. No action was taken.",
+                    "ai": {
+                      "provider": "anthropic",
+                      "model": "claude-opus-5-5",
+                      "promptVersion": "atp-analysis/1",
+                      "droppedSentences": 0,
+                      "droppedRecommendations": 1
+                    },
+                    "fallbackReason": null,
+                    "summary": [
+                      {
+                        "text": "The message scored critical because a link domain is listed for phishing.",
+                        "citations": ["E1", "E3"]
+                      }
+                    ],
+                    "assessment": [
+                      { "text": "SPF and DMARC failed for the From domain.", "citations": ["E4"] }
+                    ],
+                    "recommendations": [
+                      {
+                        "action": "keep_quarantined",
+                        "text": "Keep the message in quarantine.",
+                        "citations": ["E1"],
+                        "manual": true
+                      }
+                    ],
+                    "evidence": [
+                      {
+                        "id": "E1",
+                        "kind": "risk_score",
+                        "code": "atp_score",
+                        "label": "ATP score",
+                        "severity": "critical",
+                        "link": {
+                          "type": "message",
+                          "id": "0193b000-0000-7000-8000-00000000a001",
+                          "anchor": "risk"
+                        }
+                      },
+                      {
+                        "id": "E3",
+                        "kind": "url_finding",
+                        "code": "reputation.listed",
+                        "label": "URL finding: reputation.listed",
+                        "severity": "high",
+                        "link": {
+                          "type": "message_scans",
+                          "id": "0193b000-0000-7000-8000-00000000a001"
+                        }
+                      },
+                      {
+                        "id": "E4",
+                        "kind": "auth_result",
+                        "code": "dmarc.fail",
+                        "label": "Authentication: dmarc.fail",
+                        "severity": "medium",
+                        "link": {
+                          "type": "message",
+                          "id": "0193b000-0000-7000-8000-00000000a001",
+                          "anchor": "authentication"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID or the body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["forbidden", "user_required", "mfa_enrollment_required"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown message or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["message_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many AI analyses by you this minute (`Retry-After` given)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [429] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["ai_analysis_rate_limited", "rate_limited"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "Analyse a message",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["message:read"] },
+        "x-eg-rate-class": "expensive"
+      }
+    },
+    "/api/v1/ai-analysis/incidents/{incidentId}": {
+      "post": {
+        "description": "An evidence-cited summary of one `email_threat` incident of your organization: status, severity, title and reason codes, evidence counts, resolution code, the linked messages’ verdicts and finding codes and the timeline entry types (never a note or an actor). Needs `threat_incidents:read`; another category answers `422 ai_analysis_target_not_supported`, another organization’s or an unknown incident `404 incident_not_found`. The answer is advisory and returned once (`Cache-Control: no-store`; not stored): `generatedBy` `ai` (validated model output: every sentence cites evidence ids of the answer, URLs and markup removed, a contradicting benign recommendation dropped) or `template` (deterministic, no AI) with `fallbackReason` (`platform_override`, `ai_disabled`, `no_permission`, `not_authorized`, `authorization_expired`, `provider_not_authorized`, `provider_unavailable`, `budget_exhausted`, `provider_error`, `output_rejected`, `template_requested`). A failing AI gate is never an error. Recommendations are advice to a human (`manual: true`): nothing is executed. The model gets codes, levels, counts and verdicts only (with the `message_metadata` category also the From display name and address and domains, wrapped as untrusted text) — never a body, attachment content, URL path or query, recipient, note or record id. AI needs `ai_analysis:use` and an active, unexpired authorization of the feature for the platform provider and region that answers; per user AI_ANALYSIS_PER_USER_PER_MINUTE AI calls (`429 ai_analysis_rate_limited`), the assistant’s concurrency (`503 assistant_busy`) and daily token budgets apply. Each model call is audited `ai_analysis.generated` (hashes and counts, never text). Rate class `expensive`. Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAnalysisController_incident_v1",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "required": true,
+            "in": "path",
+            "description": "Incident public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "description": "`auto` (default): the model when every gate holds, else the template with the reason; `template`: the deterministic template only (no model call, needs only the read permission)",
+                    "type": "string",
+                    "enum": ["auto", "template"]
+                  }
+                },
+                "additionalProperties": false,
+                "example": { "mode": "auto" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The analysis (`ai-analysis/1`)",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": { "type": "string", "enum": ["ai-analysis/1"] },
+                    "feature": {
+                      "type": "string",
+                      "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "type": { "type": "string", "enum": ["message", "incident", "campaign"] },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "generatedBy": { "type": "string", "enum": ["ai", "template"] },
+                    "advisory": { "type": "boolean", "enum": [true] },
+                    "label": {
+                      "type": "string",
+                      "enum": [
+                        "AI-generated and advisory: verify against the cited evidence. No action was taken.",
+                        "Template summary generated from the evidence (no AI)."
+                      ]
+                    },
+                    "ai": {
+                      "nullable": true,
+                      "description": "Set when the model answered (generatedBy `ai`)",
+                      "type": "object",
+                      "properties": {
+                        "provider": { "type": "string" },
+                        "model": { "type": "string" },
+                        "promptVersion": { "type": "string" },
+                        "droppedSentences": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "droppedRecommendations": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model",
+                        "promptVersion",
+                        "droppedSentences",
+                        "droppedRecommendations"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "fallbackReason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "ai_disabled",
+                        "no_permission",
+                        "not_authorized",
+                        "authorization_expired",
+                        "provider_not_authorized",
+                        "provider_unavailable",
+                        "budget_exhausted",
+                        "platform_override",
+                        "provider_error",
+                        "output_rejected",
+                        "template_requested"
+                      ]
+                    },
+                    "summary": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                            "description": "Evidence ids (`E1`…) this sentence is based on"
+                          }
+                        },
+                        "required": ["text", "citations"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "assessment": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                            "description": "Evidence ids (`E1`…) this sentence is based on"
+                          }
+                        },
+                        "required": ["text", "citations"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "recommendations": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "review_evidence",
+                              "keep_quarantined",
+                              "release_message",
+                              "rescan_message",
+                              "add_threat_indicator",
+                              "block_sender",
+                              "report_false_positive",
+                              "notify_recipients",
+                              "reset_account_credentials",
+                              "review_campaign_members",
+                              "escalate_incident",
+                              "resolve_incident",
+                              "no_action"
+                            ]
+                          },
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" }
+                          },
+                          "manual": {
+                            "type": "boolean",
+                            "enum": [true],
+                            "description": "Advice to a human: nothing was executed"
+                          }
+                        },
+                        "required": ["action", "text", "citations", "manual"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "risk_score",
+                              "risk_signal",
+                              "verdict",
+                              "bec_rule",
+                              "url_finding",
+                              "attachment_finding",
+                              "qr_finding",
+                              "auth_result",
+                              "ti_match",
+                              "policy_action",
+                              "campaign_membership",
+                              "incident_state",
+                              "incident_message",
+                              "campaign_state",
+                              "campaign_member",
+                              "campaign_indicator",
+                              "timeline_event",
+                              "metadata"
+                            ]
+                          },
+                          "code": { "type": "string" },
+                          "label": { "type": "string" },
+                          "severity": {
+                            "type": "string",
+                            "enum": ["info", "low", "medium", "high", "critical"]
+                          },
+                          "link": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["message", "message_scans", "incident", "campaign"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "description": "Public id of the linked record"
+                              },
+                              "anchor": {
+                                "description": "Section anchor of the linked page",
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["id", "kind", "code", "label", "link"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "feature",
+                    "target",
+                    "generatedAt",
+                    "generatedBy",
+                    "advisory",
+                    "label",
+                    "ai",
+                    "fallbackReason",
+                    "summary",
+                    "assessment",
+                    "recommendations",
+                    "evidence"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "version": "ai-analysis/1",
+                    "feature": "message_analysis",
+                    "target": { "type": "message", "id": "0193b000-0000-7000-8000-00000000a001" },
+                    "generatedAt": "2026-12-04T10:00:00.000Z",
+                    "generatedBy": "ai",
+                    "advisory": true,
+                    "label": "AI-generated and advisory: verify against the cited evidence. No action was taken.",
+                    "ai": {
+                      "provider": "anthropic",
+                      "model": "claude-opus-5-5",
+                      "promptVersion": "atp-analysis/1",
+                      "droppedSentences": 0,
+                      "droppedRecommendations": 1
+                    },
+                    "fallbackReason": null,
+                    "summary": [
+                      {
+                        "text": "The message scored critical because a link domain is listed for phishing.",
+                        "citations": ["E1", "E3"]
+                      }
+                    ],
+                    "assessment": [
+                      { "text": "SPF and DMARC failed for the From domain.", "citations": ["E4"] }
+                    ],
+                    "recommendations": [
+                      {
+                        "action": "keep_quarantined",
+                        "text": "Keep the message in quarantine.",
+                        "citations": ["E1"],
+                        "manual": true
+                      }
+                    ],
+                    "evidence": [
+                      {
+                        "id": "E1",
+                        "kind": "risk_score",
+                        "code": "atp_score",
+                        "label": "ATP score",
+                        "severity": "critical",
+                        "link": {
+                          "type": "message",
+                          "id": "0193b000-0000-7000-8000-00000000a001",
+                          "anchor": "risk"
+                        }
+                      },
+                      {
+                        "id": "E3",
+                        "kind": "url_finding",
+                        "code": "reputation.listed",
+                        "label": "URL finding: reputation.listed",
+                        "severity": "high",
+                        "link": {
+                          "type": "message_scans",
+                          "id": "0193b000-0000-7000-8000-00000000a001"
+                        }
+                      },
+                      {
+                        "id": "E4",
+                        "kind": "auth_result",
+                        "code": "dmarc.fail",
+                        "label": "Authentication: dmarc.fail",
+                        "severity": "medium",
+                        "link": {
+                          "type": "message",
+                          "id": "0193b000-0000-7000-8000-00000000a001",
+                          "anchor": "authentication"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID or the body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["forbidden", "user_required", "mfa_enrollment_required"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown incident or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["incident_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "422": {
+            "description": "Only email threat incidents can be analysed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [422] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["ai_analysis_target_not_supported"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many AI analyses by you this minute (`Retry-After` given)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [429] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["ai_analysis_rate_limited", "rate_limited"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "Analyse an email threat incident",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["threat_incidents:read"] },
+        "x-eg-rate-class": "expensive"
+      }
+    },
+    "/api/v1/ai-analysis/campaigns/{campaignId}": {
+      "post": {
+        "description": "An evidence-cited summary of one threat campaign of your organization: status, severity, seed kind, member, threat, malicious, recipient and indicator counts, flagged indicators (kinds, verdicts, counts; domains only), top domains and event types; the members’ severities and verdicts only with `message:read` (else counts only). Never a URL, hash or recipient. Needs `threat_campaigns:read`; another organization’s or an unknown campaign answers `404 campaign_not_found`. The answer is advisory and returned once (`Cache-Control: no-store`; not stored): `generatedBy` `ai` (validated model output: every sentence cites evidence ids of the answer, URLs and markup removed, a contradicting benign recommendation dropped) or `template` (deterministic, no AI) with `fallbackReason` (`platform_override`, `ai_disabled`, `no_permission`, `not_authorized`, `authorization_expired`, `provider_not_authorized`, `provider_unavailable`, `budget_exhausted`, `provider_error`, `output_rejected`, `template_requested`). A failing AI gate is never an error. Recommendations are advice to a human (`manual: true`): nothing is executed. The model gets codes, levels, counts and verdicts only (with the `message_metadata` category also the From display name and address and domains, wrapped as untrusted text) — never a body, attachment content, URL path or query, recipient, note or record id. AI needs `ai_analysis:use` and an active, unexpired authorization of the feature for the platform provider and region that answers; per user AI_ANALYSIS_PER_USER_PER_MINUTE AI calls (`429 ai_analysis_rate_limited`), the assistant’s concurrency (`503 assistant_busy`) and daily token budgets apply. Each model call is audited `ai_analysis.generated` (hashes and counts, never text). Rate class `expensive`. Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAnalysisController_campaign_v1",
+        "parameters": [
+          {
+            "name": "campaignId",
+            "required": true,
+            "in": "path",
+            "description": "Campaign public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "description": "`auto` (default): the model when every gate holds, else the template with the reason; `template`: the deterministic template only (no model call, needs only the read permission)",
+                    "type": "string",
+                    "enum": ["auto", "template"]
+                  }
+                },
+                "additionalProperties": false,
+                "example": { "mode": "auto" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The analysis (`ai-analysis/1`)",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": { "type": "string", "enum": ["ai-analysis/1"] },
+                    "feature": {
+                      "type": "string",
+                      "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "type": { "type": "string", "enum": ["message", "incident", "campaign"] },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "generatedBy": { "type": "string", "enum": ["ai", "template"] },
+                    "advisory": { "type": "boolean", "enum": [true] },
+                    "label": {
+                      "type": "string",
+                      "enum": [
+                        "AI-generated and advisory: verify against the cited evidence. No action was taken.",
+                        "Template summary generated from the evidence (no AI)."
+                      ]
+                    },
+                    "ai": {
+                      "nullable": true,
+                      "description": "Set when the model answered (generatedBy `ai`)",
+                      "type": "object",
+                      "properties": {
+                        "provider": { "type": "string" },
+                        "model": { "type": "string" },
+                        "promptVersion": { "type": "string" },
+                        "droppedSentences": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "droppedRecommendations": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model",
+                        "promptVersion",
+                        "droppedSentences",
+                        "droppedRecommendations"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "fallbackReason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "ai_disabled",
+                        "no_permission",
+                        "not_authorized",
+                        "authorization_expired",
+                        "provider_not_authorized",
+                        "provider_unavailable",
+                        "budget_exhausted",
+                        "platform_override",
+                        "provider_error",
+                        "output_rejected",
+                        "template_requested"
+                      ]
+                    },
+                    "summary": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                            "description": "Evidence ids (`E1`…) this sentence is based on"
+                          }
+                        },
+                        "required": ["text", "citations"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "assessment": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                            "description": "Evidence ids (`E1`…) this sentence is based on"
+                          }
+                        },
+                        "required": ["text", "citations"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "recommendations": {
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "review_evidence",
+                              "keep_quarantined",
+                              "release_message",
+                              "rescan_message",
+                              "add_threat_indicator",
+                              "block_sender",
+                              "report_false_positive",
+                              "notify_recipients",
+                              "reset_account_credentials",
+                              "review_campaign_members",
+                              "escalate_incident",
+                              "resolve_incident",
+                              "no_action"
+                            ]
+                          },
+                          "text": { "type": "string", "maxLength": 400 },
+                          "citations": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" }
+                          },
+                          "manual": {
+                            "type": "boolean",
+                            "enum": [true],
+                            "description": "Advice to a human: nothing was executed"
+                          }
+                        },
+                        "required": ["action", "text", "citations", "manual"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string", "pattern": "^E[1-9][0-9]{0,3}$" },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "risk_score",
+                              "risk_signal",
+                              "verdict",
+                              "bec_rule",
+                              "url_finding",
+                              "attachment_finding",
+                              "qr_finding",
+                              "auth_result",
+                              "ti_match",
+                              "policy_action",
+                              "campaign_membership",
+                              "incident_state",
+                              "incident_message",
+                              "campaign_state",
+                              "campaign_member",
+                              "campaign_indicator",
+                              "timeline_event",
+                              "metadata"
+                            ]
+                          },
+                          "code": { "type": "string" },
+                          "label": { "type": "string" },
+                          "severity": {
+                            "type": "string",
+                            "enum": ["info", "low", "medium", "high", "critical"]
+                          },
+                          "link": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["message", "message_scans", "incident", "campaign"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "description": "Public id of the linked record"
+                              },
+                              "anchor": {
+                                "description": "Section anchor of the linked page",
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["id", "kind", "code", "label", "link"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "feature",
+                    "target",
+                    "generatedAt",
+                    "generatedBy",
+                    "advisory",
+                    "label",
+                    "ai",
+                    "fallbackReason",
+                    "summary",
+                    "assessment",
+                    "recommendations",
+                    "evidence"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "version": "ai-analysis/1",
+                    "feature": "message_analysis",
+                    "target": { "type": "message", "id": "0193b000-0000-7000-8000-00000000a001" },
+                    "generatedAt": "2026-12-04T10:00:00.000Z",
+                    "generatedBy": "ai",
+                    "advisory": true,
+                    "label": "AI-generated and advisory: verify against the cited evidence. No action was taken.",
+                    "ai": {
+                      "provider": "anthropic",
+                      "model": "claude-opus-5-5",
+                      "promptVersion": "atp-analysis/1",
+                      "droppedSentences": 0,
+                      "droppedRecommendations": 1
+                    },
+                    "fallbackReason": null,
+                    "summary": [
+                      {
+                        "text": "The message scored critical because a link domain is listed for phishing.",
+                        "citations": ["E1", "E3"]
+                      }
+                    ],
+                    "assessment": [
+                      { "text": "SPF and DMARC failed for the From domain.", "citations": ["E4"] }
+                    ],
+                    "recommendations": [
+                      {
+                        "action": "keep_quarantined",
+                        "text": "Keep the message in quarantine.",
+                        "citations": ["E1"],
+                        "manual": true
+                      }
+                    ],
+                    "evidence": [
+                      {
+                        "id": "E1",
+                        "kind": "risk_score",
+                        "code": "atp_score",
+                        "label": "ATP score",
+                        "severity": "critical",
+                        "link": {
+                          "type": "message",
+                          "id": "0193b000-0000-7000-8000-00000000a001",
+                          "anchor": "risk"
+                        }
+                      },
+                      {
+                        "id": "E3",
+                        "kind": "url_finding",
+                        "code": "reputation.listed",
+                        "label": "URL finding: reputation.listed",
+                        "severity": "high",
+                        "link": {
+                          "type": "message_scans",
+                          "id": "0193b000-0000-7000-8000-00000000a001"
+                        }
+                      },
+                      {
+                        "id": "E4",
+                        "kind": "auth_result",
+                        "code": "dmarc.fail",
+                        "label": "Authentication: dmarc.fail",
+                        "severity": "medium",
+                        "link": {
+                          "type": "message",
+                          "id": "0193b000-0000-7000-8000-00000000a001",
+                          "anchor": "authentication"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID or the body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["forbidden", "user_required", "mfa_enrollment_required"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown campaign or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["campaign_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many AI analyses by you this minute (`Retry-After` given)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [429] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["ai_analysis_rate_limited", "rate_limited"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "Analyse a threat campaign",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["threat_campaigns:read"] },
+        "x-eg-rate-class": "expensive"
+      }
+    },
+    "/api/v1/ai-analysis/authorizations": {
+      "get": {
+        "description": "The active authorization of each feature (at most one) and the newest 50 rows of any status (history): basis, reference, provider, region, data categories, provider-side retention, attestation, who granted and when, review date (`expired` once past it: AI is not used until a new grant; nothing auto-revokes) and the revocation. Your organization only; readable (not writable) under a platform override. Needs `ai_analysis:authorize`. Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAuthorizationsController_list_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Active and history rows",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "feature": {
+                            "type": "string",
+                            "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                          },
+                          "status": { "type": "string", "enum": ["active", "revoked"] },
+                          "expired": {
+                            "type": "boolean",
+                            "description": "Active but past its review date (nothing auto-revokes)"
+                          },
+                          "basis": {
+                            "type": "string",
+                            "enum": [
+                              "contract",
+                              "legitimate_interest",
+                              "consent",
+                              "legal_obligation",
+                              "other"
+                            ]
+                          },
+                          "reference": {
+                            "type": "string",
+                            "description": "The organization’s own record reference (e.g. a DPA number)"
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                          },
+                          "region": { "type": "string" },
+                          "dataCategories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": ["security_facts", "message_metadata"]
+                            }
+                          },
+                          "providerRetention": {
+                            "type": "string",
+                            "enum": ["zero_retention", "limited_30_days", "provider_default"]
+                          },
+                          "attested": { "type": "boolean" },
+                          "grantedBy": {
+                            "nullable": true,
+                            "description": "Public id of the granting user (null once deleted)",
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "grantedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "reviewDueAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "revokedBy": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "revokedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "revokeReason": { "nullable": true, "type": "string" }
+                        },
+                        "required": [
+                          "id",
+                          "feature",
+                          "status",
+                          "expired",
+                          "basis",
+                          "reference",
+                          "provider",
+                          "region",
+                          "dataCategories",
+                          "providerRetention",
+                          "attested",
+                          "grantedBy",
+                          "grantedAt",
+                          "reviewDueAt",
+                          "revokedBy",
+                          "revokedAt",
+                          "revokeReason"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "At most one active row per feature"
+                    },
+                    "history": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "feature": {
+                            "type": "string",
+                            "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                          },
+                          "status": { "type": "string", "enum": ["active", "revoked"] },
+                          "expired": {
+                            "type": "boolean",
+                            "description": "Active but past its review date (nothing auto-revokes)"
+                          },
+                          "basis": {
+                            "type": "string",
+                            "enum": [
+                              "contract",
+                              "legitimate_interest",
+                              "consent",
+                              "legal_obligation",
+                              "other"
+                            ]
+                          },
+                          "reference": {
+                            "type": "string",
+                            "description": "The organization’s own record reference (e.g. a DPA number)"
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                          },
+                          "region": { "type": "string" },
+                          "dataCategories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": ["security_facts", "message_metadata"]
+                            }
+                          },
+                          "providerRetention": {
+                            "type": "string",
+                            "enum": ["zero_retention", "limited_30_days", "provider_default"]
+                          },
+                          "attested": { "type": "boolean" },
+                          "grantedBy": {
+                            "nullable": true,
+                            "description": "Public id of the granting user (null once deleted)",
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "grantedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "reviewDueAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "revokedBy": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "revokedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "revokeReason": { "nullable": true, "type": "string" }
+                        },
+                        "required": [
+                          "id",
+                          "feature",
+                          "status",
+                          "expired",
+                          "basis",
+                          "reference",
+                          "provider",
+                          "region",
+                          "dataCategories",
+                          "providerRetention",
+                          "attested",
+                          "grantedBy",
+                          "grantedAt",
+                          "reviewDueAt",
+                          "revokedBy",
+                          "revokedAt",
+                          "revokeReason"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The newest 50 rows of any status"
+                    }
+                  },
+                  "required": ["active", "history"],
+                  "additionalProperties": false,
+                  "example": {
+                    "active": [
+                      {
+                        "id": "0193b000-0000-7000-8000-00000000b001",
+                        "feature": "message_analysis",
+                        "status": "active",
+                        "expired": false,
+                        "basis": "contract",
+                        "reference": "DPA-2026-17",
+                        "provider": "anthropic",
+                        "region": "eu-central",
+                        "dataCategories": ["security_facts", "message_metadata"],
+                        "providerRetention": "zero_retention",
+                        "attested": true,
+                        "grantedBy": "0193b000-0000-7000-8000-000000000501",
+                        "grantedAt": "2026-12-01T09:00:00.000Z",
+                        "reviewDueAt": "2027-06-01T00:00:00.000Z",
+                        "revokedBy": null,
+                        "revokedAt": null,
+                        "revokeReason": null
+                      }
+                    ],
+                    "history": [
+                      {
+                        "id": "0193b000-0000-7000-8000-00000000b001",
+                        "feature": "message_analysis",
+                        "status": "active",
+                        "expired": false,
+                        "basis": "contract",
+                        "reference": "DPA-2026-17",
+                        "provider": "anthropic",
+                        "region": "eu-central",
+                        "dataCategories": ["security_facts", "message_metadata"],
+                        "providerRetention": "zero_retention",
+                        "attested": true,
+                        "grantedBy": "0193b000-0000-7000-8000-000000000501",
+                        "grantedAt": "2026-12-01T09:00:00.000Z",
+                        "reviewDueAt": "2027-06-01T00:00:00.000Z",
+                        "revokedBy": null,
+                        "revokedAt": null,
+                        "revokeReason": null
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["forbidden", "user_required", "mfa_enrollment_required"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "List the AI analysis authorizations",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["ai_analysis:authorize"] }
+      },
+      "post": {
+        "description": "Records your organization’s authorization of external AI processing for one feature: legal basis and reference, the provider and region (one the platform offers now, else `422 ai_provider_not_offered`), the data categories (`security_facts` required, `message_metadata` optional, within the platform’s allowed list, else `422 ai_data_category_not_allowed`), the accepted provider-side retention, the attestation (`422 ai_authorization_attestation_required` unless true) and a review date in the future and at most AI_ANALYSIS_AUTHORIZATION_MAX_DAYS away (`422 ai_authorization_review_date_invalid`). One active authorization per feature (`409 ai_authorization_exists`: revoke it first). Audited `ai_analysis.authorization_granted`. Needs `ai_analysis:authorize`, a user session with MFA (`403 mfa_required`) and your own organization: under a platform override `403 assistant_own_organization_only`. Rate class `sensitive`. Audited in the same transaction (ids, feature, provider, region, categories, basis; never the reference text or the reason). Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAuthorizationsController_grant_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "feature": {
+                    "type": "string",
+                    "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "contract",
+                      "legitimate_interest",
+                      "consent",
+                      "legal_obligation",
+                      "other"
+                    ]
+                  },
+                  "reference": { "type": "string", "minLength": 1, "maxLength": 256 },
+                  "provider": {
+                    "type": "string",
+                    "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                  },
+                  "region": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+                  "dataCategories": {
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["security_facts", "message_metadata"] },
+                    "description": "Must contain `security_facts`; `message_metadata` is optional"
+                  },
+                  "providerRetention": {
+                    "type": "string",
+                    "enum": ["zero_retention", "limited_30_days", "provider_default"]
+                  },
+                  "attested": {
+                    "type": "boolean",
+                    "description": "Must be true: you attest the basis and the provider terms"
+                  },
+                  "reviewDueAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "description": "In the future and at most AI_ANALYSIS_AUTHORIZATION_MAX_DAYS (365) days away"
+                  }
+                },
+                "required": [
+                  "feature",
+                  "basis",
+                  "reference",
+                  "provider",
+                  "region",
+                  "dataCategories",
+                  "providerRetention",
+                  "attested",
+                  "reviewDueAt"
+                ],
+                "additionalProperties": false,
+                "example": {
+                  "feature": "message_analysis",
+                  "basis": "contract",
+                  "reference": "DPA-2026-17",
+                  "provider": "anthropic",
+                  "region": "eu-central",
+                  "dataCategories": ["security_facts", "message_metadata"],
+                  "providerRetention": "zero_retention",
+                  "attested": true,
+                  "reviewDueAt": "2027-06-01T00:00:00.000Z"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new authorization",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "feature": {
+                      "type": "string",
+                      "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                    },
+                    "status": { "type": "string", "enum": ["active", "revoked"] },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "Active but past its review date (nothing auto-revokes)"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": [
+                        "contract",
+                        "legitimate_interest",
+                        "consent",
+                        "legal_obligation",
+                        "other"
+                      ]
+                    },
+                    "reference": {
+                      "type": "string",
+                      "description": "The organization’s own record reference (e.g. a DPA number)"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                    },
+                    "region": { "type": "string" },
+                    "dataCategories": {
+                      "type": "array",
+                      "items": { "type": "string", "enum": ["security_facts", "message_metadata"] }
+                    },
+                    "providerRetention": {
+                      "type": "string",
+                      "enum": ["zero_retention", "limited_30_days", "provider_default"]
+                    },
+                    "attested": { "type": "boolean" },
+                    "grantedBy": {
+                      "nullable": true,
+                      "description": "Public id of the granting user (null once deleted)",
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "grantedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "reviewDueAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "revokedBy": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "revokedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "revokeReason": { "nullable": true, "type": "string" }
+                  },
+                  "required": [
+                    "id",
+                    "feature",
+                    "status",
+                    "expired",
+                    "basis",
+                    "reference",
+                    "provider",
+                    "region",
+                    "dataCategories",
+                    "providerRetention",
+                    "attested",
+                    "grantedBy",
+                    "grantedAt",
+                    "reviewDueAt",
+                    "revokedBy",
+                    "revokedAt",
+                    "revokeReason"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "id": "0193b000-0000-7000-8000-00000000b001",
+                    "feature": "message_analysis",
+                    "status": "active",
+                    "expired": false,
+                    "basis": "contract",
+                    "reference": "DPA-2026-17",
+                    "provider": "anthropic",
+                    "region": "eu-central",
+                    "dataCategories": ["security_facts", "message_metadata"],
+                    "providerRetention": "zero_retention",
+                    "attested": true,
+                    "grantedBy": "0193b000-0000-7000-8000-000000000501",
+                    "grantedAt": "2026-12-01T09:00:00.000Z",
+                    "reviewDueAt": "2027-06-01T00:00:00.000Z",
+                    "revokedBy": null,
+                    "revokedAt": null,
+                    "revokeReason": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), an MFA session is needed (`mfa_required`), or you act under a platform override (`assistant_own_organization_only`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "user_required",
+                        "mfa_enrollment_required",
+                        "mfa_required",
+                        "ai_analysis_mfa_required",
+                        "ai_analysis_user_required",
+                        "assistant_own_organization_only"
+                      ]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "An active authorization exists for the feature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["ai_authorization_exists"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "422": {
+            "description": "The grant breaks a rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [422] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "ai_provider_not_offered",
+                        "ai_data_category_not_allowed",
+                        "ai_authorization_attestation_required",
+                        "ai_authorization_review_date_invalid"
+                      ]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "Authorize AI-assisted analysis for a feature",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["ai_analysis:authorize"] },
+        "x-eg-rate-class": "sensitive"
+      }
+    },
+    "/api/v1/ai-analysis/authorizations/{authorizationId}/revoke": {
+      "post": {
+        "description": "Revokes the active authorization with a reason (1–500 characters); the analysis of the feature answers the template (`not_authorized`) from the next request. The row stays as history. Another organization’s or an unknown id answers `404 ai_authorization_not_found`, an already revoked one `409 ai_authorization_not_active`. Audited `ai_analysis.authorization_revoked`. Needs `ai_analysis:authorize`, a user session with MFA (`403 mfa_required`) and your own organization: under a platform override `403 assistant_own_organization_only`. Rate class `sensitive`. Audited in the same transaction (ids, feature, provider, region, categories, basis; never the reference text or the reason). Users only (API keys `403 user_required`); the organization always comes from your session.",
+        "operationId": "AiAuthorizationsController_revoke_v1",
+        "parameters": [
+          {
+            "name": "authorizationId",
+            "required": true,
+            "in": "path",
+            "description": "Authorization public id (UUID)",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } },
+                "required": ["reason"],
+                "additionalProperties": false,
+                "example": { "reason": "Provider contract ended" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The revoked authorization",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": { "type": "string", "enum": ["no-store"] }
+              },
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "feature": {
+                      "type": "string",
+                      "enum": ["message_analysis", "incident_analysis", "campaign_analysis"]
+                    },
+                    "status": { "type": "string", "enum": ["active", "revoked"] },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "Active but past its review date (nothing auto-revokes)"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": [
+                        "contract",
+                        "legitimate_interest",
+                        "consent",
+                        "legal_obligation",
+                        "other"
+                      ]
+                    },
+                    "reference": {
+                      "type": "string",
+                      "description": "The organization’s own record reference (e.g. a DPA number)"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": ["anthropic", "openai", "azure_openai", "fake"]
+                    },
+                    "region": { "type": "string" },
+                    "dataCategories": {
+                      "type": "array",
+                      "items": { "type": "string", "enum": ["security_facts", "message_metadata"] }
+                    },
+                    "providerRetention": {
+                      "type": "string",
+                      "enum": ["zero_retention", "limited_30_days", "provider_default"]
+                    },
+                    "attested": { "type": "boolean" },
+                    "grantedBy": {
+                      "nullable": true,
+                      "description": "Public id of the granting user (null once deleted)",
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "grantedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "reviewDueAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "revokedBy": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "revokedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "revokeReason": { "nullable": true, "type": "string" }
+                  },
+                  "required": [
+                    "id",
+                    "feature",
+                    "status",
+                    "expired",
+                    "basis",
+                    "reference",
+                    "provider",
+                    "region",
+                    "dataCategories",
+                    "providerRetention",
+                    "attested",
+                    "grantedBy",
+                    "grantedAt",
+                    "reviewDueAt",
+                    "revokedBy",
+                    "revokedAt",
+                    "revokeReason"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "id": "0193b000-0000-7000-8000-00000000b001",
+                    "feature": "message_analysis",
+                    "status": "revoked",
+                    "expired": false,
+                    "basis": "contract",
+                    "reference": "DPA-2026-17",
+                    "provider": "anthropic",
+                    "region": "eu-central",
+                    "dataCategories": ["security_facts", "message_metadata"],
+                    "providerRetention": "zero_retention",
+                    "attested": true,
+                    "grantedBy": "0193b000-0000-7000-8000-000000000501",
+                    "grantedAt": "2026-12-01T09:00:00.000Z",
+                    "reviewDueAt": "2027-06-01T00:00:00.000Z",
+                    "revokedBy": "0193b000-0000-7000-8000-000000000501",
+                    "revokedAt": "2026-12-04T10:00:00.000Z",
+                    "revokeReason": "Provider contract ended"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID or the body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Missing permission (`forbidden`), API key on a user-only route (`user_required`), MFA enrollment pending (`mfa_enrollment_required`), an MFA session is needed (`mfa_required`), or you act under a platform override (`assistant_own_organization_only`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [403] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "user_required",
+                        "mfa_enrollment_required",
+                        "mfa_required",
+                        "ai_analysis_mfa_required",
+                        "ai_analysis_user_required",
+                        "assistant_own_organization_only"
+                      ]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown authorization or one of another organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["ai_authorization_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "The authorization is not active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["ai_authorization_not_active"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read (`inconsistent_read`), a dependency is down (`service_unavailable`) or the assistant is at its concurrency limit (`assistant_busy`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable", "assistant_busy"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }],
+        "summary": "Revoke an AI analysis authorization",
+        "tags": ["ai-analysis"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["ai_analysis:authorize"] },
+        "x-eg-rate-class": "sensitive"
+      }
     }
   },
   "info": {
@@ -233732,6 +236785,10 @@
       "description": "Step AI-1: the AI assistant (docs/plan/steps/28-ai-chat-management.md, ADR-0091–0094). Status, organization settings (enable with the external-processing acknowledgement, daily token budget, content retention), usage, your tool catalogue, your conversations and messages, turns answered as JSON or as the `assistant-stream/1` event stream, cancellation, stored tool executions and their next pages. Every tool is an existing `/api/v1` operation executed with your own credential through this API (same permissions, tenant, MFA, rate limits and audit as the portal). Step AI-2 (docs/plan/steps/29-ai-chat-confirmations-mail-writes.md, ADR-0093): the assistant only PROPOSES writes; a write runs when you confirm its confirmation card (`POST /assistant/confirmations/{id}/confirm` with the single-use token, the card’s digest and, for high risk, re-authentication). Users only; these routes are never tools themselves."
     },
     {
+      "name": "ai-analysis",
+      "description": "Step ATP-8 (docs/plan/steps/47-atp-ai-assisted-analysis.md, ADR-0119): optional, advisory AI-assisted analysis of a message, an email threat incident or a threat campaign of your organization through the AI assistant’s provider layer, with a deterministic template whenever AI is off, not authorized or fails. Every sentence cites evidence of the answer; recommendations are manual (nothing is executed); the AI is never a verdict input and outputs are not stored. AI needs `ai_analysis:use` and an active per-feature authorization (basis, reference, provider, region, data categories, provider retention, attestation, review date) granted with `ai_analysis:authorize` and MFA. Users only; never an assistant tool."
+    },
+    {
       "name": "platform",
       "description": "Platform staff only: overrides (1.3), dead letters (3.2), scan training (4.1), threat hashes and attachment rescans (4.2), threat indicators (4.3), cross-tenant audit log (6.1, users with MFA, audited), threat-intelligence sources, sync runs, cross-source search and suppression (ATP-1: licence-gated, disabled by default, write-only credentials)."
     }
@@ -233877,6 +236934,7 @@
         "campaigns",
         "provider-connections",
         "assistant",
+        "ai-analysis",
         "platform"
       ]
     },

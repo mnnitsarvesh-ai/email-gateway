@@ -131,6 +131,8 @@ describe('registry completeness and consistency (D3)', () => {
         expect(notApplicable, op.operationId).toBe(!ownAccountRead);
     }
     expect(Object.keys(NOT_APPLICABLE_TAGS).sort()).toEqual([
+      // Step ATP-8 A12: AI-assisted analysis is never a tool or write.
+      'ai-analysis',
       'assistant',
       'auth',
       'meta',
@@ -1485,7 +1487,7 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     'ApiModeSettingsController_get_v1',
   ];
 
-  it('ATP-7 totals: 530 operations, 415 operation tools (415 enabled), 417 enabled tools (227 reads, 190 writes), 115 not applicable, MISSING 0', () => {
+  it('ATP-8 totals: 537 operations, 415 operation tools (415 enabled), 417 enabled tools (227 reads, 190 writes), 122 not applicable, MISSING 0', () => {
     const count = (pred: (t: OperationTool) => boolean) => OPERATION_TOOLS.filter(pred).length;
     const enabled = ALL_TOOLS.filter((t) => t.enabled);
     // 464 after API-2 plus the 19 operations of step API-3 (7 enabled reads, 11 new writes —
@@ -1501,11 +1503,12 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     // adds the 5 campaign reads, enabled AI-1 reads of the own organization (405 operation
     // tools, 223 reads). Step ATP-7 (design note 46 G11) adds the 10 protected brand and trusted
     // relationship operations: 4 AI-1 reads and 6 confirmed writes of the own organization (415
-    // operation tools, 227 reads, 190 writes).
-    expect(operations).toHaveLength(530);
+    // operation tools, 227 reads, 190 writes). Step ATP-8 (design note 47 A12) adds the 7
+    // AI-assisted analysis operations, all not applicable by their tag (122).
+    expect(operations).toHaveLength(537);
     expect(OPERATION_TOOLS).toHaveLength(415);
     expect(NATIVE_TOOLS).toHaveLength(2);
-    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(115);
+    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(122);
     expect(count((t) => t.enabled)).toBe(415);
     expect(enabled).toHaveLength(417);
     expect(enabled.filter((t) => t.access === 'read')).toHaveLength(227);
@@ -1517,6 +1520,9 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
         (o) => o.reason === NOT_APPLICABLE_REASONS.crossOrganization,
       ),
     ).toHaveLength(14);
+    expect(
+      NOT_APPLICABLE_OPERATIONS.filter((o) => o.reason === NOT_APPLICABLE_REASONS.aiAnalysis),
+    ).toHaveLength(7);
     expect(
       NOT_APPLICABLE_OPERATIONS.filter((o) => o.reason === NOT_APPLICABLE_REASONS.ceremony),
     ).toHaveLength(17);
