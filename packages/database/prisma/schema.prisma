@@ -1857,6 +1857,7 @@ model Organization {
   journalIntakeSources     JournalIntakeSource[]
   aiChatSettings           AiChatSettings?
   aiFeatureAuthorizations  AiFeatureAuthorization[]
+  falsePositiveReviews     FalsePositiveReview[]
   aiChatConversations      AiChatConversation[]
   aiChatTurns              AiChatTurn[]
   aiChatMessages           AiChatMessage[]
@@ -2087,6 +2088,7 @@ model User {
   requestedThreatIntelSyncRuns ThreatIntelSyncRun[]
   grantedAiAuthorizations      AiFeatureAuthorization[]    @relation("AiFeatureAuthorizationGrantedBy")
   revokedAiAuthorizations      AiFeatureAuthorization[]    @relation("AiFeatureAuthorizationRevokedBy")
+  reviewedFalsePositives       FalsePositiveReview[]       @relation("FalsePositiveReviewReviewedBy")
 
   @@unique([organizationId, email])
   @@index([organizationId, status])
@@ -10781,4 +10783,62 @@ model ThreatCampaignEvent {
 
   @@index([campaignId, occurredAt, id])
   @@map("threat_campaign_events")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step ATP-9 (docs/plan/steps/48-atp-monitoring-acceptance.md §3, M4): false-positive reviews.
+// Candidates are computed on read from bec_feedback, quarantine_release_logs and
+// url_click_events; only the analyst's decision is stored here. Migration 55.
+// ---------------------------------------------------------------------------------------------
+
+/// Step ATP-9 M3: the source of a false-positive signal (definition `fp-report/1`).
+enum FalsePositiveSource {
+  bec_feedback
+  quarantine_release
+  url_warn_continue
+}
+
+/// Step ATP-9 M4: an analyst's decision on a false-positive signal.
+enum FalsePositiveVerdict {
+  confirmed_false_positive
+  not_false_positive
+  inconclusive
+}
+
+/// Step ATP-9 M4: one review decision per (organization, source, source event). Content-free:
+/// the detector and ≤ 16 reason codes are a snapshot of the source row, so reports do not depend
+/// on source rows that expire (click partitions, swept feedback). Never an address, subject, URL
+/// or file name. Organization purge: `FalsePositiveTenantDataRepository` (api `tenant-data`).
+model FalsePositiveReview {
+  id                BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  /// UUIDv7.
+  publicId          String               @unique @default(uuid(7)) @map("public_id") @db.Char(36)
+  organizationId    BigInt               @map("organization_id") @db.UnsignedBigInt
+  source            FalsePositiveSource
+  /// `bec_feedback.public_id`, `quarantine_messages.public_id` (the released entry) or
+  /// `url_click_events.public_id`.
+  sourcePublicId    String               @map("source_public_id") @db.Char(36)
+  /// email_messages.id of the source's message (no FK: partitioned parent).
+  messageId         BigInt?              @map("message_id") @db.UnsignedBigInt
+  messageReceivedAt DateTime?            @map("message_received_at") @db.DateTime(3)
+  /// `bec`, `url`, or a `QuarantinePrimaryEngine` value (the released entry's primary engine).
+  detector          String               @db.VarChar(32)
+  /// JSON array (≤ 16) of the source's reason codes.
+  reasonCodes       Json?                @map("reason_codes")
+  verdict           FalsePositiveVerdict
+  note              String?              @db.VarChar(500)
+  reviewedByUserId  BigInt?              @map("reviewed_by_user_id") @db.UnsignedBigInt
+  reviewedAt        DateTime             @map("reviewed_at") @db.DateTime(3)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  reviewedBy   User?        @relation("FalsePositiveReviewReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, source, sourcePublicId])
+  @@index([organizationId, reviewedAt, id])
+  @@index([organizationId, verdict, reviewedAt])
+  /// Supports the users foreign key (ON DELETE SET NULL).
+  @@index([reviewedByUserId])
+  @@map("false_positive_reviews")
 }

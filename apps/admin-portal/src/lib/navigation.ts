@@ -27,6 +27,7 @@ import {
   ShieldAlert,
   ScanSearch,
   ShieldCheck,
+  ShieldQuestion,
   Siren,
   Sparkles,
   UserCheck,
@@ -184,6 +185,15 @@ export const NAVIGATION: readonly NavSection[] = [
         icon: Network,
         gate: ['CampaignsController_list_v1'],
         childGate: ['CampaignsController_get_v1'],
+      },
+      {
+        // Step ATP-9 M8: false-positive signals and their review (`false_positives:read`).
+        id: 'false-positives',
+        profiles: GATEWAY_ONLY,
+        label: 'False positives',
+        href: '/false-positives',
+        icon: ShieldQuestion,
+        gate: ['FalsePositivesController_list_v1'],
       },
       {
         id: 'policies',

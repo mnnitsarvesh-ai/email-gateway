@@ -1,0 +1,195 @@
+# promtool unit tests of rules/datastores.rules.yml (step ATP-9 M2; docs/plan/steps/48-atp-monitoring-acceptance.md):
+#   docker run --rm --network none -v "$PWD/infrastructure/monitoring:/m:ro" --entrypoint promtool \
+#     prom/prometheus:v3.6.0 test rules /m/tests/datastores.rules.test.yml
+# A firing and a quiet case per alert, with the series names of the pinned exporter versions.
+# The expected annotations repeat the rule texts (rendered); keep them in step with the rules.
+rule_files:
+  - ../rules/datastores.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: datastore alerts fire
+    interval: 1m
+    input_series:
+      - series: redis_up{job="redis",instance="redis-exporter:9121"}
+        values: 1x5 0x35
+      - series: redis_memory_used_bytes{job="redis",instance="redis-exporter:9121"}
+        values: 950x40
+      - series: redis_memory_max_bytes{job="redis",instance="redis-exporter:9121"}
+        values: 1000x40
+      - series: redis_rejected_connections_total{job="redis",instance="redis-exporter:9121"}
+        values: 0x10 0+1x30
+      - series: redis_evicted_keys_total{job="redis",instance="redis-exporter:9121"}
+        values: 0+20x40
+      - series: mysql_up{job="mysql",instance="mysqld-exporter:9104"}
+        values: 1x5 0x35
+      - series: mysql_up{job="mysql-replica",instance="mysqld-exporter-replica:9104"}
+        values: 1x40
+      - series: mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="mysqld-exporter-replica:9104",channel_name="",connection_name="",master_host="mysql",master_uuid="00000000-0000-0000-0000-000000000001"}
+        values: 0x5 60x35
+      - series: mysql_slave_status_replica_io_running{job="mysql-replica",instance="mysqld-exporter-replica:9104",channel_name="",connection_name="",master_host="mysql",master_uuid="00000000-0000-0000-0000-000000000001"}
+        values: 1x5 0x35
+      - series: mysql_slave_status_replica_sql_running{job="mysql-replica",instance="mysqld-exporter-replica:9104",channel_name="",connection_name="",master_host="mysql",master_uuid="00000000-0000-0000-0000-000000000001"}
+        values: 1x40
+      - series: mysql_global_status_threads_connected{job="mysql",instance="mysqld-exporter:9104"}
+        values: 90x40
+      - series: mysql_global_variables_max_connections{job="mysql",instance="mysqld-exporter:9104"}
+        values: 100x40
+      - series: mysql_global_status_slow_queries{job="mysql",instance="mysqld-exporter:9104"}
+        values: 0+120x40
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: RedisDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: redis
+              instance: redis-exporter:9121
+            exp_annotations:
+              summary: Redis unreachable from exporter redis-exporter:9121
+              description: The Redis exporter has not been able to reach Redis for 2 minutes. Rate limits, report caches, campaign windows, sessions and the threat-intelligence cache depend on it.
+              runbook_url: docs/runbooks/atp-monitoring.md#redisdown
+      - eval_time: 25m
+        alertname: RedisMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: redis
+              instance: redis-exporter:9121
+            exp_annotations:
+              summary: Redis memory above 90 % of maxmemory on redis-exporter:9121
+              description: Redis has used more than 90 % of its maxmemory for 10 minutes. With the noeviction policy writes start failing at 100 %; with an eviction policy keys are evicted.
+              runbook_url: docs/runbooks/atp-monitoring.md#redismemoryhigh
+      - eval_time: 25m
+        alertname: RedisRejectedConnections
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: redis
+              instance: redis-exporter:9121
+            exp_annotations:
+              summary: Redis rejected connections on redis-exporter:9121
+              description: Redis refused client connections in the last 10 minutes (maxclients reached). Service pools are leaking or too large.
+              runbook_url: docs/runbooks/atp-monitoring.md#redisrejectedconnections
+      - eval_time: 25m
+        alertname: RedisEvictionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: redis
+              instance: redis-exporter:9121
+            exp_annotations:
+              summary: Redis evicting keys on redis-exporter:9121
+              description: Redis evicted more than 100 keys in the last 10 minutes. Caches lose entries and windowed counters (rate limits, campaign windows) may be reset early.
+              runbook_url: docs/runbooks/atp-monitoring.md#redisevictionshigh
+      - eval_time: 25m
+        alertname: MysqlDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: mysql
+              instance: mysqld-exporter:9104
+            exp_annotations:
+              summary: MySQL unreachable from exporter job mysql
+              description: The mysqld exporter of job mysql has not been able to query its server for 2 minutes (server down, network, or the gateway_exporter account missing).
+              runbook_url: docs/runbooks/atp-monitoring.md#mysqldown
+      - eval_time: 25m
+        alertname: MysqlReplicationLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: mysql-replica
+              instance: mysqld-exporter-replica:9104
+            exp_annotations:
+              summary: MySQL replica more than 30 s behind (mysqld-exporter-replica:9104)
+              description: The replica has been more than 30 seconds behind the primary for 5 minutes. Reports, lists and candidate reads (replica) show stale data; writes are unaffected.
+              runbook_url: docs/runbooks/atp-monitoring.md#mysqlreplicationlaghigh
+      - eval_time: 25m
+        alertname: MysqlReplicationStopped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: mysql-replica
+              instance: mysqld-exporter-replica:9104
+            exp_annotations:
+              summary: MySQL replication stopped on mysqld-exporter-replica:9104
+              description: The replica's I/O or SQL thread has not been running for 2 minutes. Replica reads fall further and further behind until replication is repaired.
+              runbook_url: docs/runbooks/atp-monitoring.md#mysqlreplicationstopped
+      - eval_time: 25m
+        alertname: MysqlConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: mysql
+              instance: mysqld-exporter:9104
+            exp_annotations:
+              summary: MySQL connections above 80 % of max_connections (mysql)
+              description: More than 80 % of max_connections have been in use for 10 minutes. New service connections will be refused at the limit.
+              runbook_url: docs/runbooks/atp-monitoring.md#mysqlconnectionshigh
+      - eval_time: 25m
+        alertname: MysqlSlowQueriesHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: mysql
+              instance: mysqld-exporter:9104
+            exp_annotations:
+              summary: More than one slow query per second (mysql)
+              description: The server has logged more than one slow query (long_query_time) per second for 10 minutes. Look for a missing index, a plan change or a report without its bounds.
+              runbook_url: docs/runbooks/atp-monitoring.md#mysqlslowquerieshigh
+  - name: datastore alerts stay quiet on healthy servers (no maxmemory, small lag)
+    interval: 1m
+    input_series:
+      - series: redis_up{job="redis",instance="redis-exporter:9121"}
+        values: 1x40
+      - series: redis_memory_used_bytes{job="redis",instance="redis-exporter:9121"}
+        values: 950x40
+      - series: redis_memory_max_bytes{job="redis",instance="redis-exporter:9121"}
+        values: '0x40'
+      - series: redis_rejected_connections_total{job="redis",instance="redis-exporter:9121"}
+        values: '0x40'
+      - series: redis_evicted_keys_total{job="redis",instance="redis-exporter:9121"}
+        values: 0+1x40
+      - series: mysql_up{job="mysql",instance="mysqld-exporter:9104"}
+        values: 1x40
+      - series: mysql_up{job="mysql-replica",instance="mysqld-exporter-replica:9104"}
+        values: 1x40
+      - series: mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="mysqld-exporter-replica:9104",channel_name="",connection_name="",master_host="mysql",master_uuid="00000000-0000-0000-0000-000000000001"}
+        values: 0x20 20x20
+      - series: mysql_slave_status_replica_io_running{job="mysql-replica",instance="mysqld-exporter-replica:9104",channel_name="",connection_name="",master_host="mysql",master_uuid="00000000-0000-0000-0000-000000000001"}
+        values: 1x40
+      - series: mysql_slave_status_replica_sql_running{job="mysql-replica",instance="mysqld-exporter-replica:9104",channel_name="",connection_name="",master_host="mysql",master_uuid="00000000-0000-0000-0000-000000000001"}
+        values: 1x40
+      - series: mysql_global_status_threads_connected{job="mysql",instance="mysqld-exporter:9104"}
+        values: 40x40
+      - series: mysql_global_variables_max_connections{job="mysql",instance="mysqld-exporter:9104"}
+        values: 100x40
+      - series: mysql_global_status_slow_queries{job="mysql",instance="mysqld-exporter:9104"}
+        values: 0+6x40
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: RedisDown
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RedisMemoryHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RedisRejectedConnections
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RedisEvictionsHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: MysqlDown
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: MysqlReplicationLagHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: MysqlReplicationStopped
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: MysqlConnectionsHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: MysqlSlowQueriesHigh
+        exp_alerts: []

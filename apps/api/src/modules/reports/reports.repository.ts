@@ -4,6 +4,7 @@ import {
   type AtpSeverity,
   type DeliveryStatus,
   type DomainStatus,
+  type FalsePositiveVerdict,
   type MessageAction,
   type MessageDirection,
   type MessageVerdict,
@@ -249,6 +250,27 @@ export interface IncidentSeverityCountRow {
   count: number;
 }
 
+/** Step ATP-9 M3: a signal count with how many of the signals carry a stored review. */
+export interface SignalCount {
+  signals: number;
+  reviewed: number;
+}
+
+export interface ReleaseSignalRow extends SignalCount {
+  detector: QuarantinePrimaryEngine;
+}
+
+export const FP_REVIEW_VERDICTS = [
+  'confirmed_false_positive',
+  'not_false_positive',
+  'inconclusive',
+] as const satisfies readonly FalsePositiveVerdict[];
+
+export interface ReviewVerdictCountRow {
+  verdict: FalsePositiveVerdict;
+  count: number;
+}
+
 /** A tenant domain referenced by the top-domains report. */
 export interface ReportDomain {
   id: bigint;
@@ -312,6 +334,24 @@ const CAMPAIGNS_BY_LAST_SEEN = Prisma.raw(
 const CAMPAIGNS_BY_STATUS = Prisma.raw(
   'FORCE INDEX (threat_campaigns_organization_id_status_severity_last_seen_a_idx)',
 );
+
+/** Step ATP-9 M3: indexes of the false-positive report (existing ones plus migration 55). */
+const BEC_FEEDBACK_BY_ORG = Prisma.raw('FORCE INDEX (bec_feedback_organization_id_created_at_idx)');
+const BEC_RESULTS_BY_ORG = Prisma.raw(
+  'FORCE INDEX (bec_scan_results_organization_id_received_at_idx)',
+);
+const RELEASES_BY_ORG = Prisma.raw(
+  'FORCE INDEX (quarantine_release_logs_organization_id_created_at_idx)',
+);
+const QUARANTINE_BY_ORG_TIME = Prisma.raw(
+  'FORCE INDEX (quarantine_messages_organization_id_quarantined_at_id_idx)',
+);
+const CLICKS_BY_ORG = Prisma.raw('FORCE INDEX (url_click_events_organization_id_clicked_at_idx)');
+const REVIEWS_BY_VERDICT = Prisma.raw(
+  'FORCE INDEX (false_positive_reviews_organization_id_verdict_reviewed_at_idx)',
+);
+/** Reason codes listed by the false-positive report (M3). */
+export const FP_TOP_CODES = 10;
 
 /**
  * The report SQL (step 6.1 D12), exported so the integration suite EXPLAINs exactly what runs.
@@ -588,6 +628,123 @@ export const reportSql = {
       WHERE organization_id = ${scope.organizationId}
         AND detected_at >= ${range.from} AND detected_at < ${range.to}
       GROUP BY organization_id`;
+  },
+
+  // ---- Step ATP-9 M3 (`GET /reports/false-positives`, `fp-report/1`): organization first. ----
+
+  /**
+   * BEC results first marked false positive in the window: the first `false_positive` feedback
+   * of each scan (one signal per flagged result however many analysts marked it, as the
+   * candidate list; `bec_feedback (organization_id, created_at)`, the earlier-feedback check on
+   * `(scan_id, created_by_user_id, kind)`), with how many of those signals have a stored review
+   * (review unique key).
+   */
+  fpBecSignals(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} f.organization_id AS organizationId,
+        COUNT(*) AS n, COUNT(r.id) AS reviewed
+      FROM bec_feedback f ${BEC_FEEDBACK_BY_ORG}
+      LEFT JOIN false_positive_reviews r
+        ON r.organization_id = ${scope.organizationId} AND r.source = 'bec_feedback'
+          AND r.source_public_id = f.public_id
+      WHERE f.organization_id = ${scope.organizationId}
+        AND f.created_at >= ${range.from} AND f.created_at < ${range.to}
+        AND f.kind = 'false_positive'
+        AND NOT EXISTS (SELECT 1 FROM bec_feedback ef
+          WHERE ef.scan_id = f.scan_id AND ef.kind = 'false_positive'
+            AND ef.organization_id = f.organization_id
+            AND (ef.created_at < f.created_at OR (ef.created_at = f.created_at AND ef.id < f.id)))
+      GROUP BY f.organization_id`;
+  },
+
+  /** BEC results flagged suspicious or malicious in the window (partition-pruned). */
+  fpBecBase(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId, COUNT(*) AS n
+      FROM bec_scan_results ${BEC_RESULTS_BY_ORG}
+      WHERE organization_id = ${scope.organizationId}
+        AND received_at >= ${range.from} AND received_at < ${range.to}
+        AND verdict IN ('suspicious', 'malicious')
+      GROUP BY organization_id`;
+  },
+
+  /**
+   * First dispatched or delivered releases of policy entries in the window, by the entry's
+   * primary engine (one signal per released entry, as the candidate list), with the reviewed
+   * count. `quarantine_release_logs (organization_id, created_at)`, the entry by primary key, the
+   * earlier-release check on `(quarantine_message_id, release_public_id)`.
+   */
+  fpReleaseSignals(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} l.organization_id AS organizationId,
+        q.primary_engine AS detector, COUNT(*) AS n, COUNT(r.id) AS reviewed
+      FROM quarantine_release_logs l ${RELEASES_BY_ORG}
+      STRAIGHT_JOIN quarantine_messages q ON q.id = l.quarantine_message_id
+      LEFT JOIN false_positive_reviews r
+        ON r.organization_id = ${scope.organizationId} AND r.source = 'quarantine_release'
+          AND r.source_public_id = q.public_id
+      WHERE l.organization_id = ${scope.organizationId}
+        AND l.created_at >= ${range.from} AND l.created_at < ${range.to}
+        AND l.status IN ('dispatched', 'delivered')
+        AND q.organization_id = ${scope.organizationId} AND q.origin = 'policy'
+        AND NOT EXISTS (SELECT 1 FROM quarantine_release_logs e
+          WHERE e.quarantine_message_id = l.quarantine_message_id
+            AND e.status IN ('dispatched', 'delivered')
+            AND (e.created_at < l.created_at OR (e.created_at = l.created_at AND e.id < l.id)))
+      GROUP BY l.organization_id, q.primary_engine`;
+  },
+
+  /** Policy quarantine entries created in the window; `(organization_id, quarantined_at, id)`. */
+  fpReleaseBase(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId, COUNT(*) AS n
+      FROM quarantine_messages ${QUARANTINE_BY_ORG_TIME}
+      WHERE organization_id = ${scope.organizationId}
+        AND quarantined_at >= ${range.from} AND quarantined_at < ${range.to}
+        AND origin = 'policy'
+      GROUP BY organization_id`;
+  },
+
+  /**
+   * Warned and continued clicks of the window by decision (`url_click_events (organization_id,
+   * clicked_at)`, partition-pruned), with the reviewed count of the continued ones.
+   */
+  fpClicks(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} c.organization_id AS organizationId,
+        c.decision AS decision, COUNT(*) AS n, COUNT(r.id) AS reviewed
+      FROM url_click_events c ${CLICKS_BY_ORG}
+      LEFT JOIN false_positive_reviews r
+        ON c.decision = 'continued' AND r.organization_id = ${scope.organizationId}
+          AND r.source = 'url_warn_continue' AND r.source_public_id = c.public_id
+      WHERE c.organization_id = ${scope.organizationId}
+        AND c.clicked_at >= ${range.from} AND c.clicked_at < ${range.to}
+        AND c.decision IN ('warned', 'continued')
+      GROUP BY c.organization_id, c.decision`;
+  },
+
+  /** Review decisions made in the window by verdict; `(organization_id, verdict, reviewed_at)`. */
+  fpReviews(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} organization_id AS organizationId,
+        verdict, COUNT(*) AS n
+      FROM false_positive_reviews ${REVIEWS_BY_VERDICT}
+      WHERE organization_id = ${scope.organizationId}
+        AND verdict IN ('confirmed_false_positive', 'not_false_positive', 'inconclusive')
+        AND reviewed_at >= ${range.from} AND reviewed_at < ${range.to}
+      GROUP BY organization_id, verdict`;
+  },
+
+  /**
+   * The 10 most frequent reason codes of the confirmed false positives reviewed in the window
+   * (the stored snapshot, ≤ 16 codes per review), count descending then code.
+   */
+  fpTopConfirmedCodes(scope: TenantScope, range: ReportRange, timeoutMs: number): Prisma.Sql {
+    return Prisma.sql`SELECT ${hint(timeoutMs)} r.organization_id AS organizationId,
+        j.code AS code, COUNT(*) AS n
+      FROM false_positive_reviews r ${REVIEWS_BY_VERDICT},
+        JSON_TABLE(r.reason_codes, '$[*]' COLUMNS (code VARCHAR(64) PATH '$')) j
+      WHERE r.organization_id = ${scope.organizationId}
+        AND r.verdict = 'confirmed_false_positive'
+        AND r.reviewed_at >= ${range.from} AND r.reviewed_at < ${range.to}
+        AND j.code IS NOT NULL
+      GROUP BY r.organization_id, j.code
+      ORDER BY n DESC, code ASC
+      LIMIT ${FP_TOP_CODES}`;
   },
 };
 
@@ -965,6 +1122,120 @@ export class ReportsRepository {
       scope,
       reportSql.atpDetectedCampaigns(scope, range, this.timeoutMs),
     );
+  }
+
+  // ---- Step ATP-9 M3 ----
+
+  async fpBecSignals(scope: TenantScope, range: ReportRange): Promise<SignalCount> {
+    return this.signalCount(
+      'fp_bec_signals',
+      scope,
+      reportSql.fpBecSignals(scope, range, this.timeoutMs),
+    );
+  }
+
+  async fpBecBase(scope: TenantScope, range: ReportRange): Promise<number> {
+    return this.single('fp_bec_base', scope, reportSql.fpBecBase(scope, range, this.timeoutMs));
+  }
+
+  async fpReleaseSignals(scope: TenantScope, range: ReportRange): Promise<ReleaseSignalRow[]> {
+    const rows = await this.query<RawCount & { detector: unknown; reviewed: unknown }>(
+      'fp_release_signals',
+      reportSql.fpReleaseSignals(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_fp_release_signals', rows, { organizationId: scope.organizationId });
+    return rows.map((row) => {
+      const signals = count(row);
+      const reviewed = integer(row.reviewed, 'report_fp_release_signals');
+      if (reviewed > signals) throw new InconsistentReadError('report_fp_release_signals');
+      return {
+        detector: oneOf('report_fp_release_signals', QUARANTINE_PRIMARY_ENGINES, row.detector),
+        signals,
+        reviewed,
+      };
+    });
+  }
+
+  async fpReleaseBase(scope: TenantScope, range: ReportRange): Promise<number> {
+    return this.single(
+      'fp_release_base',
+      scope,
+      reportSql.fpReleaseBase(scope, range, this.timeoutMs),
+    );
+  }
+
+  /** Warned and continued clicks; `continued` carries the reviewed count. */
+  async fpClicks(
+    scope: TenantScope,
+    range: ReportRange,
+  ): Promise<{ warned: number; continued: SignalCount }> {
+    const rows = await this.query<RawCount & { decision: unknown; reviewed: unknown }>(
+      'fp_clicks',
+      reportSql.fpClicks(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_fp_clicks', rows, { organizationId: scope.organizationId });
+    const out = { warned: 0, continued: { signals: 0, reviewed: 0 } };
+    for (const row of rows) {
+      const decision = oneOf('report_fp_clicks', ['warned', 'continued'] as const, row.decision);
+      const n = count(row);
+      const reviewed = integer(row.reviewed, 'report_fp_clicks');
+      if (decision === 'warned') {
+        if (reviewed !== 0) throw new InconsistentReadError('report_fp_clicks');
+        out.warned += n;
+      } else {
+        if (reviewed > n) throw new InconsistentReadError('report_fp_clicks');
+        out.continued.signals += n;
+        out.continued.reviewed += reviewed;
+      }
+    }
+    return out;
+  }
+
+  async fpReviews(scope: TenantScope, range: ReportRange): Promise<ReviewVerdictCountRow[]> {
+    const rows = await this.query<RawCount & { verdict: unknown }>(
+      'fp_reviews',
+      reportSql.fpReviews(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_fp_reviews', rows, { organizationId: scope.organizationId });
+    return rows.map((row) => ({
+      verdict: oneOf('report_fp_reviews', FP_REVIEW_VERDICTS, row.verdict),
+      count: count(row),
+    }));
+  }
+
+  async fpTopConfirmedCodes(
+    scope: TenantScope,
+    range: ReportRange,
+  ): Promise<Array<{ code: string; count: number }>> {
+    const rows = await this.query<RawCount & { code: unknown }>(
+      'fp_top_codes',
+      reportSql.fpTopConfirmedCodes(scope, range, this.timeoutMs),
+    );
+    assertEcho('report_fp_top_codes', rows, { organizationId: scope.organizationId });
+    if (rows.length > FP_TOP_CODES) throw new InconsistentReadError('report_fp_top_codes');
+    return rows.map((row) => {
+      if (typeof row.code !== 'string' || row.code.length === 0 || row.code.length > 64) {
+        throw new InconsistentReadError('report_fp_top_codes');
+      }
+      return { code: row.code, count: count(row) };
+    });
+  }
+
+  /** A signal count (`GROUP BY organization_id`, 0 or 1 row) with its reviewed count. */
+  private async signalCount(
+    name: string,
+    scope: TenantScope,
+    sql: Prisma.Sql,
+  ): Promise<SignalCount> {
+    const rows = await this.query<RawCount & { reviewed: unknown }>(name, sql);
+    assertEcho(`report_${name}`, rows, { organizationId: scope.organizationId });
+    if (rows.length > 1) throw new InconsistentReadError(`report_${name}`);
+    const row = rows[0];
+    if (!row) return { signals: 0, reviewed: 0 };
+    const signals = count(row);
+    const reviewed = integer(row.reviewed, `report_${name}`);
+    if (reviewed > signals) throw new InconsistentReadError(`report_${name}`);
+    return { signals, reviewed };
   }
 
   /** A single-count statement (`GROUP BY organization_id`): 0 or 1 row. */

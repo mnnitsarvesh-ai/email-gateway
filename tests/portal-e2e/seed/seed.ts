@@ -70,6 +70,7 @@ import {
   seedApiMode,
 } from './api-mode';
 import { seedCampaign } from './campaigns';
+import { seedFalsePositives } from './false-positives';
 import { cleanup } from './cleanup';
 import { mailBucket, reader, writer } from './db';
 import { historyOf, requiredEnginesOf, scanVerdictOf, writeMessageDetails } from './details';
@@ -1186,6 +1187,14 @@ export async function seed(): Promise<SeedSummary> {
       });
     }
 
+    // Step ATP-9: two continued clicks of alpha, false-positive signals of `url_warn_continue`
+    // (seed/false-positives.ts) on the first two click messages.
+    const falsePositiveSeed = await seedFalsePositives(
+      p,
+      alpha.id,
+      clickMessages.map((m) => ({ id: m.id, receivedAt: m.plan.receivedAt })),
+    );
+
     // Beta: a pending release request (isolation target for /quarantine/approvals/<id>).
     const betaTarget = betaMessages.find((m) => m.entry && m.plan.quarantine?.state === 'held')!;
     const betaAdminId = userIds.get(spec.betaAdmin.email)!;
@@ -1576,6 +1585,7 @@ export async function seed(): Promise<SeedSummary> {
       },
       atp: atpSeed,
       campaigns: { alpha: campaignSeed },
+      falsePositives: { alpha: falsePositiveSeed },
     };
     writeState(state);
     return {

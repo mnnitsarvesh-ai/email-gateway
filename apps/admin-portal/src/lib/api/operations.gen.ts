@@ -3,8 +3,8 @@
 
 import type { OperationMeta, RouteMatcher } from './operation-types';
 
-/** Snapshot facts: 537 operations, OpenAPI 3.0.0, API v1. */
-export const OPERATION_COUNT = 537;
+/** Snapshot facts: 540 operations, OpenAPI 3.0.0, API v1. */
+export const OPERATION_COUNT = 540;
 
 export const operations = {
   AiAnalysisController_campaign_v1: {
@@ -4567,6 +4567,38 @@ export const operations = {
     sort: null,
     bffOnly: false,
   },
+  FalsePositivesController_list_v1: {
+    operationId: 'FalsePositivesController_list_v1',
+    method: 'GET',
+    path: '/api/v1/false-positives',
+    tag: 'false-positives',
+    permissions: [{ mode: 'all', permissions: ['false_positives:read'] }],
+    public: false,
+    idempotency: null,
+    cursor: 'v1',
+    rateClass: null,
+    returnsSecret: false,
+    secretReplay: null,
+    listKey: 'data',
+    sort: null,
+    bffOnly: false,
+  },
+  FalsePositivesController_review_v1: {
+    operationId: 'FalsePositivesController_review_v1',
+    method: 'PUT',
+    path: '/api/v1/false-positives/{source}/{sourceId}/review',
+    tag: 'false-positives',
+    permissions: [{ mode: 'all', permissions: ['false_positives:review'] }],
+    public: false,
+    idempotency: null,
+    cursor: null,
+    rateClass: null,
+    returnsSecret: false,
+    secretReplay: null,
+    listKey: null,
+    sort: null,
+    bffOnly: false,
+  },
   IncidentsController_addNote_v1: {
     operationId: 'IncidentsController_addNote_v1',
     method: 'POST',
@@ -7023,6 +7055,22 @@ export const operations = {
     operationId: 'ReportsController_delivery_v1',
     method: 'GET',
     path: '/api/v1/reports/delivery',
+    tag: 'reports',
+    permissions: [{ mode: 'all', permissions: ['report:read'] }],
+    public: false,
+    idempotency: null,
+    cursor: null,
+    rateClass: 'expensive',
+    returnsSecret: false,
+    secretReplay: null,
+    listKey: null,
+    sort: null,
+    bffOnly: false,
+  },
+  ReportsController_falsePositives_v1: {
+    operationId: 'ReportsController_falsePositives_v1',
+    method: 'GET',
+    path: '/api/v1/reports/false-positives',
     tag: 'reports',
     permissions: [{ mode: 'all', permissions: ['report:read'] }],
     public: false,
@@ -9928,6 +9976,12 @@ export const routeMatchers: readonly RouteMatcher<OperationId>[] = [
     operationId: 'EdiscoveryCasesController_create_v1',
   },
   {
+    method: 'PUT',
+    segments: ['false-positives', { param: 'source' }, { param: 'sourceId' }, 'review'],
+    operationId: 'FalsePositivesController_review_v1',
+  },
+  { method: 'GET', segments: ['false-positives'], operationId: 'FalsePositivesController_list_v1' },
+  {
     method: 'GET',
     segments: ['incidents', { param: 'incidentId' }, 'messages'],
     operationId: 'IncidentsController_messages_v1',
@@ -10845,6 +10899,11 @@ export const routeMatchers: readonly RouteMatcher<OperationId>[] = [
     method: 'GET',
     segments: ['reports', 'delivery'],
     operationId: 'ReportsController_delivery_v1',
+  },
+  {
+    method: 'GET',
+    segments: ['reports', 'false-positives'],
+    operationId: 'ReportsController_falsePositives_v1',
   },
   {
     method: 'GET',

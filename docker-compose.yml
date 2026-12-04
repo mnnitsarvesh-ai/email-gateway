@@ -469,6 +469,9 @@ services:
       # intel-worker account (step ATP-1 §3.5): optional, 01-users.sh skips it while unset.
       MYSQL_INTEL_USER: ${MYSQL_INTEL_USER:-gateway_intel}
       MYSQL_INTEL_PASSWORD: ${MYSQL_INTEL_PASSWORD:-}
+      # mysqld-exporter account (step ATP-9 M2): optional, 01-users.sh skips it while unset.
+      MYSQL_EXPORTER_USER: ${MYSQL_EXPORTER_USER:-gateway_exporter}
+      MYSQL_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:-}
     volumes:
       - ./infrastructure/mysql/replica/setup-replica.sh:/setup/setup-replica.sh:ro
       - ./infrastructure/mysql/init/01-users.sh:/setup/01-users.sh:ro
@@ -1351,6 +1354,9 @@ services:
       # intel-worker account (step ATP-1 §3.5): optional, 01-users.sh skips it while unset.
       MYSQL_INTEL_USER: ${MYSQL_INTEL_USER:-gateway_intel}
       MYSQL_INTEL_PASSWORD: ${MYSQL_INTEL_PASSWORD:-}
+      # mysqld-exporter account (step ATP-9 M2): optional, 01-users.sh skips it while unset.
+      MYSQL_EXPORTER_USER: ${MYSQL_EXPORTER_USER:-gateway_exporter}
+      MYSQL_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:-}
     volumes: ['./infrastructure/mysql/init/01-users.sh:/setup/01-users.sh:ro']
     depends_on:
       mysql: { condition: service_healthy }
@@ -3420,6 +3426,60 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  # Step ATP-9 (M2): Redis and MySQL server exporters (observability profile only; Kubernetes uses
+  # the managed services' metrics, steps 10.1/10.3). No host ports: Prometheus scrapes them on the
+  # default network (jobs redis, mysql, mysql-replica); rules/datastores.rules.yml. Credentials
+  # reach them through the environment only. No depends_on: starting an exporter never recreates
+  # the datastore it watches.
+  redis-exporter:
+    profiles: [observability]
+    image: oliver006/redis_exporter:v1.97.0-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    mem_limit: 64m
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:9121/health']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  mysqld-exporter:
+    profiles: [observability]
+    image: prom/mysqld-exporter:v0.21.0
+    restart: unless-stopped
+    command:
+      - --mysqld.address=mysql:3306
+      - --mysqld.username=${MYSQL_EXPORTER_USER:-gateway_exporter}
+    environment:
+      # Read by the exporter (never on the command line or in a file). Optional like the account
+      # (01-users.sh): an .env without the ATP-9 keys must not break every other `docker compose`
+      # command; unset, the exporter starts but cannot log in (`mysql_up 0`, MysqlDown fires).
+      MYSQLD_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:-}
+    mem_limit: 64m
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9104/']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  mysqld-exporter-replica:
+    profiles: [observability]
+    image: prom/mysqld-exporter:v0.21.0
+    restart: unless-stopped
+    command:
+      - --mysqld.address=mysql-replica:3306
+      - --mysqld.username=${MYSQL_EXPORTER_USER:-gateway_exporter}
+    environment:
+      MYSQLD_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:-}
+    mem_limit: 64m
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9104/']
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
 secrets:
   # Compose secrets from the environment (.env), mounted read-only under /run/secrets.

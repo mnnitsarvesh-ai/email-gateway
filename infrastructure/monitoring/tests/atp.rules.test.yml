@@ -1,0 +1,483 @@
+# promtool unit tests of rules/atp.rules.yml (step ATP-9 M1, M3; docs/plan/steps/48-atp-monitoring-acceptance.md):
+#   docker run --rm --network none -v "$PWD/infrastructure/monitoring:/m:ro" --entrypoint promtool \
+#     prom/prometheus:v3.6.0 test rules /m/tests/atp.rules.test.yml
+# A firing and a quiet case per alert and a check of each recording rule. The expected
+# annotations repeat the rule texts (rendered); keep them in step with the rules.
+rule_files:
+  - ../rules/atp.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: engine, campaign, incident and AI alerts fire
+    interval: 1m
+    input_series:
+      - series: qr_decoder_kills_total{job="email-worker",instance="a",reason="cpu"}
+        values: 0+1x120
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="1"}
+        values: '0x120'
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="2"}
+        values: '0x120'
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="5"}
+        values: 0+60x120
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="+Inf"}
+        values: 0+60x120
+      - series: scan_qr_decode_duration_seconds_count{job="email-worker",instance="a"}
+        values: 0+60x120
+      - series: qr_decoder_pool_children{job="email-worker",instance="a",state="idle"}
+        values: '0x120'
+      - series: qr_decoder_pool_children{job="email-worker",instance="a",state="busy"}
+        values: '0x120'
+      - series: qr_decoder_pool_children{job="email-worker",instance="a",state="waiting"}
+        values: 3x120
+      - series: scan_qr_images_total{job="email-worker",instance="a",status="error"}
+        values: 0+2x120
+      - series: scan_qr_images_total{job="email-worker",instance="a",status="skipped"}
+        values: '0x120'
+      - series: scan_attachment_static_partial_total{job="email-worker",instance="a",reason="time"}
+        values: 0+5x120
+      - series: scan_attachment_files_total{job="email-worker",instance="a",verdict="clean",cache="miss"}
+        values: 0+10x120
+      - series: scan_url_depth_pool_kills_total{job="email-worker",instance="a",pool="download_inspector",reason="wall"}
+        values: 0+1x120
+      - series: scan_url_depth_pool_kills_total{job="email-worker",instance="a",pool="document_extractor",reason="wall"}
+        values: '0x120'
+      - series: campaign_events_total{job="policy-engine",instance="p",result="error"}
+        values: 0+2x120
+      - series: campaign_events_total{job="policy-engine",instance="p",result="joined"}
+        values: 0+8x120
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="1"}
+        values: '0x120'
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="2.5"}
+        values: '0x120'
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="5"}
+        values: 0+30x120
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="+Inf"}
+        values: 0+30x120
+      - series: campaign_correlation_duration_seconds_count{job="policy-engine",instance="p"}
+        values: 0+30x120
+      - series: campaign_redis_after_commit_errors_total{job="policy-engine",instance="p"}
+        values: 0+1x120
+      - series: campaign_retention_total{job="policy-engine",instance="p",result="error"}
+        values: 0x60 1x60
+      - series: policy_atp_incident_retention_total{job="policy-engine",instance="p",result="error"}
+        values: 0x60 1x60
+      - series: policy_escalations_total{job="policy-engine",instance="p",result="opened"}
+        values: 0+1x120
+      - series: api_http_requests_total{job="api",instance="api",method="PATCH",route="/api/v1/incidents/:incidentId",status_class="5xx"}
+        values: 0+1x120
+      - series: ai_analysis_requests_total{job="api",instance="api",feature="message_analysis",generated_by="template",outcome="provider_error"}
+        values: 0+3x120
+      - series: ai_analysis_requests_total{job="api",instance="api",feature="message_analysis",generated_by="ai",outcome="ok"}
+        values: 0+1x120
+      - series: ai_analysis_requests_total{job="api",instance="api",feature="incident_analysis",generated_by="template",outcome="budget_exhausted"}
+        values: 0x60 0+1x60
+      - series: scan_bec_sender_intel_total{job="email-worker",instance="a",status="unavailable"}
+        values: 0+1x120
+      - series: scan_bec_sender_intel_total{job="email-worker",instance="a",status="checked"}
+        values: 0+1x120
+      - series: bec_sender_domain_age_total{job="email-worker",instance="a",result="unavailable"}
+        values: 0+2x120
+      - series: bec_sender_domain_age_total{job="email-worker",instance="a",result="established"}
+        values: 0+1x120
+      - series: bec_sender_domain_age_total{job="email-worker",instance="a",result="skipped"}
+        values: 0+10x120
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AtpQrDecoderKills
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: QR decoder children are being killed
+              description: More than 5 QR decoder children were killed or lost (cpu, memory, wall or crash) in the last 15 minutes. Images in flight are recorded as errors (the message keeps its other URL findings); a burst usually means crafted images or limits set too low.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpqrdecoderkills
+      - eval_time: 90m
+        alertname: AtpQrDecodeLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: QR decoding p95 above 2 seconds
+              description: The 95th percentile of one image's round trip through the QR decoder pool has been above 2 seconds for 15 minutes (with at least 0.05 images per second). Scan rounds with images take longer and may reach the url engine budget.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpqrdecodelatencyhigh
+      - eval_time: 90m
+        alertname: AtpQrDecoderUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: QR decoder pool of a has no live child
+              description: The QR decoder pool of an email-worker has had no idle or busy child for 10 minutes while images keep arriving. QR codes are not decoded (images end as errors or limits), so QR phishing is only seen through the other engines.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpqrdecoderunavailable
+      - eval_time: 90m
+        alertname: AtpStaticAnalysisPartialHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: More than 20 % of attachments get a partial static analysis
+              description: More than 20 % of the attachments of the last 30 minutes (at least 20) hit a static analysis budget (bytes, entries or time) and were analysed only partially (`attachment.static_partial`). Deep findings may be missed.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpstaticanalysispartialhigh
+      - eval_time: 90m
+        alertname: AtpUrlDepthPoolKills
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pool: download_inspector
+            exp_annotations:
+              summary: URL depth pool download_inspector children are being killed
+              description: More than 5 children of the url engine depth pool download_inspector were killed or lost (cpu, memory, wall or crash) in the last 15 minutes. Document URL extraction or download inspection is incomplete for the affected messages.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpurldepthpoolkills
+      - eval_time: 90m
+        alertname: AtpCampaignCorrelationErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Campaign correlation failing for more than 5 % of events
+              description: More than 5 % of the scanned-message events of the last 15 minutes (at least 20) ended in an error in the policy-engine campaigns role. The events are retried and then dead-lettered; campaigns and the campaign_member signal lag behind.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpcampaigncorrelationerrors
+      - eval_time: 90m
+        alertname: AtpCampaignCorrelationSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Campaign correlation p95 above 2 seconds
+              description: The 95th percentile of one correlation (fact reads, organization lock, window script, decision and writer transaction) has been above 2 seconds for 15 minutes. The campaigns queue may build up.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpcampaigncorrelationslow
+      - eval_time: 90m
+        alertname: AtpCampaignRedisWriteErrors
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: Campaign map writes to Redis failing after commit
+              description: More than 10 Redis campaign map writes failed after their correlation committed in the last 15 minutes. Later joins fall back to the MySQL indicators (slower); no campaign is lost.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpcampaignrediswriteerrors
+      - eval_time: 90m
+        alertname: AtpCampaignRetentionFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Campaign lifecycle job failing
+              description: A run of the campaign lifecycle job (dormancy, retention delete) failed in the last 2 hours. Campaigns stay active or are kept past CAMPAIGN_RETENTION_DAYS until it runs.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpcampaignretentionfailing
+      - eval_time: 90m
+        alertname: AtpIncidentRetentionFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: ATP incident retention job failing
+              description: A run of the email_threat incident retention job failed in the last 2 hours. Closed incidents are kept past their retention until it runs.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpincidentretentionfailing
+      - eval_time: 90m
+        alertname: AtpIncidentEscalationSpike
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: More than 50 ATP incidents opened in an hour
+              description: Tenant ESCALATE policies opened more than 50 email_threat incidents in the last hour (all tenants). Either an attack wave or an over-broad escalation rule.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpincidentescalationspike
+      - eval_time: 90m
+        alertname: AtpIncidentApiErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Incident API answering 5xx
+              description: The /incidents routes (ATP and ATO incidents) have answered with 5xx errors for 15 minutes. Analysts cannot triage, annotate or report incidents.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpincidentapierrors
+      - eval_time: 90m
+        alertname: AtpAiAnalysisFallbackHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Most AI-assisted analyses fall back to the template
+              description: More than half of the AI-assisted analyses that asked the model in the last 30 minutes (at least 10) fell back to the template because the provider was unavailable, failed or its output was rejected by the validator.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpaianalysisfallbackhigh
+      - eval_time: 90m
+        alertname: AtpAiAnalysisBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: AI-assisted analysis budget exhausted
+              description: At least one AI-assisted analysis in the last 30 minutes was answered with the template because a token budget was exhausted.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpaianalysisbudgetexhausted
+      - eval_time: 90m
+        alertname: AtpSenderIntelErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Sender threat-intelligence checks failing
+              description: More than 20 % of the BEC engine's sender threat-intelligence checks of the last 15 minutes (at least 10) were unavailable. Known-bad senders are not flagged by the BEC engine meanwhile (the other engines still see their URLs).
+              runbook_url: docs/runbooks/atp-monitoring.md#atpsenderintelerrors
+      - eval_time: 90m
+        alertname: AtpSenderDomainAgeUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: Sender-domain age checks mostly unavailable
+              description: More than half of the sender-domain age (RDAP) checks of the last 30 minutes (at least 20) were unavailable (error or timeout). New-domain impersonation is not weighted meanwhile.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpsenderdomainageunavailable
+  - name: engine, campaign, incident and AI alerts stay quiet on healthy traffic
+    interval: 1m
+    input_series:
+      - series: qr_decoder_kills_total{job="email-worker",instance="a",reason="cpu"}
+        values: '0x120'
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="1"}
+        values: 0+60x120
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="2"}
+        values: 0+60x120
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="5"}
+        values: 0+60x120
+      - series: scan_qr_decode_duration_seconds_bucket{job="email-worker",instance="a",le="+Inf"}
+        values: 0+60x120
+      - series: scan_qr_decode_duration_seconds_count{job="email-worker",instance="a"}
+        values: 0+60x120
+      - series: qr_decoder_pool_children{job="email-worker",instance="a",state="idle"}
+        values: 2x120
+      - series: qr_decoder_pool_children{job="email-worker",instance="a",state="busy"}
+        values: 1x120
+      - series: qr_decoder_pool_children{job="email-worker",instance="a",state="waiting"}
+        values: '0x120'
+      - series: scan_qr_images_total{job="email-worker",instance="a",status="decoded"}
+        values: 0+2x120
+      - series: scan_attachment_static_partial_total{job="email-worker",instance="a",reason="time"}
+        values: 0+1x120
+      - series: scan_attachment_files_total{job="email-worker",instance="a",verdict="clean",cache="miss"}
+        values: 0+10x120
+      - series: scan_url_depth_pool_kills_total{job="email-worker",instance="a",pool="download_inspector",reason="wall"}
+        values: '0x120'
+      - series: campaign_events_total{job="policy-engine",instance="p",result="error"}
+        values: '0x120'
+      - series: campaign_events_total{job="policy-engine",instance="p",result="joined"}
+        values: 0+8x120
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="1"}
+        values: 0+30x120
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="2.5"}
+        values: 0+30x120
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="5"}
+        values: 0+30x120
+      - series: campaign_correlation_duration_seconds_bucket{job="policy-engine",instance="p",le="+Inf"}
+        values: 0+30x120
+      - series: campaign_correlation_duration_seconds_count{job="policy-engine",instance="p"}
+        values: 0+30x120
+      - series: campaign_redis_after_commit_errors_total{job="policy-engine",instance="p"}
+        values: '0x120'
+      - series: campaign_retention_total{job="policy-engine",instance="p",result="error"}
+        values: '0x120'
+      - series: campaign_retention_total{job="policy-engine",instance="p",result="ok"}
+        values: 0+1x120
+      - series: policy_atp_incident_retention_total{job="policy-engine",instance="p",result="error"}
+        values: '0x120'
+      - series: policy_escalations_total{job="policy-engine",instance="p",result="opened"}
+        values: 0x60 0+0.5x60
+      - series: api_http_requests_total{job="api",instance="api",method="GET",route="/api/v1/incidents",status_class="2xx"}
+        values: 0+5x120
+      - series: api_http_requests_total{job="api",instance="api",method="GET",route="/api/v1/messages",status_class="5xx"}
+        values: 0+1x120
+      - series: ai_analysis_requests_total{job="api",instance="api",feature="message_analysis",generated_by="ai",outcome="ok"}
+        values: 0+3x120
+      - series: ai_analysis_requests_total{job="api",instance="api",feature="message_analysis",generated_by="template",outcome="template_requested"}
+        values: 0+5x120
+      - series: ai_analysis_requests_total{job="api",instance="api",feature="message_analysis",generated_by="template",outcome="budget_exhausted"}
+        values: '0x120'
+      - series: scan_bec_sender_intel_total{job="email-worker",instance="a",status="unavailable"}
+        values: '0x120'
+      - series: scan_bec_sender_intel_total{job="email-worker",instance="a",status="checked"}
+        values: 0+1x120
+      - series: bec_sender_domain_age_total{job="email-worker",instance="a",result="unavailable"}
+        values: 0+0.1x120
+      - series: bec_sender_domain_age_total{job="email-worker",instance="a",result="established"}
+        values: '0x120'
+      - series: bec_sender_domain_age_total{job="email-worker",instance="a",result="skipped"}
+        values: 0+10x120
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AtpQrDecoderKills
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpQrDecodeLatencyHigh
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpQrDecoderUnavailable
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpStaticAnalysisPartialHigh
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpUrlDepthPoolKills
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpCampaignCorrelationErrors
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpCampaignCorrelationSlow
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpCampaignRedisWriteErrors
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpCampaignRetentionFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpIncidentRetentionFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpIncidentEscalationSpike
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpIncidentApiErrors
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpAiAnalysisFallbackHigh
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpAiAnalysisBudgetExhausted
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpSenderIntelErrors
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AtpSenderDomainAgeUnavailable
+        exp_alerts: []
+  - name: 'false-positive ratios: recording rules and alerts fire above their thresholds'
+    interval: 1h
+    input_series:
+      - series: bec_feedback_total{job="api",instance="api",kind="false_positive"}
+        values: 0+1x200
+      - series: bec_feedback_total{job="api",instance="api",kind="false_negative"}
+        values: 0+5x200
+      - series: scan_bec_results_total{job="email-worker",instance="a",verdict="suspicious",deterministic_verdict="suspicious"}
+        values: 0+1x200
+      - series: scan_bec_results_total{job="email-worker",instance="a",verdict="malicious",deterministic_verdict="malicious"}
+        values: 0+1x200
+      - series: scan_bec_results_total{job="email-worker",instance="a",verdict="clean",deterministic_verdict="clean"}
+        values: 0+50x200
+      - series: quarantine_releases_total{job="policy-engine",instance="p",result="dispatched",mode="operator"}
+        values: 0+2x200
+      - series: quarantine_releases_total{job="policy-engine",instance="p",result="refused",mode="operator"}
+        values: 0+9x200
+      - series: quarantine_entries_created_total{job="policy-engine",instance="p",origin="policy",kind="quarantine",reason="spam",direction="inbound"}
+        values: 0+4x200
+      - series: quarantine_entries_created_total{job="policy-engine",instance="p",origin="adopted",kind="quarantine",reason="spam",direction="inbound"}
+        values: 0+9x200
+      - series: click_requests_total{job="click-service",instance="c",decision="continued"}
+        values: 0+3x200
+      - series: click_requests_total{job="click-service",instance="c",decision="warned"}
+        values: 0+1x200
+      - series: click_requests_total{job="click-service",instance="c",decision="allowed"}
+        values: 0+90x200
+      - series: fp_reviews_total{job="api",instance="api",source="bec_feedback",verdict="confirmed_false_positive"}
+        values: 0+3x200
+      - series: fp_reviews_total{job="api",instance="api",source="url_warn_continue",verdict="not_false_positive"}
+        values: 0+1x200
+      - series: fp_reviews_total{job="api",instance="api",source="quarantine_release",verdict="inconclusive"}
+        values: 0+5x200
+    alert_rule_test:
+      - eval_time: 192h
+        alertname: AtpBecFalsePositiveRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: More than 20 % of BEC detections reported as false positives
+              description: Analysts reported more BEC false positives in the last 7 days than 20 % of the BEC results flagged suspicious or malicious (at least 20). Review the confirmed false positives (GET /reports/false-positives per tenant) and tune profiles or suppressions.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpbecfalsepositiveratehigh
+      - eval_time: 192h
+        alertname: AtpPolicyReleaseRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: More than 30 % of policy quarantine entries released
+              description: Releases dispatched in the last 7 days exceed 30 % of the policy quarantine entries created (at least 50; the counter also includes manual entries). Many released holds suggest over-blocking policies or engines.
+              runbook_url: docs/runbooks/atp-monitoring.md#atppolicyreleaseratehigh
+      - eval_time: 192h
+        alertname: AtpUrlWarnContinueRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: Most URL warnings are clicked through
+              description: More than half of the URL warning pages of the last 7 days (at least 50) were continued. Either the warnings flag legitimate links or users ignore them.
+              runbook_url: docs/runbooks/atp-monitoring.md#atpurlwarncontinueratehigh
+    promql_expr_test:
+      - expr: round(atp:bec_false_positive_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.5
+      - expr: round(atp:policy_release_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.5
+      - expr: round(atp:url_warn_continue_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.75
+      - expr: round(atp:fp_confirmed_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.75
+  - name: 'false-positive ratios: low rates or low volumes stay quiet'
+    interval: 1h
+    input_series:
+      - series: bec_feedback_total{job="api",instance="api",kind="false_positive"}
+        values: 0+0.05x200
+      - series: scan_bec_results_total{job="email-worker",instance="a",verdict="suspicious",deterministic_verdict="suspicious"}
+        values: 0+0.1x200
+      - series: quarantine_releases_total{job="policy-engine",instance="p",result="dispatched",mode="operator"}
+        values: 0+1x200
+      - series: quarantine_entries_created_total{job="policy-engine",instance="p",origin="policy",kind="quarantine",reason="spam",direction="inbound"}
+        values: 0+10x200
+      - series: click_requests_total{job="click-service",instance="c",decision="continued"}
+        values: 0+1x200
+      - series: click_requests_total{job="click-service",instance="c",decision="warned"}
+        values: 0+9x200
+      - series: fp_reviews_total{job="api",instance="api",source="bec_feedback",verdict="confirmed_false_positive"}
+        values: 0+1x200
+      - series: fp_reviews_total{job="api",instance="api",source="bec_feedback",verdict="not_false_positive"}
+        values: 0+3x200
+    alert_rule_test:
+      - eval_time: 192h
+        alertname: AtpBecFalsePositiveRateHigh
+        exp_alerts: []
+      - eval_time: 192h
+        alertname: AtpPolicyReleaseRateHigh
+        exp_alerts: []
+      - eval_time: 192h
+        alertname: AtpUrlWarnContinueRateHigh
+        exp_alerts: []
+    promql_expr_test:
+      - expr: round(atp:bec_false_positive_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.5
+      - expr: round(atp:policy_release_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.1
+      - expr: round(atp:url_warn_continue_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.1
+      - expr: round(atp:fp_confirmed_ratio:7d, 0.01)
+        eval_time: 192h
+        exp_samples:
+          - labels: '{}'
+            value: 0.25

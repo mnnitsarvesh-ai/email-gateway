@@ -46,6 +46,10 @@ import {
   type AtpReportQuery,
   type DeliveryReport,
   type DeliveryReportQuery,
+  FP_REPORT_SOURCES,
+  FP_REPORT_VERSION,
+  type FalsePositivesReport,
+  type FalsePositivesReportQuery,
   PROCESSING_DEFINITION,
   type ProcessingReport,
   type ProcessingReportQuery,
@@ -62,6 +66,11 @@ import {
   VERDICT_KEYS,
   zeroCounts,
 } from './reports.schemas';
+
+/** `n ÷ base` rounded to 4 decimals; null on a 0 base (step ATP-9 M3). */
+export function ratio(n: number, base: number): number | null {
+  return base === 0 ? null : Math.round((n / base) * 10_000) / 10_000;
+}
 
 /** Default bucket size of the traffic and URL-click reports. */
 export const DEFAULT_REPORT_GRANULARITY: ReportGranularity = 'day';
@@ -301,6 +310,97 @@ export class ReportsService {
           bySeverity: campaignBySeverity,
           detectedInWindow,
         },
+      };
+    });
+  }
+
+  /**
+   * The false-positive report (step ATP-9 M3, `fp-report/1`): per source the signals (BEC
+   * false-positive feedback; first dispatched or delivered releases of policy quarantine entries;
+   * clicks continued past a warning), their base (BEC results flagged suspicious or malicious;
+   * policy entries created; warned plus continued clicks) and the rate (null on a 0 base), counted
+   * by event time in the same window; signals by detector; the analysts' review decisions of the
+   * window (`false_positive_reviews`), the window's signals still without a review and the top
+   * confirmed reason codes. Same window rules as the ATP report; one statement per source,
+   * organization first. Counts and codes only.
+   */
+  falsePositives(
+    scope: TenantScope,
+    query: FalsePositivesReportQuery,
+    now: Date = new Date(),
+  ): Promise<FalsePositivesReport> {
+    const window = resolveReportWindow(query, {
+      granularity: 'hour',
+      maxDays: this.config.REPORTS_MAX_RANGE_DAYS,
+      defaultMs: DEFAULT_REPORT_RANGE_MS.day,
+      now,
+    });
+    const params = { from: window.from.toISOString(), to: window.to.toISOString() };
+    return this.executor.run(scope, 'false_positives', params, async () => {
+      const [bec, becBase, releases, releaseBase, clicks, reviewRows, topCodes] = await Promise.all(
+        [
+          this.repository.fpBecSignals(scope, window),
+          this.repository.fpBecBase(scope, window),
+          this.repository.fpReleaseSignals(scope, window),
+          this.repository.fpReleaseBase(scope, window),
+          this.repository.fpClicks(scope, window),
+          this.repository.fpReviews(scope, window),
+          this.repository.fpTopConfirmedCodes(scope, window),
+        ],
+      );
+      const release = releases.reduce(
+        (acc, row) => ({
+          signals: acc.signals + row.signals,
+          reviewed: acc.reviewed + row.reviewed,
+        }),
+        { signals: 0, reviewed: 0 },
+      );
+      const bySource: Record<
+        (typeof FP_REPORT_SOURCES)[number],
+        { signals: number; base: number }
+      > = {
+        bec_feedback: { signals: bec.signals, base: becBase },
+        quarantine_release: { signals: release.signals, base: releaseBase },
+        url_warn_continue: {
+          signals: clicks.continued.signals,
+          base: clicks.warned + clicks.continued.signals,
+        },
+      };
+      const detectors = new Map<string, number>();
+      const add = (detector: string, n: number) => {
+        if (n > 0) detectors.set(detector, (detectors.get(detector) ?? 0) + n);
+      };
+      add('bec', bec.signals);
+      add('url', clicks.continued.signals);
+      for (const row of releases) add(row.detector, row.signals);
+      const verdicts = { confirmed_false_positive: 0, not_false_positive: 0, inconclusive: 0 };
+      for (const row of reviewRows) verdicts[row.verdict] += row.count;
+      const decided = verdicts.confirmed_false_positive + verdicts.not_false_positive;
+      const signals = bec.signals + release.signals + clicks.continued.signals;
+      const reviewed = bec.reviewed + release.reviewed + clicks.continued.reviewed;
+      return {
+        version: FP_REPORT_VERSION,
+        window: { from: window.from.toISOString(), to: window.to.toISOString() },
+        generatedAt: new Date().toISOString(),
+        sources: FP_REPORT_SOURCES.map((source) => ({
+          source,
+          ...bySource[source],
+          rate: ratio(bySource[source].signals, bySource[source].base),
+        })),
+        byDetector: [...detectors.entries()]
+          .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+          .map(([detector, n]) => ({
+            detector: detector as FalsePositivesReport['byDetector'][number]['detector'],
+            signals: n,
+          })),
+        reviews: {
+          confirmedFalsePositive: verdicts.confirmed_false_positive,
+          notFalsePositive: verdicts.not_false_positive,
+          inconclusive: verdicts.inconclusive,
+          pending: Math.max(0, signals - reviewed),
+          confirmedRate: ratio(verdicts.confirmed_false_positive, decided),
+        },
+        topConfirmedReasonCodes: topCodes,
       };
     });
   }

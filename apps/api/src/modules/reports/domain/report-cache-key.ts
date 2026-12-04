@@ -13,6 +13,8 @@ export const REPORT_NAMES = [
   'top-domains',
   // Step ATP-4 A8 (docs/plan/steps/44-atp-score-response-incidents.md).
   'atp',
+  // Step ATP-9 M3 (docs/plan/steps/48-atp-monitoring-acceptance.md).
+  'false_positives',
 ] as const;
 export type ReportName = (typeof REPORT_NAMES)[number];
 

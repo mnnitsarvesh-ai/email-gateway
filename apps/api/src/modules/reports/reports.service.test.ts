@@ -13,11 +13,13 @@ import {
 import {
   AtpReportSchema,
   DeliveryReportSchema,
+  FALSE_POSITIVES_REPORT_EXAMPLE,
+  FalsePositivesReportSchema,
   ProcessingReportSchema,
   ThreatsReportSchema,
   TopDomainsReportSchema,
 } from './reports.schemas';
-import { outcomePairs, ReportsService } from './reports.service';
+import { outcomePairs, ratio, ReportsService } from './reports.service';
 
 const now = new Date('2026-11-12T10:30:00.000Z');
 const scope = systemScope(7n);
@@ -551,5 +553,109 @@ describe('ATP report (step ATP-4 A8)', () => {
         now,
       ),
     ).toThrow();
+  });
+});
+
+describe('false-positive report (step ATP-9 M3)', () => {
+  const fpRepo = (over: Partial<ReportsRepository> = {}) => ({
+    fpBecSignals: vi.fn(() => Promise.resolve({ signals: 3, reviewed: 1 })),
+    fpBecBase: vi.fn(() => Promise.resolve(40)),
+    fpReleaseSignals: vi.fn(() =>
+      Promise.resolve([
+        { detector: 'rspamd' as const, signals: 4, reviewed: 2 },
+        { detector: 'bec' as const, signals: 1, reviewed: 0 },
+        { detector: 'url' as const, signals: 2, reviewed: 2 },
+      ]),
+    ),
+    fpReleaseBase: vi.fn(() => Promise.resolve(300)),
+    fpClicks: vi.fn(() => Promise.resolve({ warned: 13, continued: { signals: 9, reviewed: 1 } })),
+    fpReviews: vi.fn(() =>
+      Promise.resolve([
+        { verdict: 'confirmed_false_positive' as const, count: 4 },
+        { verdict: 'not_false_positive' as const, count: 2 },
+        { verdict: 'inconclusive' as const, count: 1 },
+      ]),
+    ),
+    fpTopConfirmedCodes: vi.fn(() =>
+      Promise.resolve([
+        { code: 'url.credential_form', count: 3 },
+        { code: 'bec.auth.dmarc_fail', count: 1 },
+      ]),
+    ),
+    ...over,
+  });
+
+  it('computes signals, bases, rates, detectors and review counts; matches its schema', async () => {
+    const report = await setup(fpRepo()).falsePositives(scope, {}, now);
+    expect(FalsePositivesReportSchema.parse(report)).toEqual(report);
+    expect(report.version).toBe('fp-report/1');
+    expect(report.window).toEqual({
+      from: '2026-11-05T10:00:00.000Z',
+      to: '2026-11-12T11:00:00.000Z',
+    });
+    expect(report.sources).toEqual([
+      { source: 'bec_feedback', signals: 3, base: 40, rate: 0.075 },
+      { source: 'quarantine_release', signals: 7, base: 300, rate: 0.0233 },
+      { source: 'url_warn_continue', signals: 9, base: 22, rate: 0.4091 },
+    ]);
+    // bec = feedback 3 + releases of BEC entries 1; url = clicks 9 + url releases 2.
+    expect(report.byDetector).toEqual([
+      { detector: 'url', signals: 11 },
+      { detector: 'bec', signals: 4 },
+      { detector: 'rspamd', signals: 4 },
+    ]);
+    expect(report.reviews).toEqual({
+      confirmedFalsePositive: 4,
+      notFalsePositive: 2,
+      inconclusive: 1,
+      pending: 19 - 6,
+      confirmedRate: 0.6667,
+    });
+    expect(report.topConfirmedReasonCodes).toHaveLength(2);
+  });
+
+  it('an empty organization has null rates and no detectors', async () => {
+    const report = await setup(
+      fpRepo({
+        fpBecSignals: vi.fn(() => Promise.resolve({ signals: 0, reviewed: 0 })),
+        fpBecBase: vi.fn(() => Promise.resolve(0)),
+        fpReleaseSignals: vi.fn(() => Promise.resolve([])),
+        fpReleaseBase: vi.fn(() => Promise.resolve(0)),
+        fpClicks: vi.fn(() =>
+          Promise.resolve({ warned: 0, continued: { signals: 0, reviewed: 0 } }),
+        ),
+        fpReviews: vi.fn(() => Promise.resolve([])),
+        fpTopConfirmedCodes: vi.fn(() => Promise.resolve([])),
+      }),
+    ).falsePositives(scope, {}, now);
+    expect(report.sources.map((s) => s.rate)).toEqual([null, null, null]);
+    expect(report.byDetector).toEqual([]);
+    expect(report.reviews).toEqual({
+      confirmedFalsePositive: 0,
+      notFalsePositive: 0,
+      inconclusive: 0,
+      pending: 0,
+      confirmedRate: null,
+    });
+  });
+
+  it('is cached per organization and window; the window rules are the ATP report’s', async () => {
+    const repo = fpRepo();
+    const service = setup(repo);
+    await service.falsePositives(scope, {}, now);
+    await service.falsePositives(scope, {}, now);
+    expect(repo.fpBecSignals).toHaveBeenCalledTimes(1);
+    expect(() =>
+      service.falsePositives(scope, { from: new Date('2026-09-01T00:00:00.000Z') }, now),
+    ).toThrow(BadRequestException);
+  });
+
+  it('ratio rounds to 4 decimals and is null on a 0 base; the example matches the schema', () => {
+    expect(ratio(1, 3)).toBe(0.3333);
+    expect(ratio(2, 1)).toBe(2);
+    expect(ratio(0, 0)).toBeNull();
+    expect(FalsePositivesReportSchema.parse(FALSE_POSITIVES_REPORT_EXAMPLE)).toEqual(
+      FALSE_POSITIVES_REPORT_EXAMPLE,
+    );
   });
 });

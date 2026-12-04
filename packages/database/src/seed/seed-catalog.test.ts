@@ -163,14 +163,16 @@ describe('seed catalog', () => {
         'threat_campaigns:read',
         'ai_analysis:use',
         'ai_analysis:authorize',
+        'false_positives:read',
+        'false_positives:review',
       ]),
     );
-    expect(keys).toHaveLength(83);
+    expect(keys).toHaveLength(85);
     // Step 3.3 placed message:rescan next to the other message permissions (design §3.3); the
     // seed upserts by key, so on an existing database it simply gets the next id.
     expect(keys.indexOf('message:rescan')).toBe(keys.indexOf('message:read_content') + 1);
     // Otherwise appended in catalog order (permission ids follow it on a fresh database).
-    expect(keys.slice(-51)).toEqual([
+    expect(keys.slice(-53)).toEqual([
       'connector:read',
       'connector:manage',
       'domain:routing_manage',
@@ -222,6 +224,8 @@ describe('seed catalog', () => {
       'threat_campaigns:read',
       'ai_analysis:use',
       'ai_analysis:authorize',
+      'false_positives:read',
+      'false_positives:review',
     ]);
     // `resource:action`; the resource may contain underscores since step 6.1 (`threat_intel`).
     for (const key of keys) expect(key).toMatch(/^[a-z]+(?:_[a-z]+)*:[a-z_]+$/);
@@ -564,7 +568,7 @@ describe('seed catalog', () => {
     expect(permissionCategoryOf(def('assistant:configure'))).toBe('assistant');
     // Appended in catalog order (append-only), before the step API-1 / API-3 remediation
     // permissions and the step ATP-1 threat_intel:manage.
-    expect(keys.slice(-11, -9)).toEqual(['assistant:use', 'assistant:configure']);
+    expect(keys.slice(-13, -11)).toEqual(['assistant:use', 'assistant:configure']);
     // Every system role except mailbox_user may chat; tools stay bounded by its own permissions.
     expect(holders('assistant:use')).toEqual(
       SYSTEM_ROLE_KEYS.filter((k) => k !== 'mailbox_user').sort(),
@@ -601,7 +605,7 @@ describe('seed catalog', () => {
     // The migration `api_mode_protection` writes the same descriptions and category.
     expect(permissionCategoryOf(def('remediation:read'))).toBe('remediation');
     expect(permissionCategoryOf(def('remediation:write'))).toBe('remediation');
-    expect(keys.slice(-9, -7)).toEqual(['remediation:read', 'remediation:write']);
+    expect(keys.slice(-11, -9)).toEqual(['remediation:read', 'remediation:write']);
     expect(TENANT_READ_PERMISSIONS).toContain('remediation:read');
     expect(TENANT_READ_PERMISSIONS).not.toContain('remediation:write');
     expect(holders('remediation:read')).toEqual(
@@ -650,7 +654,7 @@ describe('seed catalog', () => {
     expect(permissionCategoryOf(def('remediation:purge'))).toBe('remediation');
     expect(def('remediation:purge').description.length).toBeLessThanOrEqual(255);
     // Appended (append-only); step ATP-1 appended threat_intel:manage after it (ATP-4 then two).
-    expect(keys.at(-7)).toBe('remediation:purge');
+    expect(keys.at(-9)).toBe('remediation:purge');
     // The holders of remediation:write, nobody else.
     expect(holders('remediation:purge')).toEqual(holders('remediation:write'));
     expect(holders('remediation:purge')).toEqual(
@@ -680,7 +684,7 @@ describe('seed catalog', () => {
       expect(def(key).description.length, key).toBeLessThanOrEqual(255);
     }
     // Appended (append-only); step ATP-4 appended its two incident permissions after it.
-    expect(keys.at(-6)).toBe('threat_intel:manage');
+    expect(keys.at(-8)).toBe('threat_intel:manage');
     expect(holders('threat_intel:manage')).toEqual(
       ['organization_admin', 'security_analyst', 'super_admin'].sort(),
     );
@@ -717,7 +721,7 @@ describe('seed catalog', () => {
       expect(TENANT_READ_PERMISSIONS).not.toContain(key);
       expect(ARCHIVE_ACCESS_PERMISSIONS).not.toContain(key);
     }
-    expect(keys.slice(-5, -3)).toEqual(['threat_incidents:read', 'threat_incidents:manage']);
+    expect(keys.slice(-7, -5)).toEqual(['threat_incidents:read', 'threat_incidents:manage']);
     // manage: the holders of ato:manage plus organization_admin and super_admin.
     expect(holders('threat_incidents:manage')).toEqual(
       ['organization_admin', 'security_analyst', 'super_admin'].sort(),
@@ -738,7 +742,7 @@ describe('seed catalog', () => {
     // The migration `atp_campaign_correlation` writes the same description and category.
     expect(def.description).toBe('View advanced threat protection campaigns (step ATP-5)');
     expect(permissionCategoryOf(def)).toBe('threat_incidents');
-    expect(keys.at(-3)).toBe('threat_campaigns:read');
+    expect(keys.at(-5)).toBe('threat_campaigns:read');
     expect(TENANT_PERMISSIONS).toContain('threat_campaigns:read');
     expect(TENANT_READ_PERMISSIONS).not.toContain('threat_campaigns:read');
     expect(ARCHIVE_ACCESS_PERMISSIONS).not.toContain('threat_campaigns:read');
@@ -760,12 +764,48 @@ describe('seed catalog', () => {
     );
     expect(permissionCategoryOf(def('ai_analysis:use'))).toBe('assistant');
     expect(permissionCategoryOf(def('ai_analysis:authorize'))).toBe('assistant');
-    expect(keys.slice(-2)).toEqual(['ai_analysis:use', 'ai_analysis:authorize']);
+    expect(keys.slice(-4, -2)).toEqual(['ai_analysis:use', 'ai_analysis:authorize']);
     expect(holders('ai_analysis:use')).toEqual(
       ['organization_admin', 'security_analyst', 'super_admin'].sort(),
     );
     expect(holders('ai_analysis:authorize')).toEqual(['organization_admin', 'super_admin'].sort());
     for (const key of ['ai_analysis:use', 'ai_analysis:authorize']) {
+      expect(TENANT_PERMISSIONS, key).toContain(key);
+      expect(PLATFORM_PERMISSIONS, key).not.toContain(key);
+      expect(TENANT_READ_PERMISSIONS, key).not.toContain(key);
+      expect(ARCHIVE_ACCESS_PERMISSIONS, key).not.toContain(key);
+    }
+  });
+
+  it('grants the step ATP-9 false_positives permissions (M6): analysts review, auditors read', () => {
+    const holders = (permission: string) =>
+      SYSTEM_ROLES.filter((r) => (r.permissions as readonly string[]).includes(permission))
+        .map((r) => r.key)
+        .sort();
+    const def = (key: string) => PERMISSIONS.find((p) => p.key === key)!;
+    // The migration `atp_false_positive_reviews` writes the same descriptions and category.
+    expect(def('false_positives:read').description).toBe(
+      'View false-positive signals and reviews (step ATP-9)',
+    );
+    expect(def('false_positives:review').description).toBe(
+      'Record false-positive review decisions (step ATP-9)',
+    );
+    expect(permissionCategoryOf(def('false_positives:read'))).toBe('threat_incidents');
+    expect(permissionCategoryOf(def('false_positives:review'))).toBe('threat_incidents');
+    expect(keys.slice(-2)).toEqual(['false_positives:read', 'false_positives:review']);
+    expect(holders('false_positives:read')).toEqual(
+      [
+        'compliance_auditor',
+        'organization_admin',
+        'platform_admin',
+        'security_analyst',
+        'super_admin',
+      ].sort(),
+    );
+    expect(holders('false_positives:review')).toEqual(
+      ['organization_admin', 'security_analyst', 'super_admin'].sort(),
+    );
+    for (const key of ['false_positives:read', 'false_positives:review']) {
       expect(TENANT_PERMISSIONS, key).toContain(key);
       expect(PLATFORM_PERMISSIONS, key).not.toContain(key);
       expect(TENANT_READ_PERMISSIONS, key).not.toContain(key);
@@ -873,6 +913,7 @@ describe('seed catalog', () => {
         'assistant:use',
         'threat_incidents:read',
         'threat_campaigns:read',
+        'false_positives:read',
       ],
       organization_admin: TENANT_PERMISSIONS.filter((k) => !ARCHIVE_ACCESS_PERMISSIONS.includes(k)),
       domain_admin: [
@@ -941,6 +982,8 @@ describe('seed catalog', () => {
         'threat_incidents:manage',
         'threat_campaigns:read',
         'ai_analysis:use',
+        'false_positives:read',
+        'false_positives:review',
       ],
       quarantine_reviewer: [
         'organization:read',
@@ -972,6 +1015,7 @@ describe('seed catalog', () => {
         'assistant:use',
         'threat_incidents:read',
         'threat_campaigns:read',
+        'false_positives:read',
       ],
       read_only_user: [...read, 'assistant:use'],
       mailbox_user: ['quarantine:self'],

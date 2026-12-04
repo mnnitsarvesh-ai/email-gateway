@@ -8,6 +8,7 @@ import { AtoProviderTenantDataRepository } from './ato-provider-tenant-data.repo
 import { BecTenantDataRepository } from './bec-tenant-data.repository';
 import { DlpTenantDataRepository } from './dlp-tenant-data.repository';
 import { DomainsRepository } from './domains.repository';
+import { FalsePositiveTenantDataRepository } from './false-positive-tenant-data.repository';
 import { JournalIntakeTenantDataRepository } from './journal-intake-tenant-data.repository';
 import { MessagesRepository } from './messages.repository';
 import { PoliciesRepository } from './policies.repository';
@@ -41,7 +42,9 @@ import { ThreatIntelTenantDataRepository } from './threat-intel-tenant-data.repo
  * AssistantTenantDataRepository its AI assistant tool executions, messages, turns,
  * conversations, daily usage and settings (step AI-2: and its action confirmations, first);
  * step ATP-1 (§3.6): ThreatIntelTenantDataRepository its own threat indicators and its cache
- * generation row (before the organization row, which the indicators reference).
+ * generation row (before the organization row, which the indicators reference); step ATP-9
+ * (§3): FalsePositiveTenantDataRepository its false-positive review decisions (before the
+ * organization row).
  */
 @Module({
   providers: [
@@ -63,6 +66,7 @@ import { ThreatIntelTenantDataRepository } from './threat-intel-tenant-data.repo
     ApiModeTenantDataRepository,
     AssistantTenantDataRepository,
     ThreatIntelTenantDataRepository,
+    FalsePositiveTenantDataRepository,
   ],
   exports: [
     DomainsRepository,
@@ -81,6 +85,7 @@ import { ThreatIntelTenantDataRepository } from './threat-intel-tenant-data.repo
     ApiModeTenantDataRepository,
     AssistantTenantDataRepository,
     ThreatIntelTenantDataRepository,
+    FalsePositiveTenantDataRepository,
   ],
 })
 export class TenantDataModule {}

@@ -392,17 +392,24 @@ const TENANT_OWNED = [
   'campaign_members',
   'campaign_indicators',
   'threat_campaign_events',
+  // Step ATP-7 §3: protected brands and trusted relationships (organization_id NOT NULL).
+  'tenant_protected_brands',
+  'bec_trusted_relationships',
+  // Step ATP-8 §3: per-feature AI processing authorizations (organization_id NOT NULL).
+  'ai_feature_authorizations',
+  // Step ATP-9 §3: false-positive review decisions (organization_id NOT NULL).
+  'false_positive_reviews',
 ];
 
 const ALL_TABLES = [...NOT_TENANT_OWNED, ...TENANT_OWNED];
 
 describe('MySQL schema', () => {
-  it('has exactly the 206 data-model tables plus _prisma_migrations', async () => {
+  it('has exactly the 210 data-model tables plus _prisma_migrations', async () => {
     const rows = await prisma.$queryRaw<{ name: string }[]>`
       SELECT TABLE_NAME AS name FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
-    expect(ALL_TABLES).toHaveLength(206);
-    expect(new Set(ALL_TABLES).size).toBe(206);
+    expect(ALL_TABLES).toHaveLength(210);
+    expect(new Set(ALL_TABLES).size).toBe(210);
     expect(rows.map((r) => r.name).sort()).toEqual([...ALL_TABLES, '_prisma_migrations'].sort());
   });
 
@@ -1763,8 +1770,8 @@ describe('message lifecycle schema (step 3.3, §3.1, §3.2)', () => {
     });
     // 27 since step 3.3; step 4.1 §3 adds client_name; step 7.2 §3.1 the three generated search
     // keys subject_key, sender_domain and message_id_key; step 8.6 §3.1 ingest_source (step
-    // API-1 §3.1 appends mailbox_api).
-    expect(cols.size).toBe(32);
+    // API-1 §3.1 appends mailbox_api); step ATP-4 adds atp_severity.
+    expect(cols.size).toBe(33);
     expect(cols.get('email_messages.ingest_source')).toMatchObject({
       columnType: "enum('gateway','journal_intake','mailbox_api')",
       nullable: 'NO',
@@ -2732,7 +2739,10 @@ describe('phishing and BEC schema (step 4.4, docs/plan/steps/12-phishing-bec.md 
         'updated_at',
       ].sort(),
     );
-    expect(cols.get('bec_contact_history.scope')?.columnType).toBe("enum('sender','pair')");
+    expect(cols.get('bec_contact_history.scope')?.columnType).toBe(
+      // Step ATP-7 (design note 46 M1) adds the opt-in history scope 'name'.
+      "enum('sender','pair','name')",
+    );
     expect(cols.get('bec_contact_history.key_hash')?.columnType).toBe('char(64)');
     expect(await uniqueSets('bec_contact_history')).toContain('organization_id,scope,key_hash');
     expect(await indexSets('bec_contact_history')).toContain('organization_id,last_seen_at');

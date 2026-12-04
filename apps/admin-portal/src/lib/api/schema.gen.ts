@@ -4485,6 +4485,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/false-positives': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List false-positive candidates
+     * @description Signals that a detection was probably wrong, computed on read from the read replica (no copy): the first false-positive feedback of a BEC result (`bec_feedback`; a later marking of the same result by another analyst is not a second signal), the first dispatched or delivered release of a policy quarantine entry (`quarantine_release`) and clicks that continued past a URL warning (`url_warn_continue`), newest first (`occurredAt` desc, then source and source id), each with its detector, the message (public id and receive time), up to 16 reason codes, source details and the stored review decision (`null` while pending). Filters `source`, `detector` and `review` (`pending` by default). Window default the last 7 days, at most 90 days (`400 validation_failed`). Pages follow the v1 list contract (`{ data, nextCursor }`); the signed cursor is bound to the filters, your organization and the first page’s window. Requires `false_positives:read`. Your organization’s signals only (tenant from the authenticated session or API key, never from a header). Content-free: public ids, enums, reason codes and times, never an address, subject, URL or file name.
+     */
+    get: operations['FalsePositivesController_list_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/false-positives/{source}/{sourceId}/review': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Record a false-positive review decision
+     * @description Stores your decision on one signal: `verdict` `confirmed_false_positive`, `not_false_positive` or `inconclusive`, and an optional `note` (at most 500 characters; never put addresses or message content in it). One decision per signal: the same body again changes nothing (no new audit row), a different verdict or note replaces it. The decision keeps a content-free snapshot (detector, reason codes) so the report does not depend on source rows that expire. A review never changes the message, the quarantine entry, BEC suppressions or the policy: tune in those tools. Audited `false_positive.reviewed` (before and after verdict; the note’s length only) and counted in `fp_reviews_total`. A source event of another organization, an unknown one, a malformed id or an event that is not a signal (a click with another decision, a release of a non-policy entry, a false-negative feedback) answers `404 false_positive_not_found`. Returns the candidate with its review. Requires `false_positives:review`. Your organization’s signals only (tenant from the authenticated session or API key, never from a header). Content-free: public ids, enums, reason codes and times, never an address, subject, URL or file name.
+     */
+    put: operations['FalsePositivesController_review_v1'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/incidents': {
     parameters: {
       query?: never;
@@ -7528,6 +7568,26 @@ export interface paths {
      * @description Deliveries (one per recipient delivery chain) of the messages received in the window, per bucket and status, with `successRate` = delivered ÷ (delivered + bounced + failed + expired), 4 decimals, `null` when none of those final states occurred; and the delivery latency (`delivered_at − received_at` of delivered deliveries) as a histogram with fixed bounds, the mean and the p50/p95 histogram upper bounds (`null` without samples or above the last bound). Same window rules as the traffic report. Counted index-only over `(organization_id, received_at, status, delivered_at)`. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.
      */
     get: operations['ReportsController_delivery_v1'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/false-positives': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * False-positive report
+     * @description Step ATP-9 (`fp-report/1`): false-positive **signals** per source with their base and rate (`null` when the base is 0) — `bec_feedback` (BEC false-positive feedback ÷ BEC results flagged suspicious or malicious), `quarantine_release` (first dispatched or delivered releases of policy quarantine entries ÷ policy entries created) and `url_warn_continue` (clicks that continued past a warning ÷ warned plus continued clicks) — counted by event time in the same window (a trend, not a cohort); signals by detector; the analysts’ review decisions of the window (`confirmedRate` = confirmed ÷ (confirmed + not a false positive)), the window’s signals still pending and the top 10 confirmed reason codes. A signal is not proof: only a review confirms it. Same window as the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole hours). Counts and codes only: never a subject, address, URL or file name. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.
+     */
+    get: operations['ReportsController_falsePositives_v1'];
     put?: never;
     post?: never;
     delete?: never;
@@ -74322,6 +74382,441 @@ export interface operations {
       };
     };
   };
+  FalsePositivesController_list_v1: {
+    parameters: {
+      query?: {
+        /** @description `nextCursor` of the previous page */
+        cursor?: string;
+        /** @description `bec`, `url`, or the released quarantine entry’s primary engine */
+        detector?: 'rspamd' | 'attachment' | 'url' | 'bec' | 'dlp' | 'sandbox' | 'policy' | 'none';
+        /** @description Inclusive start (ISO 8601); default `to` minus 7 days; the window is at most 90 days */
+        from?: string;
+        /** @description Page size, 1-100 (default 50) */
+        limit?: number;
+        /** @description `pending` (no review yet, default), `reviewed` or `all` */
+        review?: 'pending' | 'reviewed' | 'all';
+        /** @description `bec_feedback`, `quarantine_release` or `url_warn_continue` */
+        source?: 'bec_feedback' | 'quarantine_release' | 'url_warn_continue';
+        /** @description Exclusive end (ISO 8601); default now */
+        to?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of candidates */
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            data: {
+              /** @description Source details (codes and enums only) */
+              detail: {
+                becReasonCodes?: string[];
+                clickVerdict?: string | null;
+                /** @enum {string} */
+                releaseMode?: 'operator' | 'self' | 'approved';
+                /** @enum {string} */
+                releaseStatus?: 'dispatched' | 'delivered';
+              };
+              /** @enum {string} */
+              detector:
+                'rspamd' | 'attachment' | 'url' | 'bec' | 'dlp' | 'sandbox' | 'policy' | 'none';
+              /** @description `<source>:<sourceId>` */
+              id: string;
+              /** @description The message of the signal; null when it is no longer registered */
+              message: {
+                /**
+                 * Format: uuid
+                 * @description Message public id (as the Email Explorer and campaigns use it)
+                 */
+                id: string;
+                /** Format: date-time */
+                receivedAt: string;
+              } | null;
+              /**
+               * Format: date-time
+               * @description When the signal happened: feedback recorded, release requested, or warning continued
+               */
+              occurredAt: string;
+              /** @description Detection reason codes (≤ 16): the disputed BEC codes (else the result’s), the entry’s codes, or the click’s URL codes */
+              reasonCodes: string[];
+              /** @description The stored decision; null while pending */
+              review: {
+                note: string | null;
+                /** Format: date-time */
+                reviewedAt: string;
+                /** @description The reviewing user; null for an API key or a deleted user */
+                reviewedBy: {
+                  /** Format: uuid */
+                  id: string;
+                  name: string;
+                } | null;
+                /** @enum {string} */
+                verdict: 'confirmed_false_positive' | 'not_false_positive' | 'inconclusive';
+              } | null;
+              /** @enum {string} */
+              source: 'bec_feedback' | 'quarantine_release' | 'url_warn_continue';
+              /**
+               * Format: uuid
+               * @description BEC feedback id, the released quarantine entry id, or the click id (`clickId`), by source
+               */
+              sourceId: string;
+            }[];
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `"<path>: <issue>"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed' | 'cursor_invalid';
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Authenticated but not allowed (permission, MFA, enrollment restriction) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'inconsistent_read' | 'service_unavailable';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  FalsePositivesController_review_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Signal source */
+        source: 'bec_feedback' | 'quarantine_release' | 'url_warn_continue';
+        /** @description Source event public id (UUID): the BEC feedback id, the released quarantine entry id or the click id */
+        sourceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description Optional analyst note (≤ 500 characters; never put addresses or content here) */
+          note?: string | null;
+          /**
+           * @description `confirmed_false_positive`, `not_false_positive` or `inconclusive`
+           * @enum {string}
+           */
+          verdict: 'confirmed_false_positive' | 'not_false_positive' | 'inconclusive';
+        };
+      };
+    };
+    responses: {
+      /** @description The candidate with the stored review */
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @description Source details (codes and enums only) */
+            detail: {
+              becReasonCodes?: string[];
+              clickVerdict?: string | null;
+              /** @enum {string} */
+              releaseMode?: 'operator' | 'self' | 'approved';
+              /** @enum {string} */
+              releaseStatus?: 'dispatched' | 'delivered';
+            };
+            /** @enum {string} */
+            detector:
+              'rspamd' | 'attachment' | 'url' | 'bec' | 'dlp' | 'sandbox' | 'policy' | 'none';
+            /** @description `<source>:<sourceId>` */
+            id: string;
+            /** @description The message of the signal; null when it is no longer registered */
+            message: {
+              /**
+               * Format: uuid
+               * @description Message public id (as the Email Explorer and campaigns use it)
+               */
+              id: string;
+              /** Format: date-time */
+              receivedAt: string;
+            } | null;
+            /**
+             * Format: date-time
+             * @description When the signal happened: feedback recorded, release requested, or warning continued
+             */
+            occurredAt: string;
+            /** @description Detection reason codes (≤ 16): the disputed BEC codes (else the result’s), the entry’s codes, or the click’s URL codes */
+            reasonCodes: string[];
+            /** @description The stored decision; null while pending */
+            review: {
+              note: string | null;
+              /** Format: date-time */
+              reviewedAt: string;
+              /** @description The reviewing user; null for an API key or a deleted user */
+              reviewedBy: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+              } | null;
+              /** @enum {string} */
+              verdict: 'confirmed_false_positive' | 'not_false_positive' | 'inconclusive';
+            } | null;
+            /** @enum {string} */
+            source: 'bec_feedback' | 'quarantine_release' | 'url_warn_continue';
+            /**
+             * Format: uuid
+             * @description BEC feedback id, the released quarantine entry id, or the click id (`clickId`), by source
+             */
+            sourceId: string;
+          };
+        };
+      };
+      /** @description The body is invalid (`validation_failed`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Authenticated but not allowed (permission, MFA, enrollment restriction) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            correlationId?: string;
+            error: string;
+            message: string | string[];
+            statusCode: number;
+          };
+        };
+      };
+      /** @description Unknown signal, one of another organization, or an event that is not a false-positive signal */
+      404: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'false_positive_not_found';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 404;
+          };
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable (service_unavailable or a specific code) */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   IncidentsController_list_v1: {
     parameters: {
       query?: {
@@ -123568,6 +124063,258 @@ export interface operations {
               successRate: number | null;
               /** @description Deliveries (one per recipient delivery chain) */
               total: number;
+            };
+          };
+        };
+      };
+      /** @description Invalid query: unknown parameter, wrong type or range (`message` lists `"<path>: <issue>"`) */
+      400: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'validation_failed';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 400;
+          };
+        };
+      };
+      /** @description Missing or invalid credentials (unauthorized) */
+      401: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required) */
+      403: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many requests (rate_limited, with scope and Retry-After) */
+      429: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'Retry-After': components['headers']['Retry-After'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RateLimitedErrorBody'];
+        };
+      };
+      /** @description Unexpected error (internal_error; no details are disclosed) */
+      500: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A dependency is unavailable or the replica returned an inconsistent read (retry), or: report_timeout */
+      503: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            code: 'service_unavailable' | 'inconsistent_read' | 'report_timeout';
+            correlationId?: string;
+            error: string;
+            message: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** @enum {integer} */
+            statusCode: 503;
+          };
+        };
+      };
+    };
+  };
+  ReportsController_falsePositives_v1: {
+    parameters: {
+      query?: {
+        from?: string;
+        to?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          'RateLimit-Limit': components['headers']['RateLimit-Limit'];
+          'RateLimit-Remaining': components['headers']['RateLimit-Remaining'];
+          'RateLimit-Reset': components['headers']['RateLimit-Reset'];
+          'X-Correlation-Id': components['headers']['X-Correlation-Id'];
+          'X-Request-Id': components['headers']['X-Request-Id'];
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "version": "fp-report/1",
+           *       "window": {
+           *         "from": "2026-11-27T09:00:00.000Z",
+           *         "to": "2026-12-04T10:00:00.000Z"
+           *       },
+           *       "generatedAt": "2026-12-04T09:30:00.000Z",
+           *       "sources": [
+           *         {
+           *           "source": "bec_feedback",
+           *           "signals": 3,
+           *           "base": 41,
+           *           "rate": 0.0732
+           *         },
+           *         {
+           *           "source": "quarantine_release",
+           *           "signals": 12,
+           *           "base": 310,
+           *           "rate": 0.0387
+           *         },
+           *         {
+           *           "source": "url_warn_continue",
+           *           "signals": 9,
+           *           "base": 22,
+           *           "rate": 0.4091
+           *         }
+           *       ],
+           *       "byDetector": [
+           *         {
+           *           "detector": "url",
+           *           "signals": 14
+           *         },
+           *         {
+           *           "detector": "bec",
+           *           "signals": 5
+           *         },
+           *         {
+           *           "detector": "rspamd",
+           *           "signals": 4
+           *         },
+           *         {
+           *           "detector": "attachment",
+           *           "signals": 1
+           *         }
+           *       ],
+           *       "reviews": {
+           *         "confirmedFalsePositive": 6,
+           *         "notFalsePositive": 4,
+           *         "inconclusive": 1,
+           *         "pending": 13,
+           *         "confirmedRate": 0.6
+           *       },
+           *       "topConfirmedReasonCodes": [
+           *         {
+           *           "code": "url.credential_form",
+           *           "count": 4
+           *         },
+           *         {
+           *           "code": "bec.auth.dmarc_fail",
+           *           "count": 2
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': {
+            /** @description Signals by detector (`bec`, `url`, or the released entry’s primary engine), most first; detectors without signals are omitted */
+            byDetector: {
+              /** @enum {string} */
+              detector:
+                'rspamd' | 'attachment' | 'url' | 'bec' | 'dlp' | 'sandbox' | 'policy' | 'none';
+              signals: number;
+            }[];
+            /**
+             * Format: date-time
+             * @description When the report was computed (served from the cache until it expires)
+             */
+            generatedAt: string;
+            /** @description Analyst review decisions (`false_positive_reviews`) */
+            reviews: {
+              /** @description Reviews decided in the window */
+              confirmedFalsePositive: number;
+              /** @description confirmed ÷ (confirmed + not a false positive) of the window’s reviews; null without one */
+              confirmedRate: number | null;
+              inconclusive: number;
+              notFalsePositive: number;
+              /** @description Signals of the window without a review */
+              pending: number;
+            };
+            /** @description One entry per source, in a fixed order; signals are not proof (see `reviews`) */
+            sources: {
+              /** @description BEC results flagged suspicious or malicious; policy quarantine entries created; warned plus continued clicks */
+              base: number;
+              /** @description signals ÷ base (4 decimals); null when the base is 0 */
+              rate: number | null;
+              /** @description False-positive signals: BEC results marked false positive (the first marking of a result counts once, however many analysts marked it); first releases (dispatched or delivered) of policy quarantine entries; clicks that continued past a warning */
+              signals: number;
+              /** @enum {string} */
+              source: 'bec_feedback' | 'quarantine_release' | 'url_warn_continue';
+            }[];
+            /** @description Most frequent reason codes of the confirmed false positives (≤ 10) */
+            topConfirmedReasonCodes: {
+              code: string;
+              count: number;
+            }[];
+            /** @enum {string} */
+            version: 'fp-report/1';
+            /** @description Signals and bases are counted by event time in the same window (a trend, not a cohort) */
+            window: {
+              /**
+               * Format: date-time
+               * @description Aligned inclusive start (UTC)
+               */
+              from: string;
+              /**
+               * Format: date-time
+               * @description Aligned exclusive end (UTC)
+               */
+              to: string;
             };
           };
         };

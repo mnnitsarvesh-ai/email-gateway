@@ -10,6 +10,7 @@
 // @covers get /api/v1/reports/traffic
 // @covers get /api/v1/reports/threats
 // @covers get /api/v1/reports/atp
+// @covers get /api/v1/reports/false-positives
 // @covers get /api/v1/reports/url-clicks
 // @covers get /api/v1/reports/delivery
 // @covers get /api/v1/reports/processing
@@ -53,6 +54,14 @@ const EXPECTED: Record<string, Expected> = {
     cursor: null,
   },
   'get /api/v1/reports/atp': {
+    permissions: ['report:read'],
+    mfa: false,
+    userOnly: false,
+    rateClass: 'expensive',
+    cursor: null,
+  },
+  // Step ATP-9 M5.
+  'get /api/v1/reports/false-positives': {
     permissions: ['report:read'],
     mfa: false,
     userOnly: false,

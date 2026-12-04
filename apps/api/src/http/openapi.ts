@@ -553,6 +553,20 @@ export const OPENAPI_TAGS: ReadonlyArray<{ name: string; description: string }> 
       '`email_threat` incident (subject type `campaign`).',
   },
   {
+    name: 'false-positives',
+    description:
+      'Step ATP-9 (docs/plan/steps/48-atp-monitoring-acceptance.md, contracts §49, ADR-0120): ' +
+      'false-positive signals of your organization — BEC false-positive feedback, first ' +
+      'releases of policy quarantine entries and clicks that continued past a URL warning — ' +
+      'computed on read (no copy) with their detector and reason codes, and the analyst’s ' +
+      'review decision (`confirmed_false_positive`, `not_false_positive`, `inconclusive`; one ' +
+      'per signal, audited). A signal is not proof; only a review confirms it. A review never ' +
+      'changes the message, the quarantine entry, BEC suppressions or the policy. ' +
+      '`false_positives:read` / `false_positives:review`; the per-source rates are ' +
+      '`GET /reports/false-positives` (`report:read`). Content-free: never an address, subject, ' +
+      'URL or file name.',
+  },
+  {
     name: 'provider-connections',
     description:
       'Step 8.2: Microsoft 365 and Google Workspace connections. The catalogue of read-only ' +

@@ -78,7 +78,10 @@
  * operations (`NEW_IN_ATP_8`, examples required, the ai-analysis manifest): the three analyses
  * `expensive`, grant and revoke `sensitive` without an Idempotency-Key
  * (`SENSITIVE_UNKEYED_ATP_8`: one active row per feature by a unique key, revoke a
- * compare-and-set on the status).
+ * compare-and-set on the status). Step ATP-9 (docs/plan/steps/48-atp-monitoring-acceptance.md M5)
+ * adds the 3 false-positive operations (`NEW_IN_ATP_9`, examples required, the false-positives
+ * manifest): the candidate list v1, the review upsert (idempotent by its unique key, no
+ * Idempotency-Key) and the `expensive` false-positive report.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -804,6 +807,17 @@ const NEW_IN_ATP_8 = [
  * Step ATP-8 A4: grant and revoke are `sensitive` without an Idempotency-Key (a second active
  * grant is `409` by the unique key; revoke is a compare-and-set on the status).
  */
+/**
+ * Step ATP-9 M5 (docs/plan/steps/48-atp-monitoring-acceptance.md): the false-positive report, the
+ * candidate list and the review decision (examples required, exactly the false-positives
+ * manifest).
+ */
+const NEW_IN_ATP_9 = [
+  'get /api/v1/reports/false-positives',
+  'get /api/v1/false-positives',
+  'put /api/v1/false-positives/:source/:sourceId/review',
+];
+
 const SENSITIVE_UNKEYED_ATP_8 = [
   'post /api/v1/ai-analysis/authorizations',
   'post /api/v1/ai-analysis/authorizations/:authorizationId/revoke',
@@ -942,6 +956,8 @@ const EXPENSIVE = [
   'post /api/v1/ai-analysis/messages/:messageId',
   'post /api/v1/ai-analysis/incidents/:incidentId',
   'post /api/v1/ai-analysis/campaigns/:campaignId',
+  // Step ATP-9 M5: the false-positive report (seven replica statements on a cache miss).
+  'get /api/v1/reports/false-positives',
 ];
 
 /**
@@ -1163,8 +1179,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // the 25 threat-intelligence operations of step ATP-1 (§6.2), plus the report PDF of step
     // AI-7b (§4.2), plus `GET /reports/atp` of step ATP-4 (A8), plus the 5 campaign reads of
     // step ATP-5 (C11), plus the 10 protected brand and trusted relationship routes of step
-    // ATP-7 (G11), plus the 7 AI-assisted analysis operations of step ATP-8 (A10).
-    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(537);
+    // ATP-7 (G11), plus the 7 AI-assisted analysis operations of step ATP-8 (A10), plus the 3
+    // false-positive operations of step ATP-9 (M5).
+    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(540);
     expect(
       facts
         .filter((f) => isInternal(f.key))
@@ -1287,6 +1304,7 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
       ...NEW_IN_ATP_4,
       ...NEW_IN_ATP_5,
       ...NEW_IN_ATP_8,
+      ...NEW_IN_ATP_9,
     ]) {
       const op = operation(key);
       if (!op) {
@@ -1420,6 +1438,10 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     expect(COVERAGE_BY_AREA['ai-analysis'].map((c) => c.route).sort()).toEqual(
       [...NEW_IN_ATP_8].sort(),
     );
+    // NEW_IN_ATP_9 is exactly the step ATP-9 false-positives manifest.
+    expect(COVERAGE_BY_AREA['false-positives'].map((c) => c.route).sort()).toEqual(
+      [...NEW_IN_ATP_9].sort(),
+    );
   });
 
   it('has one coverage entry per served route and none for a route that does not exist (§3.8)', () => {
@@ -1513,7 +1535,8 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
           NEW_IN_API_4.includes(key) ||
           NEW_IN_ATP_1.includes(key) ||
           NEW_IN_ATP_4.includes(key) ||
-          NEW_IN_ATP_5.includes(key)) &&
+          NEW_IN_ATP_5.includes(key) ||
+          NEW_IN_ATP_9.includes(key)) &&
         route.cursor === 'v0'
       )
         failures.push(`${key}: 6.1/6.2/7.1/7.2/7.3/8.1/8.4/8.2 list on v0`);
@@ -1533,8 +1556,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // (clawbacks, clawback targets, reports) and protection by mode of API-4 and the 3 of ATP-1
     // (sources, sync runs, tenant indicators) and the 3 of ATP-5 (campaigns, members,
     // indicators) are signed v1. Step ATP-7 adds 2 v0 lists to the BEC module (protected brands,
-    // trusted relationships; the module's lists share the unsigned v0 cursor).
-    expect(counts).toEqual({ v0: 35, v1: 56 });
+    // trusted relationships; the module's lists share the unsigned v0 cursor). Step ATP-9 adds
+    // the signed v1 false-positive candidate list.
+    expect(counts).toEqual({ v0: 35, v1: 57 });
   });
 
   it('every body and query schema of every route is strict at every object node (D1)', () => {

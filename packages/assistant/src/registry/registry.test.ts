@@ -1487,7 +1487,7 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     'ApiModeSettingsController_get_v1',
   ];
 
-  it('ATP-8 totals: 537 operations, 415 operation tools (415 enabled), 417 enabled tools (227 reads, 190 writes), 122 not applicable, MISSING 0', () => {
+  it('ATP-9 totals: 540 operations, 417 operation tools (417 enabled), 419 enabled tools (229 reads, 190 writes), 123 not applicable, MISSING 0', () => {
     const count = (pred: (t: OperationTool) => boolean) => OPERATION_TOOLS.filter(pred).length;
     const enabled = ALL_TOOLS.filter((t) => t.enabled);
     // 464 after API-2 plus the 19 operations of step API-3 (7 enabled reads, 11 new writes —
@@ -1504,14 +1504,16 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     // tools, 223 reads). Step ATP-7 (design note 46 G11) adds the 10 protected brand and trusted
     // relationship operations: 4 AI-1 reads and 6 confirmed writes of the own organization (415
     // operation tools, 227 reads, 190 writes). Step ATP-8 (design note 47 A12) adds the 7
-    // AI-assisted analysis operations, all not applicable by their tag (122).
-    expect(operations).toHaveLength(537);
-    expect(OPERATION_TOOLS).toHaveLength(415);
+    // AI-assisted analysis operations, all not applicable by their tag (122). Step ATP-9 (design
+    // note 48 M7) adds the false-positive list and report, enabled AI-1 reads (417 operation
+    // tools, 229 reads), and the review decision, not applicable as an analyst's judgement (123).
+    expect(operations).toHaveLength(540);
+    expect(OPERATION_TOOLS).toHaveLength(417);
     expect(NATIVE_TOOLS).toHaveLength(2);
-    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(122);
-    expect(count((t) => t.enabled)).toBe(415);
-    expect(enabled).toHaveLength(417);
-    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(227);
+    expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(123);
+    expect(count((t) => t.enabled)).toBe(417);
+    expect(enabled).toHaveLength(419);
+    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(229);
     expect(enabled.filter((t) => t.access === 'write')).toHaveLength(190);
     expect(count((t) => t.status === 'MISSING')).toBe(0);
     expect(count((t) => t.enabled && t.platformOnly)).toBe(13);
@@ -1526,8 +1528,25 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     expect(
       NOT_APPLICABLE_OPERATIONS.filter((o) => o.reason === NOT_APPLICABLE_REASONS.ceremony),
     ).toHaveLength(17);
+    expect(
+      NOT_APPLICABLE_OPERATIONS.filter(
+        (o) => o.reason === NOT_APPLICABLE_REASONS.analystJudgement,
+      ).map((o) => o.operationId),
+    ).toEqual(['FalsePositivesController_review_v1']);
+    for (const id of ['FalsePositivesController_list_v1', 'ReportsController_falsePositives_v1']) {
+      expect(
+        OPERATION_TOOLS.find((t) => t.operationId === id),
+        id,
+      ).toMatchObject({
+        enabled: true,
+        access: 'read',
+        risk: 'read',
+        phase: 'AI-1',
+        orgScope: 'own_organization',
+      });
+    }
     expect(Object.fromEntries(PROGRAM_PHASES.map((p) => [p, count((t) => t.phase === p)]))).toEqual(
-      { 'AI-1': 213, 'AI-2': 35, 'AI-3': 42, 'AI-R': 0, 'AI-4': 72, 'AI-5': 27, 'AI-6': 26 },
+      { 'AI-1': 215, 'AI-2': 35, 'AI-3': 42, 'AI-R': 0, 'AI-4': 72, 'AI-5': 27, 'AI-6': 26 },
     );
     expect(ASSISTANT_PROGRAM_PHASE).toBe('AI-6');
   });
@@ -2237,6 +2256,6 @@ describe('step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md D3, ADR-0111
       /\| `DeadLettersController_stats_v1` +\| `platform:operations` +\| platform-global +\| R +\|/,
     );
     expect(matrix).toMatch(/\| `AuthController_me_v1` +\| \(authenticated\) +\| own +\| R +\|/);
-    expect(matrix).toContain('- By org scope (enabled OpenAPI tools): own 402, platform-global 13');
+    expect(matrix).toContain('- By org scope (enabled OpenAPI tools): own 404, platform-global 13');
   });
 });

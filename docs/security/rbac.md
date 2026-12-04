@@ -100,6 +100,8 @@ The `permissions` table is seeded from `PERMISSIONS` in `packages/database/src/s
 | `threat_campaigns:read`        | View advanced threat protection campaigns (step ATP-5; category `threat_incidents`)                                                      |
 | `ai_analysis:use`              | Request AI-assisted analysis of messages, incidents and campaigns you can read (step ATP-8; category `assistant`)                        |
 | `ai_analysis:authorize`        | Authorize or revoke external AI processing per analysis feature; MFA (step ATP-8; category `assistant`)                                  |
+| `false_positives:read`         | View false-positive signals and reviews (step ATP-9; category `threat_incidents`)                                                        |
+| `false_positives:review`       | Record false-positive review decisions (step ATP-9; category `threat_incidents`)                                                         |
 
 Step 8.6 (ADR-0089) also re-scoped `archive:read` to "View archive configuration, retention policies, key versions and status (no records)" (it is in the read set) and exports `ARCHIVE_ACCESS_PERMISSIONS` = `archive:search`, `archive:retrieve`, `archive:export`, `archive:legal_hold`, `archive:manage`, `ediscovery:manage` (the permissions that open archived mail or govern it).
 
@@ -212,6 +214,8 @@ Generated from the seed catalog (`SYSTEM_ROLES`); if the catalog changes, regene
 | `threat_campaigns:read`        |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
 | `ai_analysis:use`              |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 | `ai_analysis:authorize`        |  ✓  |     |  ✓  |     |     |     |     |     |     |     |
+| `false_positives:read`         |  ✓  |  ✓  |  ✓  |     |  ✓  |     |  ✓  |     |     |     |
+| `false_positives:review`       |  ✓  |     |  ✓  |     |  ✓  |     |     |     |     |     |
 
 **Platform roles** are the roles that hold any `platform:*` permission: `super_admin` and `platform_admin` (`PLATFORM_ROLE_KEYS`). They can be assigned only to users of the platform organization (`kind = platform`); assigning one in a customer organization is `400`. Customer organizations never see platform roles in `GET /roles` or `GET /roles/{key}` (`404`). Domain Admin is organization-wide; per-domain scoping of roles is out of scope for now.
 
@@ -663,6 +667,17 @@ Design [47-atp-ai-assisted-analysis.md](../plan/steps/47-atp-ai-assisted-analysi
 | `ai_analysis:authorize` | `GET /ai-analysis/authorizations`; `POST /ai-analysis/authorizations` and `POST /ai-analysis/authorizations/{id}/revoke` (MFA session, rate class `sensitive`, never under a platform override: `403 assistant_own_organization_only`)                            | super_admin, organization_admin                   |
 
 The three analysis routes answer the deterministic template to anyone holding the target's read permission; the model is used only with `ai_analysis:use`, an active, unexpired authorization of the feature and the other gates of A3 (`fallbackReason` otherwise). Under a platform override the analyses answer the template (`platform_override`) and the authorization list is read-only.
+
+## False-positive review (step ATP-9)
+
+Design [48-atp-monitoring-acceptance.md](../plan/steps/48-atp-monitoring-acceptance.md) M5, M6; [ADR-0120](../architecture/adr/0120-false-positive-measurement-and-review.md). Two new tenant permissions (migration 55 `atp_false_positive_reviews`, category `threat_incidents`, MFA-free; NOT in `TENANT_READ_PERMISSIONS`; additive grants).
+
+| Permission               | Routes                                                                                                                                                                           | Holders (seed catalog)                                                                |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `false_positives:read`   | `GET /false-positives` (candidates computed on read, with the stored review)                                                                                                     | super_admin, platform_admin, organization_admin, security_analyst, compliance_auditor |
+| `false_positives:review` | `PUT /false-positives/{source}/{sourceId}/review` (writer; idempotent upsert, audited `false_positive.reviewed`; another organization's event is `404 false_positive_not_found`) | super_admin, organization_admin, security_analyst                                     |
+
+`GET /reports/false-positives` needs `report:read` like the other reports (counts and codes only). A review never changes the message, the quarantine entry, BEC suppressions or the policy. The review write is not an assistant tool (an analyst's judgement, recorded in the portal).
 
 ## Threat intelligence (step ATP-1)
 

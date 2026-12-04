@@ -11,7 +11,10 @@
  * organization_admin, security_analyst, compliance_auditor) and `threat_incidents:manage`
  * (super_admin, organization_admin, security_analyst); step ATP-5 `threat_campaigns:read` (every
  * holder of `threat_incidents:read`); step ATP-8 `ai_analysis:use` (super_admin, organization_admin,
- * security_analyst) and `ai_analysis:authorize` (super_admin, organization_admin).
+ * security_analyst) and `ai_analysis:authorize` (super_admin, organization_admin); step ATP-9
+ * `false_positives:read` (super_admin, platform_admin, organization_admin, security_analyst,
+ * compliance_auditor) and `false_positives:review` (super_admin, organization_admin,
+ * security_analyst).
  */
 export const SYSTEM_ROLE_KEYS = [
   'super_admin',
@@ -116,6 +119,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'threat_campaigns:read',
     'ai_analysis:use',
     'ai_analysis:authorize',
+    'false_positives:read',
+    'false_positives:review',
   ],
   platform_admin: [
     'organization:read',
@@ -146,6 +151,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'remediation:read',
     'threat_incidents:read',
     'threat_campaigns:read',
+    'false_positives:read',
   ],
   organization_admin: [
     'organization:read',
@@ -218,6 +224,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'threat_campaigns:read',
     'ai_analysis:use',
     'ai_analysis:authorize',
+    'false_positives:read',
+    'false_positives:review',
   ],
   domain_admin: [
     'organization:read',
@@ -285,6 +293,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'threat_incidents:manage',
     'threat_campaigns:read',
     'ai_analysis:use',
+    'false_positives:read',
+    'false_positives:review',
   ],
   quarantine_reviewer: [
     'organization:read',
@@ -330,6 +340,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<SystemRoleKey, readonly string[]>
     'remediation:read',
     'threat_incidents:read',
     'threat_campaigns:read',
+    'false_positives:read',
   ],
   read_only_user: [
     'organization:read',

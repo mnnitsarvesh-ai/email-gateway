@@ -37,6 +37,7 @@ import { EdiscoveryModule } from './modules/ediscovery/ediscovery.module';
 import { JournalingModule } from './modules/journaling/journaling.module';
 import { IncidentsModule } from './modules/incidents/incidents.module';
 import { CampaignsModule } from './modules/campaigns/campaigns.module';
+import { FalsePositivesModule } from './modules/false-positives/false-positives.module';
 import { LoginAuditModule } from './modules/login-audit/login-audit.module';
 import { MessagesModule } from './modules/messages/messages.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
@@ -150,6 +151,8 @@ export class AppModule {
         AtoModule,
         // Step ATP-5: tenant threat campaigns (cross-email correlation reads).
         CampaignsModule,
+        // Step ATP-9: false-positive signals and review decisions (service only; WP2 routes).
+        FalsePositivesModule,
         // Step 8.2: Microsoft 365 and Google Workspace connections (wizard, grants, mail flow,
         // validation, health, setup guides; the api never calls a provider).
         ProviderConnectionsModule,

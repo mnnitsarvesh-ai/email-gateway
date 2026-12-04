@@ -1,0 +1,119 @@
+# Redis and MySQL server alerts (step ATP-9 M2; docs/plan/steps/48-atp-monitoring-acceptance.md).
+# Series of the exporters of the Compose observability profile (scrape jobs redis, mysql and
+# mysql-replica in prometheus.yml), names as the pinned versions emit them (verified against
+# oliver006/redis_exporter v1.97.0 and prom/mysqld-exporter v0.21.0 on the local stack):
+#   redis_up, redis_memory_used_bytes, redis_memory_max_bytes (0 = no maxmemory),
+#   redis_rejected_connections_total, redis_evicted_keys_total;
+#   mysql_up, mysql_global_status_threads_connected, mysql_global_variables_max_connections,
+#   mysql_global_status_slow_queries, and on the replica mysql_slave_status_seconds_behind_source,
+#   mysql_slave_status_replica_io_running, mysql_slave_status_replica_sql_running (labels
+#   channel_name, connection_name, master_host, master_uuid).
+# Dashboards, Alertmanager routing and the Kubernetes/managed-service equivalents are step 10.3.
+# Thresholds are starting values. Every alert links its section of
+# docs/runbooks/atp-monitoring.md ("Datastores").
+# Validate with `promtool check rules` and `promtool test rules tests/datastores.rules.test.yml`.
+groups:
+  - name: datastores
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Redis unreachable from exporter {{ $labels.instance }}'
+          description: >-
+            The Redis exporter has not been able to reach Redis for 2 minutes. Rate limits, report
+            caches, campaign windows, sessions and the threat-intelligence cache depend on it.
+          runbook_url: docs/runbooks/atp-monitoring.md#redisdown
+      - alert: RedisMemoryHigh
+        # Only when maxmemory is set (redis_memory_max_bytes > 0).
+        expr: >-
+          redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Redis memory above 90 % of maxmemory on {{ $labels.instance }}'
+          description: >-
+            Redis has used more than 90 % of its maxmemory for 10 minutes. With the noeviction
+            policy writes start failing at 100 %; with an eviction policy keys are evicted.
+          runbook_url: docs/runbooks/atp-monitoring.md#redismemoryhigh
+      - alert: RedisRejectedConnections
+        expr: increase(redis_rejected_connections_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Redis rejected connections on {{ $labels.instance }}'
+          description: >-
+            Redis refused client connections in the last 10 minutes (maxclients reached). Service
+            pools are leaking or too large.
+          runbook_url: docs/runbooks/atp-monitoring.md#redisrejectedconnections
+      - alert: RedisEvictionsHigh
+        expr: increase(redis_evicted_keys_total[10m]) > 100
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Redis evicting keys on {{ $labels.instance }}'
+          description: >-
+            Redis evicted more than 100 keys in the last 10 minutes. Caches lose entries and
+            windowed counters (rate limits, campaign windows) may be reset early.
+          runbook_url: docs/runbooks/atp-monitoring.md#redisevictionshigh
+      - alert: MysqlDown
+        expr: mysql_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'MySQL unreachable from exporter job {{ $labels.job }}'
+          description: >-
+            The mysqld exporter of job {{ $labels.job }} has not been able to query its server for 2
+            minutes (server down, network, or the gateway_exporter account missing).
+          runbook_url: docs/runbooks/atp-monitoring.md#mysqldown
+      - alert: MysqlReplicationLagHigh
+        expr: max by (job, instance) (mysql_slave_status_seconds_behind_source) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'MySQL replica more than 30 s behind ({{ $labels.instance }})'
+          description: >-
+            The replica has been more than 30 seconds behind the primary for 5 minutes. Reports,
+            lists and candidate reads (replica) show stale data; writes are unaffected.
+          runbook_url: docs/runbooks/atp-monitoring.md#mysqlreplicationlaghigh
+      - alert: MysqlReplicationStopped
+        expr: >-
+          min by (job, instance) (mysql_slave_status_replica_io_running) == 0
+          or min by (job, instance) (mysql_slave_status_replica_sql_running) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'MySQL replication stopped on {{ $labels.instance }}'
+          description: >-
+            The replica's I/O or SQL thread has not been running for 2 minutes. Replica reads fall
+            further and further behind until replication is repaired.
+          runbook_url: docs/runbooks/atp-monitoring.md#mysqlreplicationstopped
+      - alert: MysqlConnectionsHigh
+        expr: >-
+          mysql_global_status_threads_connected / mysql_global_variables_max_connections > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'MySQL connections above 80 % of max_connections ({{ $labels.job }})'
+          description: >-
+            More than 80 % of max_connections have been in use for 10 minutes. New service
+            connections will be refused at the limit.
+          runbook_url: docs/runbooks/atp-monitoring.md#mysqlconnectionshigh
+      - alert: MysqlSlowQueriesHigh
+        expr: rate(mysql_global_status_slow_queries[10m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than one slow query per second ({{ $labels.job }})'
+          description: >-
+            The server has logged more than one slow query (long_query_time) per second for 10
+            minutes. Look for a missing index, a plan change or a report without its bounds.
+          runbook_url: docs/runbooks/atp-monitoring.md#mysqlslowquerieshigh

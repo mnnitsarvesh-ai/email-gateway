@@ -31,6 +31,13 @@
 #              UPDATE, DELETE on threat_intel_sources. Nothing else (no messages, no outbox).
 #              Optional: skipped with a notice while MYSQL_INTEL_USER / MYSQL_INTEL_PASSWORD are
 #              unset or empty (an .env from before ATP-1). Missing tables as for click.
+#   exporter   the Prometheus mysqld-exporter (step ATP-9 M2; observability profile, scraping the
+#              primary and the replica): PROCESS, REPLICATION CLIENT ON *.* and SELECT ON
+#              performance_schema.* only; nothing on the gateway schema (any schema-level grant
+#              there is revoked). Server status, variables, replication and performance_schema
+#              digests; never row data. Optional: skipped with a notice while
+#              MYSQL_EXPORTER_USER / MYSQL_EXPORTER_PASSWORD are unset or empty (an .env from
+#              before ATP-9). The account replicates to the replica with the other accounts.
 #
 # Existing passwords are not changed (IF NOT EXISTS). After regenerating .env, see
 # docs/runbooks/local-stack.md.
@@ -45,6 +52,9 @@ set -euo pipefail
 # Optional (step ATP-1): the intel-worker account.
 MYSQL_INTEL_USER="${MYSQL_INTEL_USER:-}"
 MYSQL_INTEL_PASSWORD="${MYSQL_INTEL_PASSWORD:-}"
+# Optional (step ATP-9): the mysqld-exporter account.
+MYSQL_EXPORTER_USER="${MYSQL_EXPORTER_USER:-}"
+MYSQL_EXPORTER_PASSWORD="${MYSQL_EXPORTER_PASSWORD:-}"
 
 # Schema names in GRANT ... ON `db`.* treat `_` and `%` as wildcards; escape `_` so the
 # throwaway-schema grants match exactly one schema each.
@@ -175,4 +185,21 @@ REVOKE IF EXISTS ALL PRIVILEGES ON \`${MYSQL_DATABASE}\`.* FROM '${MYSQL_INTEL_U
 
   # As above: the statements (which contain the password) go to the client on stdin.
   MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot <<<"${intel_sql}"
+fi
+
+# Step ATP-9 (M2): the Prometheus mysqld-exporter. Server-level monitoring privileges only
+# (status, variables, processlist, replica status, performance_schema); never the gateway schema.
+# Optional so that mysql-grants never fails on an .env from before ATP-9.
+if [[ -z "${MYSQL_EXPORTER_USER}" || -z "${MYSQL_EXPORTER_PASSWORD}" ]]; then
+  echo "01-users.sh: notice: MYSQL_EXPORTER_USER / MYSQL_EXPORTER_PASSWORD not set; mysqld-exporter account skipped (append the step ATP-9 keys from .env.example)" >&2
+else
+  exporter_sql="CREATE USER IF NOT EXISTS '${MYSQL_EXPORTER_USER}'@'%' IDENTIFIED BY '${MYSQL_EXPORTER_PASSWORD}' WITH MAX_USER_CONNECTIONS 3;
+GRANT PROCESS, REPLICATION CLIENT ON *.* TO '${MYSQL_EXPORTER_USER}'@'%';
+GRANT SELECT ON performance_schema.* TO '${MYSQL_EXPORTER_USER}'@'%';
+-- Never a privilege on the gateway schema (removes one granted by hand, if any).
+REVOKE IF EXISTS ALL PRIVILEGES ON \`${MYSQL_DATABASE}\`.* FROM '${MYSQL_EXPORTER_USER}'@'%';
+FLUSH PRIVILEGES;"
+
+  # As above: the statements (which contain the password) go to the client on stdin.
+  MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot <<<"${exporter_sql}"
 fi

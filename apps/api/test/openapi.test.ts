@@ -243,7 +243,9 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // trusted relationship routes = 530.
     // Step ATP-8 A10 (docs/plan/steps/47-atp-ai-assisted-analysis.md): + 7 AI-assisted analysis
     // operations = 537.
-    expect(count).toBe(537);
+    // Step ATP-9 M5 (docs/plan/steps/48-atp-monitoring-acceptance.md): + the false-positive
+    // report, candidate list and review = 540.
+    expect(count).toBe(540);
   });
 
   it('gives every /api/v1 operation a tag', () => {

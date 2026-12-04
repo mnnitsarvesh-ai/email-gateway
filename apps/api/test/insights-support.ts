@@ -243,7 +243,11 @@ function delegate<T extends Record<string, (...args: never[]) => Promise<unknown
 /** The stubbed api with the WP3 doubles; `env` overrides config (e.g. a low expensive limit). */
 export async function createInsightApp(
   env: Record<string, string> = {},
-  options: { discovery?: boolean } = {},
+  options: {
+    discovery?: boolean;
+    /** Further provider overrides (e.g. the false-positive repositories, step ATP-9). */
+    override?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
+  } = {},
 ): Promise<InsightApp> {
   const audit = new RecordingAudit();
   const auditLogs = new InMemoryAuditLogs();
@@ -275,6 +279,14 @@ export async function createInsightApp(
     atpOpenedIncidents: () => Promise.resolve(0),
     atpActiveCampaigns: () => Promise.resolve([]),
     atpDetectedCampaigns: () => Promise.resolve(0),
+    // Step ATP-9 M3.
+    fpBecSignals: () => Promise.resolve({ signals: 0, reviewed: 0 }),
+    fpBecBase: () => Promise.resolve(0),
+    fpReleaseSignals: () => Promise.resolve([]),
+    fpReleaseBase: () => Promise.resolve(0),
+    fpClicks: () => Promise.resolve({ warned: 0, continued: { signals: 0, reviewed: 0 } }),
+    fpReviews: () => Promise.resolve([]),
+    fpTopConfirmedCodes: () => Promise.resolve([]),
   } as InsightDoubles['reports'];
   const billing = {
     plan: () =>
@@ -303,8 +315,8 @@ export async function createInsightApp(
   };
   const app = await createStubbedApiApp(env, {
     ...(options.discovery && { discovery: true }),
-    override: (builder: TestingModuleBuilder) =>
-      builder
+    override: (builder: TestingModuleBuilder) => {
+      const base = builder
         .overrideProvider(AuditService)
         .useValue(audit.double)
         .overrideProvider(AuditLogsRepository)
@@ -318,7 +330,9 @@ export async function createInsightApp(
         .overrideProvider(BillingRepository)
         .useValue(delegate(doubles.billing))
         .overrideProvider(ThreatIntelligenceRepository)
-        .useValue(delegate(doubles.threatIntel)),
+        .useValue(delegate(doubles.threatIntel));
+      return options.override ? options.override(base) : base;
+    },
   });
   holder.organizations = new InMemoryOrganizations(app.principals.ids.org);
   return Object.assign(app, { doubles });

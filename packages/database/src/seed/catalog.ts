@@ -418,6 +418,23 @@ export const PERMISSIONS = Object.freeze([
     description: 'Authorize or revoke external AI processing per analysis feature; MFA',
     category: 'assistant',
   },
+  // Step ATP-9 (docs/plan/steps/48-atp-monitoring-acceptance.md M4, M6, §3): false-positive
+  // signals (computed on read from BEC feedback, policy-quarantine releases and URL warn-continue
+  // clicks) and the analyst's review decisions. organization_admin and super_admin hold both
+  // through TENANT_PERMISSIONS / ALL_PERMISSIONS; security_analyst both explicitly;
+  // compliance_auditor and platform_admin false_positives:read explicitly. NOT in
+  // TENANT_READ_PERMISSIONS. The migration `atp_false_positive_reviews` writes the same rows
+  // (category `threat_incidents`, explicit).
+  {
+    key: 'false_positives:read',
+    description: 'View false-positive signals and reviews (step ATP-9)',
+    category: 'threat_incidents',
+  },
+  {
+    key: 'false_positives:review',
+    description: 'Record false-positive review decisions (step ATP-9)',
+    category: 'threat_incidents',
+  },
 ] as const satisfies readonly PermissionDef[]);
 
 /** Every permission key of the catalog. */
@@ -560,6 +577,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'threat_incidents:read',
       // Step ATP-5 (C11): ATP campaigns (as threat_incidents:read).
       'threat_campaigns:read',
+      // Step ATP-9 (M6): false-positive signals and reviews, read only.
+      'false_positives:read',
     ],
   },
   {
@@ -660,6 +679,9 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'threat_campaigns:read',
       // Step ATP-8 (A11): AI-assisted analysis (not its authorization).
       'ai_analysis:use',
+      // Step ATP-9 (M6): false-positive signals and their review decisions.
+      'false_positives:read',
+      'false_positives:review',
     ],
   },
   {
@@ -706,6 +728,8 @@ export const SYSTEM_ROLES: readonly RoleDef[] = Object.freeze([
       'threat_incidents:read',
       // Step ATP-5 (C11): ATP campaigns (as threat_incidents:read).
       'threat_campaigns:read',
+      // Step ATP-9 (M6): false-positive signals and reviews, read only.
+      'false_positives:read',
     ],
   },
   {

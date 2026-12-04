@@ -19,6 +19,11 @@ import {
   type DeliveryReportQuery,
   DeliveryReportQuerySchema,
   DeliveryReportSchema,
+  FALSE_POSITIVES_REPORT_EXAMPLE,
+  type FalsePositivesReport,
+  type FalsePositivesReportQuery,
+  FalsePositivesReportQuerySchema,
+  FalsePositivesReportSchema,
   PROCESSING_REPORT_EXAMPLE,
   type ProcessingReport,
   type ProcessingReportQuery,
@@ -136,6 +141,36 @@ export class ReportsController {
     @Query(new ZodValidationPipe(AtpReportQuerySchema)) query: AtpReportQuery,
   ): Promise<AtpReport> {
     return this.reports.atp(scope, query);
+  }
+
+  @Get('false-positives')
+  @RequirePermissions(REPORT_READ)
+  @RateClass('expensive')
+  @ApiOperation({
+    summary: 'False-positive report',
+    description:
+      'Step ATP-9 (`fp-report/1`): false-positive **signals** per source with their base and ' +
+      'rate (`null` when the base is 0) — `bec_feedback` (BEC false-positive feedback ÷ BEC ' +
+      'results flagged suspicious or malicious), `quarantine_release` (first dispatched or ' +
+      'delivered releases of policy quarantine entries ÷ policy entries created) and ' +
+      '`url_warn_continue` (clicks that continued past a warning ÷ warned plus continued ' +
+      'clicks) — counted by event time in the same window (a trend, not a cohort); signals by ' +
+      'detector; the analysts’ review decisions of the window (`confirmedRate` = confirmed ÷ ' +
+      '(confirmed + not a false positive)), the window’s signals still pending and the top 10 ' +
+      'confirmed reason codes. A signal is not proof: only a review confirms it. Same window as ' +
+      'the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to ' +
+      'whole hours). Counts and codes only: never a subject, address, URL or file name. ' +
+      COMMON,
+  })
+  @ApiQueryFrom(FalsePositivesReportQuerySchema)
+  @ApiOkExample(FalsePositivesReportSchema, FALSE_POSITIVES_REPORT_EXAMPLE)
+  @ApiReadErrors({ extra503: [REPORT_TIMEOUT] })
+  falsePositives(
+    @CurrentScope() scope: TenantScope,
+    @Query(new ZodValidationPipe(FalsePositivesReportQuerySchema))
+    query: FalsePositivesReportQuery,
+  ): Promise<FalsePositivesReport> {
+    return this.reports.falsePositives(scope, query);
   }
 
   @Get('url-clicks')

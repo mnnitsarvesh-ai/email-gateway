@@ -6,8 +6,8 @@ global:
 # scanning.rules.yml; step 4.3 U18: click-service.rules.yml, url-scanning.rules.yml; step 4.6 X20:
 # sandbox-controller.rules.yml; step 5.2 P24: policy-engine.rules.yml; step 6.1 D16:
 # api.rules.yml; step AI-6 D8: assistant.rules.yml; step API-1 D11.5: api-mode.rules.yml; step AI-7b:
-# report-renderer.rules.yml). Alertmanager routing is
-# step 10.3; until then the alerts are visible on the Prometheus /alerts page.
+# report-renderer.rules.yml; step ATP-9 M1/M2: atp.rules.yml, datastores.rules.yml). Alertmanager
+# routing is step 10.3; until then the alerts are visible on the Prometheus /alerts page.
 rule_files:
   - rules/*.rules.yml
 
@@ -182,6 +182,22 @@ scrape_configs:
     static_configs:
       - targets: ['sandbox-controller:3092']
         labels: { environment: local }
+  # Redis and MySQL server exporters (step ATP-9 M2; profile observability): redis_* of the
+  # Redis exporter (oliver006/redis_exporter, REDIS_PASSWORD from the environment) and mysql_* of
+  # one mysqld-exporter per server (account gateway_exporter: PROCESS, REPLICATION CLIENT,
+  # performance_schema only). Alerts: rules/datastores.rules.yml. Dashboards are step 10.3.
+  - job_name: redis
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['redis-exporter:9121']
+  - job_name: mysql
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['mysqld-exporter:9104']
+  - job_name: mysql-replica
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['mysqld-exporter-replica:9104']
   - job_name: prometheus
     static_configs:
       - targets: ['localhost:9090']

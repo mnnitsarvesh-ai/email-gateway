@@ -111,6 +111,13 @@ export const NAV_GATES: ReadonlyArray<NavGate> = [
     href: '/campaigns',
     gate: ['CampaignsController_list_v1'],
   },
+  // Step ATP-9 M8: false-positive signals and their review, after Campaigns.
+  {
+    gatewayOnly: true,
+    label: 'False positives',
+    href: '/false-positives',
+    gate: ['FalsePositivesController_list_v1'],
+  },
   {
     gatewayOnly: true,
     label: 'Policy management',

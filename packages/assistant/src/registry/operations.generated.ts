@@ -3,7 +3,7 @@
 // (or the API and its OpenAPI snapshot), then run the command again.
 import type { NotApplicableOperation, OperationTool } from './types';
 
-export const REGISTRY_VERSION = 'e8b429e022e777de';
+export const REGISTRY_VERSION = '1c06bf3e9e7a688f';
 
 export const OPERATION_TOOLS: readonly OperationTool[] = [
   {
@@ -13895,6 +13895,93 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     testedBy: 'apps/api/integration/assistant-tools.test.ts',
   },
   {
+    name: 'false_positives_list',
+    operationId: 'FalsePositivesController_list_v1',
+    method: 'GET',
+    pathTemplate: '/api/v1/false-positives',
+    module: 'false-positives',
+    summary: 'List false-positive candidates',
+    description:
+      'False-positive candidates of your organization: signals that a detection was probably wrong (BEC false-positive feedback, the first release of a policy quarantine entry, a click that continued past a URL warning), newest first, with the detector, up to 16 reason codes and the analyst review decisio…',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from: {
+          description:
+            'Inclusive start (ISO 8601); default `to` minus 7 days; the window is ≤ 90 days',
+          type: 'string',
+          format: 'date-time',
+          pattern:
+            '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+        },
+        to: {
+          description: 'Exclusive end (ISO 8601); default now',
+          type: 'string',
+          format: 'date-time',
+          pattern:
+            '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+        },
+        source: {
+          description: 'Only signals of this source',
+          type: 'string',
+          enum: ['bec_feedback', 'quarantine_release', 'url_warn_continue'],
+        },
+        review: {
+          default: 'pending',
+          description: '`pending` (no review yet, default), `reviewed` or `all`',
+          type: 'string',
+          enum: ['pending', 'reviewed', 'all'],
+        },
+        detector: {
+          description:
+            'Only signals of this detector: `bec`, `url`, or the released entry’s primary engine',
+          type: 'string',
+          enum: ['rspamd', 'attachment', 'url', 'bec', 'dlp', 'sandbox', 'policy', 'none'],
+        },
+        cursor: {
+          description: '`nextCursor` of the previous page',
+          type: 'string',
+          minLength: 1,
+          maxLength: 512,
+        },
+        limit: {
+          default: 50,
+          description: 'Candidates per page (≤ 100)',
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+        },
+      },
+      additionalProperties: false,
+    },
+    pathParams: [],
+    queryParams: ['from', 'to', 'source', 'review', 'detector', 'cursor', 'limit'],
+    hasBody: false,
+    requirement: { mode: 'all', permissions: ['false_positives:read'] },
+    platformOnly: false,
+    orgScope: 'own_organization',
+    idempotency: null,
+    rateClass: null,
+    cursor: 'v1',
+    access: 'read',
+    risk: 'read',
+    confirm: 'none',
+    phase: 'AI-1',
+    enabled: true,
+    status: 'IMPLEMENTED',
+    portalRoute: '/false-positives',
+    portalPages: ['/false-positives'],
+    display: {
+      columns: ['occurredAt', 'source', 'detector', 'reasonCodes', 'review'],
+      resourceType: 'false_positive',
+    },
+    untrustedFields: ['data[].review.note', 'data[].review.reviewedBy.name'],
+    bind: {},
+    redactParams: [],
+    limitations: null,
+    testedBy: 'apps/api/integration/assistant-tools.test.ts',
+  },
+  {
     name: 'incidents_list',
     operationId: 'IncidentsController_list_v1',
     method: 'GET',
@@ -21815,6 +21902,59 @@ export const OPERATION_TOOLS: readonly OperationTool[] = [
     testedBy: 'apps/api/integration/assistant-tools.test.ts',
   },
   {
+    name: 'reports_false_positives',
+    operationId: 'ReportsController_falsePositives_v1',
+    method: 'GET',
+    pathTemplate: '/api/v1/reports/false-positives',
+    module: 'reports',
+    summary: 'False-positive report',
+    description:
+      'The false-positive report of your organization (`fp-report/1`): per source (BEC feedback, policy quarantine releases, URL warn-continue clicks) the signals, the base and the rate (null on a zero base), signals by detector, the analyst review decisions with the confirmed rate, and the top confirmed…',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from: {
+          description: 'Inclusive start (ISO 8601); floored to the bucket boundary (UTC)',
+          type: 'string',
+          format: 'date-time',
+          pattern:
+            '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+        },
+        to: {
+          description: 'Exclusive end (ISO 8601), default now; ceiled to the bucket boundary',
+          type: 'string',
+          format: 'date-time',
+          pattern:
+            '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+        },
+      },
+      additionalProperties: false,
+    },
+    pathParams: [],
+    queryParams: ['from', 'to'],
+    hasBody: false,
+    requirement: { mode: 'all', permissions: ['report:read'] },
+    platformOnly: false,
+    orgScope: 'own_organization',
+    idempotency: null,
+    rateClass: 'expensive',
+    cursor: null,
+    access: 'read',
+    risk: 'read',
+    confirm: 'none',
+    phase: 'AI-1',
+    enabled: true,
+    status: 'IMPLEMENTED',
+    portalRoute: '/reports',
+    portalPages: ['/false-positives'],
+    display: { resourceType: 'report' },
+    untrustedFields: [],
+    bind: {},
+    redactParams: [],
+    limitations: null,
+    testedBy: 'apps/api/integration/assistant-tools.test.ts',
+  },
+  {
     name: 'reports_processing',
     operationId: 'ReportsController_processing_v1',
     method: 'GET',
@@ -27166,6 +27306,20 @@ export const NOT_APPLICABLE_OPERATIONS: readonly NotApplicableOperation[] = [
     reason: 'critical: portal only by policy (chat links to the page)',
     portalRoute: '/legal-holds/{holdId}',
     portalPages: ['/ediscovery, /legal-holds'],
+  },
+  {
+    operationId: 'FalsePositivesController_review_v1',
+    method: 'PUT',
+    pathTemplate: '/api/v1/false-positives/{source}/{sourceId}/review',
+    module: 'false-positives',
+    summary: 'Record a false-positive review decision',
+    requirement: { mode: 'all', permissions: ['false_positives:review'] },
+    access: 'write',
+    risk: null,
+    reason:
+      "an analyst's judgement recorded by a person in the portal (a false-positive review decision is never made through chat)",
+    portalRoute: '/false-positives',
+    portalPages: ['/false-positives'],
   },
   {
     operationId: 'IntakeSourcesController_create_v1',

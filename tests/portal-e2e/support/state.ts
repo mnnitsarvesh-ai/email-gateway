@@ -206,6 +206,13 @@ export interface E2eState {
   campaigns: {
     alpha: { campaignId: string; incidentId: string; memberIds: string[]; url: string };
   };
+  /**
+   * Step ATP-9: alpha's two continued URL clicks (false-positive signals of `url_warn_continue`,
+   * seed/false-positives.ts), newest first.
+   */
+  falsePositives: {
+    alpha: { clickIds: string[] };
+  };
   /** Step AI-1: the assistant tenant delta (seed/assistant.ts). */
   assistant: {
     delta: {

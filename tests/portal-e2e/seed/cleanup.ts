@@ -92,6 +92,8 @@ const ORDER = [
   'ai_chat_settings',
   // Step 8.4: account takeover and security incident rows (seed/ato.ts ATO_TABLES order).
   ...ATO_TABLES,
+  // Step ATP-9: false-positive review decisions (organizations RESTRICT, users SET NULL).
+  'false_positive_reviews',
   // Step ATP-5: tenant campaigns (seed/campaigns.ts); indicators and events before their
   // campaign (FK), members and fingerprints are partitioned rows without foreign keys.
   'campaign_indicators',

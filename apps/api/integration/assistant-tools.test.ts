@@ -346,10 +346,12 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
     // own-account reads, − the 4 cross-organization reads) + 184 writes (− the 10
     // cross-organization writes); step ATP-4/ATP-5 add 6 own-organization reads (223); step
     // ATP-7 (design note 46 G11): 417 = 227 reads (+ the 4 protected brand and trusted
-    // relationship reads) + 190 writes (+ their 6 confirmed writes).
-    expect(ENABLED_READS).toHaveLength(227);
+    // relationship reads) + 190 writes (+ their 6 confirmed writes); step ATP-9 (design note
+    // 48 M7): 419 = 229 reads (+ `false_positives_list` and `reports_false_positives`) + 190
+    // writes (the review write is not_applicable).
+    expect(ENABLED_READS).toHaveLength(229);
     expect(ENABLED_WRITES).toHaveLength(190);
-    expect(ENABLED_TOOLS).toHaveLength(417);
+    expect(ENABLED_TOOLS).toHaveLength(419);
     expect(ENABLED_TOOLS.filter((t) => t.native).map((t) => [t.name, t.access])).toEqual([
       ['report_generate', 'read'],
       ['report_send_email', 'write'],

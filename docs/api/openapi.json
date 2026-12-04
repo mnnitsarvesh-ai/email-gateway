@@ -112319,6 +112319,394 @@
         "x-eg-rate-class": "expensive"
       }
     },
+    "/api/v1/reports/false-positives": {
+      "get": {
+        "description": "Step ATP-9 (`fp-report/1`): false-positive **signals** per source with their base and rate (`null` when the base is 0) — `bec_feedback` (BEC false-positive feedback ÷ BEC results flagged suspicious or malicious), `quarantine_release` (first dispatched or delivered releases of policy quarantine entries ÷ policy entries created) and `url_warn_continue` (clicks that continued past a warning ÷ warned plus continued clicks) — counted by event time in the same window (a trend, not a cohort); signals by detector; the analysts’ review decisions of the window (`confirmedRate` = confirmed ÷ (confirmed + not a false positive)), the window’s signals still pending and the top 10 confirmed reason codes. A signal is not proof: only a review confirms it. Same window as the threat report (default the last 7 days, at most `REPORTS_MAX_RANGE_DAYS`, aligned to whole hours). Counts and codes only: never a subject, address, URL or file name. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.",
+        "operationId": "ReportsController_falsePositives_v1",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "Inclusive start (ISO 8601); floored to the bucket boundary (UTC)",
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "Exclusive end (ISO 8601), default now; ceiled to the bucket boundary",
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": { "type": "string", "enum": ["fp-report/1"] },
+                    "window": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "description": "Aligned inclusive start (UTC)"
+                        },
+                        "to": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "description": "Aligned exclusive end (UTC)"
+                        }
+                      },
+                      "required": ["from", "to"],
+                      "additionalProperties": false,
+                      "description": "Signals and bases are counted by event time in the same window (a trend, not a cohort)"
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "description": "When the report was computed (served from the cache until it expires)"
+                    },
+                    "sources": {
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": ["bec_feedback", "quarantine_release", "url_warn_continue"]
+                          },
+                          "signals": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "False-positive signals: BEC results marked false positive (the first marking of a result counts once, however many analysts marked it); first releases (dispatched or delivered) of policy quarantine entries; clicks that continued past a warning"
+                          },
+                          "base": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "BEC results flagged suspicious or malicious; policy quarantine entries created; warned plus continued clicks"
+                          },
+                          "rate": {
+                            "nullable": true,
+                            "description": "signals ÷ base (4 decimals); null when the base is 0",
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        },
+                        "required": ["source", "signals", "base", "rate"],
+                        "additionalProperties": false
+                      },
+                      "description": "One entry per source, in a fixed order; signals are not proof (see `reviews`)"
+                    },
+                    "byDetector": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "detector": {
+                            "type": "string",
+                            "enum": [
+                              "rspamd",
+                              "attachment",
+                              "url",
+                              "bec",
+                              "dlp",
+                              "sandbox",
+                              "policy",
+                              "none"
+                            ]
+                          },
+                          "signals": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["detector", "signals"],
+                        "additionalProperties": false
+                      },
+                      "description": "Signals by detector (`bec`, `url`, or the released entry’s primary engine), most first; detectors without signals are omitted"
+                    },
+                    "reviews": {
+                      "type": "object",
+                      "properties": {
+                        "confirmedFalsePositive": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Reviews decided in the window"
+                        },
+                        "notFalsePositive": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "inconclusive": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Signals of the window without a review"
+                        },
+                        "confirmedRate": {
+                          "nullable": true,
+                          "description": "confirmed ÷ (confirmed + not a false positive) of the window’s reviews; null without one",
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "confirmedFalsePositive",
+                        "notFalsePositive",
+                        "inconclusive",
+                        "pending",
+                        "confirmedRate"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Analyst review decisions (`false_positive_reviews`)"
+                    },
+                    "topConfirmedReasonCodes": {
+                      "maxItems": 10,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": { "type": "string" },
+                          "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+                        },
+                        "required": ["code", "count"],
+                        "additionalProperties": false
+                      },
+                      "description": "Most frequent reason codes of the confirmed false positives (≤ 10)"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "window",
+                    "generatedAt",
+                    "sources",
+                    "byDetector",
+                    "reviews",
+                    "topConfirmedReasonCodes"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "version": "fp-report/1",
+                    "window": {
+                      "from": "2026-11-27T09:00:00.000Z",
+                      "to": "2026-12-04T10:00:00.000Z"
+                    },
+                    "generatedAt": "2026-12-04T09:30:00.000Z",
+                    "sources": [
+                      { "source": "bec_feedback", "signals": 3, "base": 41, "rate": 0.0732 },
+                      {
+                        "source": "quarantine_release",
+                        "signals": 12,
+                        "base": 310,
+                        "rate": 0.0387
+                      },
+                      { "source": "url_warn_continue", "signals": 9, "base": 22, "rate": 0.4091 }
+                    ],
+                    "byDetector": [
+                      { "detector": "url", "signals": 14 },
+                      { "detector": "bec", "signals": 5 },
+                      { "detector": "rspamd", "signals": 4 },
+                      { "detector": "attachment", "signals": 1 }
+                    ],
+                    "reviews": {
+                      "confirmedFalsePositive": 6,
+                      "notFalsePositive": 4,
+                      "inconclusive": 1,
+                      "pending": 13,
+                      "confirmedRate": 0.6
+                    },
+                    "topConfirmedReasonCodes": [
+                      { "code": "url.credential_form", "count": 4 },
+                      { "code": "bec.auth.dmarc_fail", "count": 2 }
+                    ]
+                  }
+                },
+                "example": {
+                  "version": "fp-report/1",
+                  "window": {
+                    "from": "2026-11-27T09:00:00.000Z",
+                    "to": "2026-12-04T10:00:00.000Z"
+                  },
+                  "generatedAt": "2026-12-04T09:30:00.000Z",
+                  "sources": [
+                    { "source": "bec_feedback", "signals": 3, "base": 41, "rate": 0.0732 },
+                    { "source": "quarantine_release", "signals": 12, "base": 310, "rate": 0.0387 },
+                    { "source": "url_warn_continue", "signals": 9, "base": 22, "rate": 0.4091 }
+                  ],
+                  "byDetector": [
+                    { "detector": "url", "signals": 14 },
+                    { "detector": "bec", "signals": 5 },
+                    { "detector": "rspamd", "signals": 4 },
+                    { "detector": "attachment", "signals": 1 }
+                  ],
+                  "reviews": {
+                    "confirmedFalsePositive": 6,
+                    "notFalsePositive": 4,
+                    "inconclusive": 1,
+                    "pending": 13,
+                    "confirmedRate": 0.6
+                  },
+                  "topConfirmedReasonCodes": [
+                    { "code": "url.credential_form", "count": 4 },
+                    { "code": "bec.auth.dmarc_fail", "count": 2 }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Invalid query: unknown parameter, wrong type or range (`message` lists `\"<path>: <issue>\"`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials (unauthorized)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Not allowed (forbidden, mfa_required, mfa_enrollment_required, user_required)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable or the replica returned an inconsistent read (retry), or: report_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["service_unavailable", "inconsistent_read", "report_timeout"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "False-positive report",
+        "tags": ["reports"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["report:read"] },
+        "x-eg-rate-class": "expensive"
+      }
+    },
     "/api/v1/reports/url-clicks": {
       "get": {
         "description": "Clicks on rewritten URLs (the click-service’s decisions: allowed, warned, blocked, continued, expired, not_found) per bucket, with totals. Same window rules as the traffic report. Computed on the read replica from recorded rows (no estimates) for the caller’s organization, over a bounded UTC window aligned to bucket boundaries (`from` floored, `to` ceiled); every bucket is listed, empty ones with zeros. Results are cached per organization and normalized window for `REPORTS_CACHE_TTL_SECONDS` (`generatedAt` shows when). Class `expensive` of the API rate limiter. A query interrupted by `REPORTS_QUERY_TIMEOUT_MS` is `503 report_timeout`: narrow the range.",
@@ -184663,6 +185051,815 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["threat_campaigns:read"] }
       }
     },
+    "/api/v1/false-positives": {
+      "get": {
+        "description": "Signals that a detection was probably wrong, computed on read from the read replica (no copy): the first false-positive feedback of a BEC result (`bec_feedback`; a later marking of the same result by another analyst is not a second signal), the first dispatched or delivered release of a policy quarantine entry (`quarantine_release`) and clicks that continued past a URL warning (`url_warn_continue`), newest first (`occurredAt` desc, then source and source id), each with its detector, the message (public id and receive time), up to 16 reason codes, source details and the stored review decision (`null` while pending). Filters `source`, `detector` and `review` (`pending` by default). Window default the last 7 days, at most 90 days (`400 validation_failed`). Pages follow the v1 list contract (`{ data, nextCursor }`); the signed cursor is bound to the filters, your organization and the first page’s window. Requires `false_positives:read`. Your organization’s signals only (tenant from the authenticated session or API key, never from a header). Content-free: public ids, enums, reason codes and times, never an address, subject, URL or file name.",
+        "operationId": "FalsePositivesController_list_v1",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "description": "Inclusive start (ISO 8601); default `to` minus 7 days; the window is at most 90 days",
+            "schema": {
+              "description": "Inclusive start (ISO 8601); default `to` minus 7 days; the window is ≤ 90 days",
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "description": "Exclusive end (ISO 8601); default now",
+            "schema": {
+              "description": "Exclusive end (ISO 8601); default now",
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            }
+          },
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "description": "`bec_feedback`, `quarantine_release` or `url_warn_continue`",
+            "schema": {
+              "description": "Only signals of this source",
+              "type": "string",
+              "enum": ["bec_feedback", "quarantine_release", "url_warn_continue"]
+            }
+          },
+          {
+            "name": "review",
+            "required": false,
+            "in": "query",
+            "description": "`pending` (no review yet, default), `reviewed` or `all`",
+            "schema": {
+              "default": "pending",
+              "description": "`pending` (no review yet, default), `reviewed` or `all`",
+              "type": "string",
+              "enum": ["pending", "reviewed", "all"]
+            }
+          },
+          {
+            "name": "detector",
+            "required": false,
+            "in": "query",
+            "description": "`bec`, `url`, or the released quarantine entry’s primary engine",
+            "schema": {
+              "description": "Only signals of this detector: `bec`, `url`, or the released entry’s primary engine",
+              "type": "string",
+              "enum": ["rspamd", "attachment", "url", "bec", "dlp", "sandbox", "policy", "none"]
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "`nextCursor` of the previous page",
+            "schema": {
+              "description": "`nextCursor` of the previous page",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Page size, 1-100 (default 50)",
+            "schema": {
+              "default": 50,
+              "description": "Candidates per page (≤ 100)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of candidates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string", "description": "`<source>:<sourceId>`" },
+                          "source": {
+                            "type": "string",
+                            "enum": ["bec_feedback", "quarantine_release", "url_warn_continue"]
+                          },
+                          "sourceId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "BEC feedback id, the released quarantine entry id, or the click id (`clickId`), by source"
+                          },
+                          "occurredAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "When the signal happened: feedback recorded, release requested, or warning continued"
+                          },
+                          "detector": {
+                            "type": "string",
+                            "enum": [
+                              "rspamd",
+                              "attachment",
+                              "url",
+                              "bec",
+                              "dlp",
+                              "sandbox",
+                              "policy",
+                              "none"
+                            ]
+                          },
+                          "message": {
+                            "nullable": true,
+                            "description": "The message of the signal; null when it is no longer registered",
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                                "description": "Message public id (as the Email Explorer and campaigns use it)"
+                              },
+                              "receivedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              }
+                            },
+                            "required": ["id", "receivedAt"],
+                            "additionalProperties": false
+                          },
+                          "reasonCodes": {
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Detection reason codes (≤ 16): the disputed BEC codes (else the result’s), the entry’s codes, or the click’s URL codes"
+                          },
+                          "detail": {
+                            "type": "object",
+                            "properties": {
+                              "releaseMode": {
+                                "type": "string",
+                                "enum": ["operator", "self", "approved"]
+                              },
+                              "releaseStatus": {
+                                "type": "string",
+                                "enum": ["dispatched", "delivered"]
+                              },
+                              "clickVerdict": { "nullable": true, "type": "string" },
+                              "becReasonCodes": {
+                                "maxItems": 16,
+                                "type": "array",
+                                "items": { "type": "string" }
+                              }
+                            },
+                            "additionalProperties": false,
+                            "description": "Source details (codes and enums only)"
+                          },
+                          "review": {
+                            "nullable": true,
+                            "description": "The stored decision; null while pending",
+                            "type": "object",
+                            "properties": {
+                              "verdict": {
+                                "type": "string",
+                                "enum": [
+                                  "confirmed_false_positive",
+                                  "not_false_positive",
+                                  "inconclusive"
+                                ]
+                              },
+                              "note": { "nullable": true, "type": "string" },
+                              "reviewedBy": {
+                                "nullable": true,
+                                "description": "The reviewing user; null for an API key or a deleted user",
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": { "type": "string" }
+                                },
+                                "required": ["id", "name"],
+                                "additionalProperties": false
+                              },
+                              "reviewedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              }
+                            },
+                            "required": ["verdict", "note", "reviewedBy", "reviewedAt"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "source",
+                          "sourceId",
+                          "occurredAt",
+                          "detector",
+                          "message",
+                          "reasonCodes",
+                          "detail",
+                          "review"
+                        ],
+                        "additionalProperties": false,
+                        "description": "false-positive-candidate/1"
+                      }
+                    },
+                    "nextCursor": { "nullable": true, "type": "string" }
+                  },
+                  "required": ["data", "nextCursor"],
+                  "additionalProperties": false,
+                  "example": {
+                    "data": [
+                      {
+                        "id": "quarantine_release:01937a6e-4c2a-7b1e-9f00-5d1c2b3a4e5f",
+                        "source": "quarantine_release",
+                        "sourceId": "01937a6e-4c2a-7b1e-9f00-5d1c2b3a4e5f",
+                        "occurredAt": "2026-12-03T14:05:12.000Z",
+                        "detector": "url",
+                        "message": {
+                          "id": "01937a6d-0f11-7c3d-8a2b-112233445566",
+                          "receivedAt": "2026-12-03T13:58:40.120Z"
+                        },
+                        "reasonCodes": ["url.dnsbl_phishing", "url.credential_form"],
+                        "detail": { "releaseMode": "operator", "releaseStatus": "delivered" },
+                        "review": {
+                          "verdict": "confirmed_false_positive",
+                          "note": "Vendor portal; allow-listed after review",
+                          "reviewedBy": {
+                            "id": "01937a00-aaaa-7bbb-8ccc-0123456789ab",
+                            "name": "Dana Analyst"
+                          },
+                          "reviewedAt": "2026-12-03T15:20:00.000Z"
+                        }
+                      }
+                    ],
+                    "nextCursor": null
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`validation_failed`: unknown parameter or operator, wrong type, too many values, range too long; `message` lists `\"<path>: <issue>\"`) or the cursor is invalid, expired or belongs to other filters, another sort or another caller (`cursor_invalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed", "cursor_invalid"] },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The replica returned a row that does not echo the query (`inconsistent_read`, retry) or a dependency is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["inconsistent_read", "service_unavailable"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "List false-positive candidates",
+        "tags": ["false-positives"],
+        "x-eg-cursor": "v1",
+        "x-eg-permissions": { "mode": "all", "permissions": ["false_positives:read"] }
+      }
+    },
+    "/api/v1/false-positives/{source}/{sourceId}/review": {
+      "put": {
+        "description": "Stores your decision on one signal: `verdict` `confirmed_false_positive`, `not_false_positive` or `inconclusive`, and an optional `note` (at most 500 characters; never put addresses or message content in it). One decision per signal: the same body again changes nothing (no new audit row), a different verdict or note replaces it. The decision keeps a content-free snapshot (detector, reason codes) so the report does not depend on source rows that expire. A review never changes the message, the quarantine entry, BEC suppressions or the policy: tune in those tools. Audited `false_positive.reviewed` (before and after verdict; the note’s length only) and counted in `fp_reviews_total`. A source event of another organization, an unknown one, a malformed id or an event that is not a signal (a click with another decision, a release of a non-policy entry, a false-negative feedback) answers `404 false_positive_not_found`. Returns the candidate with its review. Requires `false_positives:review`. Your organization’s signals only (tenant from the authenticated session or API key, never from a header). Content-free: public ids, enums, reason codes and times, never an address, subject, URL or file name.",
+        "operationId": "FalsePositivesController_review_v1",
+        "parameters": [
+          {
+            "name": "source",
+            "required": true,
+            "in": "path",
+            "description": "Signal source",
+            "schema": {
+              "enum": ["bec_feedback", "quarantine_release", "url_warn_continue"],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sourceId",
+            "required": true,
+            "in": "path",
+            "description": "Source event public id (UUID): the BEC feedback id, the released quarantine entry id or the click id",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verdict": {
+                    "type": "string",
+                    "enum": ["confirmed_false_positive", "not_false_positive", "inconclusive"],
+                    "description": "`confirmed_false_positive`, `not_false_positive` or `inconclusive`"
+                  },
+                  "note": {
+                    "description": "Optional analyst note (≤ 500 characters; never put addresses or content here)",
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": ["verdict"],
+                "additionalProperties": false
+              },
+              "examples": {
+                "confirmed": {
+                  "value": {
+                    "verdict": "confirmed_false_positive",
+                    "note": "Vendor portal; allow-listed"
+                  }
+                },
+                "notFalsePositive": { "value": { "verdict": "not_false_positive" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The candidate with the stored review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string", "description": "`<source>:<sourceId>`" },
+                    "source": {
+                      "type": "string",
+                      "enum": ["bec_feedback", "quarantine_release", "url_warn_continue"]
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                      "description": "BEC feedback id, the released quarantine entry id, or the click id (`clickId`), by source"
+                    },
+                    "occurredAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "When the signal happened: feedback recorded, release requested, or warning continued"
+                    },
+                    "detector": {
+                      "type": "string",
+                      "enum": [
+                        "rspamd",
+                        "attachment",
+                        "url",
+                        "bec",
+                        "dlp",
+                        "sandbox",
+                        "policy",
+                        "none"
+                      ]
+                    },
+                    "message": {
+                      "nullable": true,
+                      "description": "The message of the signal; null when it is no longer registered",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "description": "Message public id (as the Email Explorer and campaigns use it)"
+                        },
+                        "receivedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      },
+                      "required": ["id", "receivedAt"],
+                      "additionalProperties": false
+                    },
+                    "reasonCodes": {
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "description": "Detection reason codes (≤ 16): the disputed BEC codes (else the result’s), the entry’s codes, or the click’s URL codes"
+                    },
+                    "detail": {
+                      "type": "object",
+                      "properties": {
+                        "releaseMode": {
+                          "type": "string",
+                          "enum": ["operator", "self", "approved"]
+                        },
+                        "releaseStatus": { "type": "string", "enum": ["dispatched", "delivered"] },
+                        "clickVerdict": { "nullable": true, "type": "string" },
+                        "becReasonCodes": {
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": { "type": "string" }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "description": "Source details (codes and enums only)"
+                    },
+                    "review": {
+                      "nullable": true,
+                      "description": "The stored decision; null while pending",
+                      "type": "object",
+                      "properties": {
+                        "verdict": {
+                          "type": "string",
+                          "enum": ["confirmed_false_positive", "not_false_positive", "inconclusive"]
+                        },
+                        "note": { "nullable": true, "type": "string" },
+                        "reviewedBy": {
+                          "nullable": true,
+                          "description": "The reviewing user; null for an API key or a deleted user",
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "name": { "type": "string" }
+                          },
+                          "required": ["id", "name"],
+                          "additionalProperties": false
+                        },
+                        "reviewedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      },
+                      "required": ["verdict", "note", "reviewedBy", "reviewedAt"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "source",
+                    "sourceId",
+                    "occurredAt",
+                    "detector",
+                    "message",
+                    "reasonCodes",
+                    "detail",
+                    "review"
+                  ],
+                  "additionalProperties": false,
+                  "description": "false-positive-candidate/1",
+                  "example": {
+                    "id": "quarantine_release:01937a6e-4c2a-7b1e-9f00-5d1c2b3a4e5f",
+                    "source": "quarantine_release",
+                    "sourceId": "01937a6e-4c2a-7b1e-9f00-5d1c2b3a4e5f",
+                    "occurredAt": "2026-12-03T14:05:12.000Z",
+                    "detector": "url",
+                    "message": {
+                      "id": "01937a6d-0f11-7c3d-8a2b-112233445566",
+                      "receivedAt": "2026-12-03T13:58:40.120Z"
+                    },
+                    "reasonCodes": ["url.dnsbl_phishing", "url.credential_form"],
+                    "detail": { "releaseMode": "operator", "releaseStatus": "delivered" },
+                    "review": {
+                      "verdict": "confirmed_false_positive",
+                      "note": "Vendor portal; allow-listed after review",
+                      "reviewedBy": {
+                        "id": "01937a00-aaaa-7bbb-8ccc-0123456789ab",
+                        "name": "Dana Analyst"
+                      },
+                      "reviewedAt": "2026-12-03T15:20:00.000Z"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "The body is invalid (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [400] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["validation_failed"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Unknown signal, one of another organization, or an event that is not a false-positive signal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["false_positive_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable (service_unavailable or a specific code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "api-key": [] }, { "access-token": [] }],
+        "summary": "Record a false-positive review decision",
+        "tags": ["false-positives"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["false_positives:review"] }
+      }
+    },
     "/api/v1/provider-integrations/catalog": {
       "get": {
         "description": "The providers, their read-only permission profiles (key, version, permissions, the authentication methods and which of them this deployment offers: platform methods need the operator’s app or service account), the attestation codes of each provider’s guide, the probe domain, the gateway values used by the setup guides and the active provider egress range set per provider. Never a secret.",
@@ -236769,6 +237966,10 @@
       "description": "Step ATP-5: threat campaigns of your organization — related inbound messages (shared email template, flagged URL, URL domain or attachment) that the gateway correlates per organization (never across organizations): list, detail with indicator counts and the severity rule inputs, member messages (Email Explorer summary, also `message:read`), indicators and the timeline. `threat_campaigns:read`. The Email Explorer filter `campaign` lists the members too; a campaign of severity medium or above opens an `email_threat` incident (subject type `campaign`)."
     },
     {
+      "name": "false-positives",
+      "description": "Step ATP-9 (docs/plan/steps/48-atp-monitoring-acceptance.md, contracts §49, ADR-0120): false-positive signals of your organization — BEC false-positive feedback, first releases of policy quarantine entries and clicks that continued past a URL warning — computed on read (no copy) with their detector and reason codes, and the analyst’s review decision (`confirmed_false_positive`, `not_false_positive`, `inconclusive`; one per signal, audited). A signal is not proof; only a review confirms it. A review never changes the message, the quarantine entry, BEC suppressions or the policy. `false_positives:read` / `false_positives:review`; the per-source rates are `GET /reports/false-positives` (`report:read`). Content-free: never an address, subject, URL or file name."
+    },
+    {
       "name": "provider-connections",
       "description": "Step 8.2: Microsoft 365 and Google Workspace connections. The catalogue of read-only permission profiles, connections with grants (Microsoft admin consent with a single-use state, Google domain-wide delegation, or encrypted customer credentials that are never returned), linked TXT-verified domains, the server-computed setup wizard, preview → impact token → apply for every gateway-side mail-flow change (inbound destinations, the provider relay connector, outbound activation, proof policy, suspension, disconnection), attestations of customer-side steps, validation runs with single-use probe addresses, health, and customer-specific setup guides (JSON or Markdown). The gateway never writes to a customer tenant and the api never calls Microsoft or Google (provider traffic runs in the integration-worker). Not offered: automatic configuration of Exchange Online or Gmail, customer certificate credentials, automatic outbound suspension on health."
     },
@@ -236932,6 +238133,7 @@
         "ato",
         "incidents",
         "campaigns",
+        "false-positives",
         "provider-connections",
         "assistant",
         "ai-analysis",

@@ -663,3 +663,104 @@ export const ATP_REPORT_EXAMPLE: AtpReport = {
     detectedInWindow: 4,
   },
 };
+
+// ------------------------------------------ step ATP-9 M3: GET /reports/false-positives
+
+/** Version of the false-positive signal definitions (M3). */
+export const FP_REPORT_VERSION = 'fp-report/1';
+/** The signal sources of `fp-report/1`, in report order. */
+export const FP_REPORT_SOURCES = [
+  'bec_feedback',
+  'quarantine_release',
+  'url_warn_continue',
+] as const;
+
+export const FalsePositivesReportQuerySchema = z.strictObject(range);
+export type FalsePositivesReportQuery = z.output<typeof FalsePositivesReportQuerySchema>;
+
+const fpRate = z
+  .number()
+  .nonnegative()
+  .nullable()
+  .describe('signals ÷ base (4 decimals); null when the base is 0');
+
+export const FalsePositivesReportSchema = z.object({
+  version: z.literal(FP_REPORT_VERSION),
+  window: z
+    .object({
+      from: z.iso.datetime().describe('Aligned inclusive start (UTC)'),
+      to: z.iso.datetime().describe('Aligned exclusive end (UTC)'),
+    })
+    .describe(
+      'Signals and bases are counted by event time in the same window (a trend, not a cohort)',
+    ),
+  generatedAt: windowFields.generatedAt,
+  sources: z
+    .array(
+      z.object({
+        source: z.enum(FP_REPORT_SOURCES),
+        signals: nonNegative.describe(
+          'False-positive signals: BEC results marked false positive (the first marking of a ' +
+            'result counts once, however many analysts marked it); first releases (dispatched or ' +
+            'delivered) of policy quarantine entries; clicks that continued past a warning',
+        ),
+        base: nonNegative.describe(
+          'BEC results flagged suspicious or malicious; policy quarantine entries created; ' +
+            'warned plus continued clicks',
+        ),
+        rate: fpRate,
+      }),
+    )
+    .length(FP_REPORT_SOURCES.length)
+    .describe('One entry per source, in a fixed order; signals are not proof (see `reviews`)'),
+  byDetector: z
+    .array(z.object({ detector: z.enum(QUARANTINE_PRIMARY_ENGINES), signals: nonNegative }))
+    .describe(
+      'Signals by detector (`bec`, `url`, or the released entry’s primary engine), most first; ' +
+        'detectors without signals are omitted',
+    ),
+  reviews: z
+    .object({
+      confirmedFalsePositive: nonNegative.describe('Reviews decided in the window'),
+      notFalsePositive: nonNegative,
+      inconclusive: nonNegative,
+      pending: nonNegative.describe('Signals of the window without a review'),
+      confirmedRate: fpRate.describe(
+        'confirmed ÷ (confirmed + not a false positive) of the window’s reviews; null without one',
+      ),
+    })
+    .describe('Analyst review decisions (`false_positive_reviews`)'),
+  topConfirmedReasonCodes: z
+    .array(z.object({ code: z.string(), count: nonNegative }))
+    .max(10)
+    .describe('Most frequent reason codes of the confirmed false positives (≤ 10)'),
+});
+export type FalsePositivesReport = z.output<typeof FalsePositivesReportSchema>;
+
+export const FALSE_POSITIVES_REPORT_EXAMPLE: FalsePositivesReport = {
+  version: 'fp-report/1',
+  window: { from: '2026-11-27T09:00:00.000Z', to: '2026-12-04T10:00:00.000Z' },
+  generatedAt: '2026-12-04T09:30:00.000Z',
+  sources: [
+    { source: 'bec_feedback', signals: 3, base: 41, rate: 0.0732 },
+    { source: 'quarantine_release', signals: 12, base: 310, rate: 0.0387 },
+    { source: 'url_warn_continue', signals: 9, base: 22, rate: 0.4091 },
+  ],
+  byDetector: [
+    { detector: 'url', signals: 14 },
+    { detector: 'bec', signals: 5 },
+    { detector: 'rspamd', signals: 4 },
+    { detector: 'attachment', signals: 1 },
+  ],
+  reviews: {
+    confirmedFalsePositive: 6,
+    notFalsePositive: 4,
+    inconclusive: 1,
+    pending: 13,
+    confirmedRate: 0.6,
+  },
+  topConfirmedReasonCodes: [
+    { code: 'url.credential_form', count: 4 },
+    { code: 'bec.auth.dmarc_fail', count: 2 },
+  ],
+};

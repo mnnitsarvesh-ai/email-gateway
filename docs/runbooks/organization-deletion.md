@@ -196,6 +196,12 @@ The future job (a scheduled worker, one instance at a time under a lock) must ap
      WHERE organization_id = ? OR scope_key = CONCAT('org:', ?);
    ```
 
+   **False-positive reviews (step ATP-9, [§3](../plan/steps/48-atp-monitoring-acceptance.md#3-data-model-migration-55-timestamp_atp_false_positive_reviews), ADR-0120).** `FalsePositiveTenantDataRepository.purgeOrganization(systemScope(org))` (api `tenant-data`) deletes the organization's `false_positive_reviews` rows (FK `organizations` RESTRICT) in batches of 500 (`DELETE … ORDER BY id LIMIT`); idempotent. The candidates are computed from the source tables, which have their own purge steps above.
+
+   ```sql
+   SELECT COUNT(*) FROM false_positive_reviews WHERE organization_id = ?;
+   ```
+
    **Campaign correlation (step ATP-5, [§3](../plan/steps/45-atp-campaign-correlation.md), ADR-0117).** `message_fingerprints` and `campaign_members` are message-graph tables (partitioned by `received_at`, no foreign keys, no tenant purge repository): they are removed with their monthly partitions (6 months, core), like `email_messages`. `threat_campaigns` references `organizations` (`RESTRICT`), so the organization's campaigns must be deleted before the organization row (`DELETE FROM threat_campaigns WHERE organization_id = ? ORDER BY id LIMIT 500`, repeated until 0; `campaign_indicators` and `threat_campaign_events` go with them by `ON DELETE CASCADE`); delete or close the organization's `email_threat` incidents with subject type `campaign` in the incident purge first. No message content is stored (hashes, registrable domains, CIDRs, counts; URL display values repeat `message_urls.url`). The organization's Redis keys `cmp:{<organizationId>}:*` (windows, campaign map, lock) expire within `CAMPAIGN_WINDOW_HOURS` / `CAMPAIGN_ACTIVE_DAYS` and may be deleted with `SCAN`/`DEL` on that pattern. No organization-deletion executor calls this yet (as for the other areas). Verify with:
 
    ```sql

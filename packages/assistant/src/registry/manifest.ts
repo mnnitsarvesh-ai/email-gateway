@@ -463,7 +463,18 @@ export const NOT_APPLICABLE_REASONS = {
   // Step ATP-8 A12 (docs/plan/steps/47-atp-ai-assisted-analysis.md; ADR-0119).
   aiAnalysis:
     'AI-assisted analysis calls the model itself and its authorizations are MFA compliance records (portal only; the assistant never calls the model through itself or authorizes AI)',
+  // Step ATP-9 M7 (docs/plan/steps/48-atp-monitoring-acceptance.md; ADR-0120).
+  analystJudgement:
+    "an analyst's judgement recorded by a person in the portal (a false-positive review decision is never made through chat)",
 } as const;
+
+/**
+ * Step ATP-9 M7: writes that record a person's own judgement (the false-positive review): portal
+ * only, `NOT_APPLICABLE_REASONS.analystJudgement`. The reads of the same module are tools.
+ */
+export const ANALYST_JUDGEMENT_WRITES: ReadonlySet<string> = new Set([
+  'FalsePositivesController_review_v1',
+]);
 
 /**
  * Step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md §1.2, D3; ADR-0111): the operations
@@ -813,6 +824,8 @@ function notApplicableReason(facts: OperationFacts): string | null {
     return NOT_APPLICABLE_REASONS.apiModePortalOnly;
   if (PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES.has(facts.operationId))
     return NOT_APPLICABLE_REASONS.platformThreatIntelPortalOnly;
+  if (ANALYST_JUDGEMENT_WRITES.has(facts.operationId))
+    return NOT_APPLICABLE_REASONS.analystJudgement;
   const { method, path } = facts;
   if (path.startsWith('/platform/overrides')) return NOT_APPLICABLE_REASONS.identity;
   if (facts.returnsSecret) return NOT_APPLICABLE_REASONS.secret;
@@ -905,6 +918,8 @@ export const FEATURE_PAGES: Readonly<Record<string, string>> = {
   domains: '/domains',
   ediscovery: '/ediscovery, /legal-holds',
   incidents: '/incidents',
+  // Step ATP-9 M8.
+  'false-positives': '/false-positives',
   integrations: '/integrations',
   journaling: '/settings (Journaling)',
   'api-mode': '/api-mode (Mailbox protection)',
@@ -1018,6 +1033,8 @@ export const CONTROLLER_HINTS: Readonly<
     portalRoute: '/ediscovery/{caseId}/searches/{searchId}',
     resourceType: 'ediscovery_search',
   },
+  // Step ATP-9 M7: false-positive signals and their review decisions.
+  FalsePositivesController: { portalRoute: '/false-positives', resourceType: 'false_positive' },
   IncidentsController: { portalRoute: '/incidents/{incidentId}', resourceType: 'incident' },
   IntakeSourcesController: {
     portalRoute: '/settings/journaling/intake/{sourceId}',
@@ -1334,6 +1351,19 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
     ],
   },
   IncidentsController_timeline_v1: { untrustedFields: ['data[].details', 'data[].note'] },
+
+  // --- false positives (step ATP-9 M7): content-free signals; the note and reviewer name are
+  // tenant-authored free text ---
+  FalsePositivesController_list_v1: {
+    description:
+      'False-positive candidates of your organization: signals that a detection was probably wrong (BEC false-positive feedback, the first release of a policy quarantine entry, a click that continued past a URL warning), newest first, with the detector, up to 16 reason codes and the analyst review decision (null while pending). Filters `source`, `detector` and `review` (`pending` by default, `reviewed`, `all`); window default 7 days, at most 90. A signal is not proof; only a review confirms it. Reviewing is done by a person in the portal.',
+    display: columns('occurredAt', 'source', 'detector', 'reasonCodes', 'review'),
+    untrustedFields: ['data[].review.note', 'data[].review.reviewedBy.name'],
+  },
+  ReportsController_falsePositives_v1: {
+    description:
+      'The false-positive report of your organization (`fp-report/1`): per source (BEC feedback, policy quarantine releases, URL warn-continue clicks) the signals, the base and the rate (null on a zero base), signals by detector, the analyst review decisions with the confirmed rate, and the top confirmed reason codes, over a whole-hour window (default the last 7 days). Counts and codes only.',
+  },
   AtoAccountsController_list_v1: {
     display: columns('address', 'displayName', 'riskLevel', 'riskScore', 'status'),
     untrustedFields: ['data[].address', 'data[].displayName'],

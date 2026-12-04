@@ -1,0 +1,303 @@
+# Advanced threat protection alerts and false-positive recording rules (step ATP-9 M1, M3;
+# docs/plan/steps/48-atp-monitoring-acceptance.md). Thresholds are starting values: tune them
+# per deployment from the baselines (docs/performance/atp-baselines.md). Series, all with bounded
+# labels and never a tenant:
+#   email-worker (job email-worker): scan_qr_images_total{status}, scan_qr_decode_duration_seconds,
+#     qr_decoder_pool_children{state}, qr_decoder_kills_total{reason} (url/qr/qr-metrics.ts);
+#     scan_attachment_files_total{verdict,cache}, scan_attachment_static_partial_total{reason}
+#     (attachment/attachment-metrics.ts); scan_url_depth_pool_kills_total{pool,reason}
+#     (url/depth/depth-metrics.ts); scan_bec_results_total{verdict,deterministic_verdict},
+#     scan_bec_sender_intel_total{status}, bec_sender_domain_age_total{result} (bec/bec-metrics.ts).
+#   policy-engine (job policy-engine): campaign_events_total{result},
+#     campaign_correlation_duration_seconds, campaign_redis_after_commit_errors_total,
+#     campaign_retention_total{result} (metrics/campaign-metrics.ts);
+#     policy_escalations_total{result}, policy_atp_incident_retention_total{result}
+#     (metrics/policy-metrics.ts); quarantine_entries_created_total{origin,kind,reason,direction},
+#     quarantine_releases_total{result,mode} (metrics/quarantine-metrics.ts).
+#   api (job api): api_http_requests_total{method,route,status_class},
+#     ai_analysis_requests_total{feature,generated_by,outcome} (outcome `ok`, a FALLBACK_REASONS
+#     value of packages/assistant/src/analysis/types.ts, `rate_limited` or `busy`),
+#     bec_feedback_total{kind}, fp_reviews_total{source,verdict}.
+#   click-service (job click-service): click_requests_total{decision}.
+# The threat-intelligence alerts stay in intel-worker.rules.yml (not repeated here). Every alert
+# links its section of docs/runbooks/atp-monitoring.md.
+# Validate with `promtool check rules` and `promtool test rules tests/atp.rules.test.yml`.
+groups:
+  - name: atp-false-positive-ratios
+    # Platform-wide false-positive signal ratios over 7 days (M3; definition `fp-report/1`). The
+    # per-tenant numbers are GET /api/v1/reports/false-positives (exact); these are trends.
+    interval: 5m
+    rules:
+      - record: atp:bec_false_positive_ratio:7d
+        # BEC false-positive feedback / BEC results flagged suspicious or malicious.
+        expr: >-
+          sum(increase(bec_feedback_total{kind="false_positive"}[7d]))
+          / sum(increase(scan_bec_results_total{verdict=~"suspicious|malicious"}[7d]))
+      - record: atp:policy_release_ratio:7d
+        # Approximation: the release counter has no origin label, so releases of manual and
+        # adopted entries count too (the per-tenant report counts policy entries only).
+        expr: >-
+          sum(increase(quarantine_releases_total{result="dispatched"}[7d]))
+          / sum(increase(quarantine_entries_created_total{origin="policy"}[7d]))
+      - record: atp:url_warn_continue_ratio:7d
+        expr: >-
+          sum(increase(click_requests_total{decision="continued"}[7d]))
+          / sum(increase(click_requests_total{decision=~"warned|continued"}[7d]))
+      - record: atp:fp_confirmed_ratio:7d
+        # Confirmed / decided (confirmed + not a false positive) review decisions; inconclusive
+        # decisions are left out.
+        expr: >-
+          sum(increase(fp_reviews_total{verdict="confirmed_false_positive"}[7d]))
+          / sum(increase(fp_reviews_total{verdict=~"confirmed_false_positive|not_false_positive"}[7d]))
+
+  - name: atp
+    rules:
+      - alert: AtpQrDecoderKills
+        # A child is killed on its CPU, memory or wall limit, or crashes, while decoding one image.
+        expr: sum(increase(qr_decoder_kills_total[15m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: QR decoder children are being killed
+          description: >-
+            More than 5 QR decoder children were killed or lost (cpu, memory, wall or crash) in
+            the last 15 minutes. Images in flight are recorded as errors (the message keeps its
+            other URL findings); a burst usually means crafted images or limits set too low.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpqrdecoderkills
+      - alert: AtpQrDecodeLatencyHigh
+        expr: >-
+          histogram_quantile(0.95, sum by (le) (rate(scan_qr_decode_duration_seconds_bucket[15m]))) > 2
+          and sum(rate(scan_qr_decode_duration_seconds_count[15m])) >= 0.05
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: QR decoding p95 above 2 seconds
+          description: >-
+            The 95th percentile of one image's round trip through the QR decoder pool has been
+            above 2 seconds for 15 minutes (with at least 0.05 images per second). Scan rounds
+            with images take longer and may reach the url engine budget.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpqrdecodelatencyhigh
+      - alert: AtpQrDecoderUnavailable
+        # The pool gauge shows no idle or busy child on a worker that still receives images.
+        expr: >-
+          (sum by (instance) (qr_decoder_pool_children{state=~"idle|busy"}) == 0)
+          and on (instance)
+          (sum by (instance) (increase(scan_qr_images_total{status!~"skipped|duplicate"}[10m])) > 0)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'QR decoder pool of {{ $labels.instance }} has no live child'
+          description: >-
+            The QR decoder pool of an email-worker has had no idle or busy child for 10 minutes
+            while images keep arriving. QR codes are not decoded (images end as errors or limits),
+            so QR phishing is only seen through the other engines.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpqrdecoderunavailable
+      - alert: AtpStaticAnalysisPartialHigh
+        expr: >-
+          sum(increase(scan_attachment_static_partial_total[30m]))
+          / sum(increase(scan_attachment_files_total[30m])) > 0.2
+          and sum(increase(scan_attachment_files_total[30m])) >= 20
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 20 % of attachments get a partial static analysis
+          description: >-
+            More than 20 % of the attachments of the last 30 minutes (at least 20) hit a static
+            analysis budget (bytes, entries or time) and were analysed only partially
+            (`attachment.static_partial`). Deep findings may be missed.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpstaticanalysispartialhigh
+      - alert: AtpUrlDepthPoolKills
+        expr: sum by (pool) (increase(scan_url_depth_pool_kills_total[15m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: 'URL depth pool {{ $labels.pool }} children are being killed'
+          description: >-
+            More than 5 children of the url engine depth pool {{ $labels.pool }} were killed or
+            lost (cpu, memory, wall or crash) in the last 15 minutes. Document URL extraction or
+            download inspection is incomplete for the affected messages.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpurldepthpoolkills
+      - alert: AtpCampaignCorrelationErrors
+        expr: >-
+          sum(increase(campaign_events_total{result="error"}[15m]))
+          / sum(increase(campaign_events_total[15m])) > 0.05
+          and sum(increase(campaign_events_total[15m])) >= 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Campaign correlation failing for more than 5 % of events
+          description: >-
+            More than 5 % of the scanned-message events of the last 15 minutes (at least 20) ended
+            in an error in the policy-engine campaigns role. The events are retried and then
+            dead-lettered; campaigns and the campaign_member signal lag behind.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpcampaigncorrelationerrors
+      - alert: AtpCampaignCorrelationSlow
+        expr: >-
+          histogram_quantile(0.95, sum by (le) (rate(campaign_correlation_duration_seconds_bucket[15m]))) > 2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Campaign correlation p95 above 2 seconds
+          description: >-
+            The 95th percentile of one correlation (fact reads, organization lock, window script,
+            decision and writer transaction) has been above 2 seconds for 15 minutes. The campaigns
+            queue may build up.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpcampaigncorrelationslow
+      - alert: AtpCampaignRedisWriteErrors
+        expr: sum(increase(campaign_redis_after_commit_errors_total[15m])) > 10
+        labels:
+          severity: info
+        annotations:
+          summary: Campaign map writes to Redis failing after commit
+          description: >-
+            More than 10 Redis campaign map writes failed after their correlation committed in
+            the last 15 minutes. Later joins fall back to the MySQL indicators (slower); no
+            campaign is lost.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpcampaignrediswriteerrors
+      - alert: AtpCampaignRetentionFailing
+        expr: sum(increase(campaign_retention_total{result="error"}[2h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Campaign lifecycle job failing
+          description: >-
+            A run of the campaign lifecycle job (dormancy, retention delete) failed in the last 2
+            hours. Campaigns stay active or are kept past CAMPAIGN_RETENTION_DAYS until it runs.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpcampaignretentionfailing
+      - alert: AtpIncidentRetentionFailing
+        expr: sum(increase(policy_atp_incident_retention_total{result="error"}[2h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: ATP incident retention job failing
+          description: >-
+            A run of the email_threat incident retention job failed in the last 2 hours. Closed
+            incidents are kept past their retention until it runs.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpincidentretentionfailing
+      - alert: AtpIncidentEscalationSpike
+        expr: sum(increase(policy_escalations_total{result="opened"}[1h])) > 50
+        labels:
+          severity: info
+        annotations:
+          summary: More than 50 ATP incidents opened in an hour
+          description: >-
+            Tenant ESCALATE policies opened more than 50 email_threat incidents in the last hour
+            (all tenants). Either an attack wave or an over-broad escalation rule.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpincidentescalationspike
+      - alert: AtpIncidentApiErrors
+        # incident_operations_total counts successful operations only (result="ok"), so the
+        # errors are the incident routes' 5xx answers.
+        expr: >-
+          sum(increase(api_http_requests_total{route=~"/api/v1/incidents.*",status_class="5xx"}[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Incident API answering 5xx
+          description: >-
+            The /incidents routes (ATP and ATO incidents) have answered with 5xx errors for 15
+            minutes. Analysts cannot triage, annotate or report incidents.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpincidentapierrors
+      - alert: AtpAiAnalysisFallbackHigh
+        # Requests that reached the model (ok) or failed there; disabled, unauthorized,
+        # template-requested, budget, rate-limited and busy requests are not counted.
+        expr: >-
+          sum(increase(ai_analysis_requests_total{outcome=~"provider_unavailable|provider_error|output_rejected"}[30m]))
+          / sum(increase(ai_analysis_requests_total{outcome=~"ok|provider_unavailable|provider_error|output_rejected"}[30m])) > 0.5
+          and sum(increase(ai_analysis_requests_total{outcome=~"ok|provider_unavailable|provider_error|output_rejected"}[30m])) >= 10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Most AI-assisted analyses fall back to the template
+          description: >-
+            More than half of the AI-assisted analyses that asked the model in the last 30 minutes
+            (at least 10) fell back to the template because the provider was unavailable, failed
+            or its output was rejected by the validator.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpaianalysisfallbackhigh
+      - alert: AtpAiAnalysisBudgetExhausted
+        expr: sum(increase(ai_analysis_requests_total{outcome="budget_exhausted"}[30m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: AI-assisted analysis budget exhausted
+          description: >-
+            At least one AI-assisted analysis in the last 30 minutes was answered with the
+            template because a token budget was exhausted.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpaianalysisbudgetexhausted
+      - alert: AtpSenderIntelErrors
+        expr: >-
+          sum(increase(scan_bec_sender_intel_total{status="unavailable"}[15m]))
+          / sum(increase(scan_bec_sender_intel_total{status=~"checked|unavailable"}[15m])) > 0.2
+          and sum(increase(scan_bec_sender_intel_total{status=~"checked|unavailable"}[15m])) >= 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sender threat-intelligence checks failing
+          description: >-
+            More than 20 % of the BEC engine's sender threat-intelligence checks of the last 15
+            minutes (at least 10) were unavailable. Known-bad senders are not flagged by the BEC
+            engine meanwhile (the other engines still see their URLs).
+          runbook_url: docs/runbooks/atp-monitoring.md#atpsenderintelerrors
+      - alert: AtpSenderDomainAgeUnavailable
+        expr: >-
+          sum(increase(bec_sender_domain_age_total{result="unavailable"}[30m]))
+          / sum(increase(bec_sender_domain_age_total{result!="skipped"}[30m])) > 0.5
+          and sum(increase(bec_sender_domain_age_total{result!="skipped"}[30m])) >= 20
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: Sender-domain age checks mostly unavailable
+          description: >-
+            More than half of the sender-domain age (RDAP) checks of the last 30 minutes (at
+            least 20) were unavailable (error or timeout). New-domain impersonation is not
+            weighted meanwhile.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpsenderdomainageunavailable
+      - alert: AtpBecFalsePositiveRateHigh
+        expr: >-
+          atp:bec_false_positive_ratio:7d > 0.2
+          and on () sum(increase(scan_bec_results_total{verdict=~"suspicious|malicious"}[7d])) >= 20
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 20 % of BEC detections reported as false positives
+          description: >-
+            Analysts reported more BEC false positives in the last 7 days than 20 % of the BEC
+            results flagged suspicious or malicious (at least 20). Review the confirmed false
+            positives (GET /reports/false-positives per tenant) and tune profiles or suppressions.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpbecfalsepositiveratehigh
+      - alert: AtpPolicyReleaseRateHigh
+        expr: >-
+          atp:policy_release_ratio:7d > 0.3
+          and on () sum(increase(quarantine_entries_created_total{origin="policy"}[7d])) >= 50
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: More than 30 % of policy quarantine entries released
+          description: >-
+            Releases dispatched in the last 7 days exceed 30 % of the policy quarantine entries
+            created (at least 50; the counter also includes manual entries). Many released holds
+            suggest over-blocking policies or engines.
+          runbook_url: docs/runbooks/atp-monitoring.md#atppolicyreleaseratehigh
+      - alert: AtpUrlWarnContinueRateHigh
+        expr: >-
+          atp:url_warn_continue_ratio:7d > 0.5
+          and on () sum(increase(click_requests_total{decision=~"warned|continued"}[7d])) >= 50
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: Most URL warnings are clicked through
+          description: >-
+            More than half of the URL warning pages of the last 7 days (at least 50) were
+            continued. Either the warnings flag legitimate links or users ignore them.
+          runbook_url: docs/runbooks/atp-monitoring.md#atpurlwarncontinueratehigh
