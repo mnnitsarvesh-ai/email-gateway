@@ -61,6 +61,8 @@ const becSelect = {
   deterministicVerdict: true,
   verdict: true,
   rules: true,
+  // Step ATP-7 G7: the stored account snapshot, so the dry-run input equals the stored one.
+  accountRisk: true,
 } satisfies Prisma.BecScanResultSelect;
 
 export type DryRunBecRow = Prisma.BecScanResultGetPayload<{ select: typeof becSelect }>;

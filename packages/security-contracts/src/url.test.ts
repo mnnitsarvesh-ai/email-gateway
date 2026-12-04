@@ -24,6 +24,7 @@ import {
   urlDocumentsEvidenceSchema,
   urlDownloadResultSchema,
   urlDownloadsEvidenceSchema,
+  urlLookalikeFindingSchema,
   urlResultSchema,
   urlSettingsBounds,
   urlTenantSettingsSchema,
@@ -1016,5 +1017,29 @@ describe('download result and evidence summaries (ATP-3 SA6, SA9, SA10)', () => 
     expect(htmlStructureEvidenceSchema.safeParse({ ...html, textChars: 1_000_001 }).success).toBe(
       false,
     );
+  });
+});
+
+describe('url lookalike finding brand (ATP-7 G1)', () => {
+  const finding = { rule: 'L2', targetKind: 'brand', targetDomain: 'paypal.com', score: 0.9 };
+  it('accepts findings with and without the optional brand reference', () => {
+    expect(urlLookalikeFindingSchema.safeParse(finding).success).toBe(true);
+    expect(urlLookalikeFindingSchema.safeParse({ ...finding, brand: null }).success).toBe(true);
+    expect(
+      urlLookalikeFindingSchema.safeParse({
+        ...finding,
+        brand: { source: 'tenant', id: '01890a5d-ac96-774b-bcce-b302099a8057' },
+      }).success,
+    ).toBe(true);
+    expect(
+      urlLookalikeFindingSchema.safeParse({ ...finding, brand: { source: 'x', id: 'paypal' } })
+        .success,
+    ).toBe(false);
+    expect(
+      urlLookalikeFindingSchema.safeParse({
+        ...finding,
+        brand: { source: 'platform', id: 'paypal', label: 'PayPal' },
+      }).success,
+    ).toBe(false);
   });
 });

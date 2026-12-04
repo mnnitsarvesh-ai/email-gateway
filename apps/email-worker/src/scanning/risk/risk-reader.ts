@@ -351,7 +351,7 @@ export class RiskRoundReader {
   private async bec(tx: Prisma.TransactionClient, round: RiskRound): Promise<RoundRows['bec']> {
     const rows = await tx.$queryRaw<RawRow[]>`
       SELECT scan_id, received_at, message_id, organization_id, lifecycle_round,
-             deterministic_verdict, verdict, rules
+             deterministic_verdict, verdict, rules, account_risk
       FROM bec_scan_results
       WHERE scan_id = ${round.scanId} AND received_at = ${round.receivedAt}
       FOR SHARE`;
@@ -364,6 +364,9 @@ export class RiskRoundReader {
       deterministicVerdict: String(row.deterministic_verdict),
       verdict: String(row.verdict),
       rules: jsonColumn(row.rules),
+      // Step ATP-7 G7: the account snapshot (null when not applicable; `risk-input/2` only for
+      // an outbound/internal snapshot at high/critical). The api dry-run reads the same column.
+      accountRisk: row.account_risk === null ? null : jsonColumn(row.account_risk),
     };
   }
 

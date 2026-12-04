@@ -1,12 +1,22 @@
 import type { OutboundObservations } from '@email-gateway/bec';
+import { MetricsService } from '@email-gateway/common';
+import type { GuardedFetcher, ResourceResult } from '@email-gateway/url-security';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBecJobs } from '../src/scanning/scanning.module';
 import { PrismaBecStore } from '../src/scanning/engines/bec/bec-store';
+import { createSenderDomainAge } from '../src/scanning/engines/bec/sender-domain-age';
 import { EngineAttemptFailedError } from '../src/scanning/engine';
 import { BecFixtures, type BecEnvelope, BecPipeline, type BecState, plainEml } from './support/bec';
-import { silentLogger } from './support/fixtures';
+import { silentLogger, workerConfig } from './support/fixtures';
 import { corpusEml, loadCorpus, ScanFixtures, type ScanMessage } from './support/scan';
-import { emlWithBodies, linksHtml, requireUrlTest, testCaFile, UrlFixtures } from './support/urls';
+import {
+  emlWithBodies,
+  linksHtml,
+  requireUrlTest,
+  testCaFile,
+  UrlFixtures,
+  urlOnly,
+} from './support/urls';
 
 /**
  * The bec engine against the real stack (step 4.4 §9 "email-worker package integration"): MySQL
@@ -292,10 +302,11 @@ describe('idempotency and rescans (§2.0 invariant 6)', () => {
     expect(state.finals.filter((f) => f.engine === 'bec')).toHaveLength(1);
     expect(state.bec).toHaveLength(1);
     const history = await bfx.historyRows(org);
-    // ENUM order: sender before pair.
+    // ENUM order: sender, pair, name (step ATP-7 G4: "Alice Martin" is an eligible name).
     expect(history.map((h) => [h.scope, h.messageCount, h.inboundCount])).toEqual([
       ['sender', 1, 1],
       ['pair', 1, 1],
+      ['name', 1, 1],
     ]);
     // Step ATP-5 C2: the campaign fingerprints were written once (unique per scan), content-free.
     const fingerprints = await bfx.fingerprints(message);
@@ -397,7 +408,7 @@ describe('tenant feedback, trust and history (B7, B11, B12)', () => {
     await bfx.settings(on, { history: { enabled: true, retentionDays: 30 } });
     await scanCorpus(on, 'clean/clean-dkim-aligned.eml');
     const rows = await bfx.historyRows(on);
-    expect(rows.map((r) => r.scope)).toEqual(['sender', 'pair']);
+    expect(rows.map((r) => r.scope)).toEqual(['sender', 'pair', 'name']);
     for (const row of rows) {
       expect(row.keyHash).toMatch(/^[0-9a-f]{64}$/);
       expect(
@@ -408,6 +419,14 @@ describe('tenant feedback, trust and history (B7, B11, B12)', () => {
     expect(sender.infra).toEqual([
       { fp: expect.stringMatching(/^[0-9a-f]{16}$/), count: 1, lastSeenAt: expect.any(String) },
     ]);
+    // Step ATP-7 G4: the name row holds the From-domain fingerprint (another key domain).
+    const name = rows.find((r) => r.scope === 'name')!;
+    expect(name.infra).toEqual([
+      { fp: expect.stringMatching(/^[0-9a-f]{16}$/), count: 1, lastSeenAt: expect.any(String) },
+    ]);
+    expect((name.infra as Array<{ fp: string }>)[0]!.fp).not.toBe(
+      (sender.infra as Array<{ fp: string }>)[0]!.fp,
+    );
 
     // Age one row beyond the 30-day retention: the sweeper (leader lock of the run) deletes it.
     await bfx.prisma.becContactHistory.updateMany({
@@ -431,7 +450,7 @@ describe('tenant feedback, trust and history (B7, B11, B12)', () => {
     } finally {
       await locks.close();
     }
-    expect((await bfx.historyRows(on)).map((r) => r.scope)).toEqual(['sender']);
+    expect((await bfx.historyRows(on)).map((r) => r.scope)).toEqual(['sender', 'name']);
     expect(await pipeline.text()).toMatch(/bec_history_rows_deleted_total(\{[^}]*\})? [1-9]/);
   });
 
@@ -448,7 +467,7 @@ describe('tenant feedback, trust and history (B7, B11, B12)', () => {
     expect(next.codes).toContain('bec.history.first_contact');
     // An authenticated, clean message is counted.
     await scanCorpus(org, 'clean/clean-dkim-aligned.eml');
-    expect((await bfx.historyRows(org)).map((r) => r.scope)).toEqual(['sender', 'pair']);
+    expect((await bfx.historyRows(org)).map((r) => r.scope)).toEqual(['sender', 'pair', 'name']);
   });
 });
 
@@ -634,6 +653,246 @@ describe('wrong-read guard (§6)', () => {
       expect(state.finals.find((f) => f.engine === 'bec')).toMatchObject({ attempt: 2 });
     } finally {
       await guarded.close();
+    }
+  });
+});
+
+describe('step ATP-7: brands, relationships, sender-domain age, name history, outbound mode', () => {
+  type Evidence = Record<string, unknown>;
+  type Rule = { id: string; suppressed: string | null; evidence: Evidence[] };
+  const ruleOf = (rules: RoundResult['rules'], id: string) =>
+    rules.find((r) => r.id === id) as unknown as Rule | undefined;
+  const label = (): string => `cpay${fx.suffix}`;
+
+  it('a tenant protected brand fires D2 and L3 with the brand id; another organization is unaffected', async () => {
+    const owner = await tenant('brand-a');
+    const other = await tenant('brand-b');
+    const brandId = await bfx.protectedBrand(owner, 'Contoso Payments', [`${label()}.test`]);
+    const link = `http://${label()}-login.test/pay?${run()}`;
+    ufx.track(link);
+    const sender = `billing@${label()}-secure.test`;
+    const results = new Map<bigint, RoundResult>();
+    for (const org of [owner, other]) {
+      const eml = plainEml(
+        { From: `Contoso Payments <${sender}>`, To: rcptOf(org), Subject: 'Statement' },
+        `Your statement is ready: ${link}`,
+      );
+      const message = await bfx.message(org, eml, {
+        from: sender,
+        ip: '192.0.2.60',
+        helo: 'mx.example.test',
+        hostname: 'mx.example.test',
+        rcpt: [rcptOf(org)],
+      });
+      results.set(org, await runRound(pipeline, message));
+    }
+    const mine = results.get(owner)!;
+    expect(mine.codes).toEqual(
+      expect.arrayContaining(['bec.display_name.brand_mismatch', 'bec.lookalike.sender_brand']),
+    );
+    expect(ruleOf(mine.rules, 'D2')!.evidence[0]!.brand).toEqual({ source: 'tenant', id: brandId });
+    expect(ruleOf(mine.rules, 'L3')!.evidence[0]).toMatchObject({
+      lookalike: { targetKind: 'brand', targetDomain: `${label()}.test` },
+      brand: { source: 'tenant', id: brandId },
+    });
+    // The url engine stored the tenant brand on the link's lookalike finding; K3 carries it.
+    const urlRows = await bfx.prisma.urlScanResult.findMany({
+      where: { messageId: mine.message.messageId, receivedAt: mine.message.receivedAt },
+    });
+    expect(JSON.stringify(urlRows.map((r) => r.lookalike))).toContain(brandId);
+    const k3 = ruleOf(mine.rules, 'K3');
+    if (k3) expect(k3.evidence[0]!.brand).toEqual({ source: 'tenant', id: brandId });
+    // The other organization has no such brand: no brand codes, no brand reference anywhere.
+    const theirs = results.get(other)!;
+    expect(theirs.codes).not.toContain('bec.display_name.brand_mismatch');
+    expect(theirs.codes).not.toContain('bec.lookalike.sender_brand');
+    expect(JSON.stringify(theirs.state.bec.map((b) => b.rules))).not.toContain(brandId);
+    const otherUrls = await bfx.prisma.urlScanResult.findMany({
+      where: { messageId: theirs.message.messageId, receivedAt: theirs.message.receivedAt },
+    });
+    expect(JSON.stringify(otherUrls.map((r) => r.lookalike))).not.toContain(brandId);
+  });
+
+  it('a trusted relationship: T3 when authenticated (neutralizes), T4 when spoofed; other organizations unaffected', async () => {
+    const org = await tenant('rel');
+    const other = await tenant('rel-other');
+    const relId = await bfx.relationship(org, 'domain', 'scan.test', rcptOf(org));
+    // The other organization's relationship names another recipient: it never applies to org.
+    await bfx.relationship(other, 'domain', 'scan.test', `nobody@${domains.get(other)!}`);
+    const trusted = await scanCorpus(org, 'clean/clean-dkim-aligned.eml');
+    expect(trusted.codes).toContain('bec.trusted_relationship');
+    expect(ruleOf(trusted.rules, 'T3')!.evidence[0]).toMatchObject({
+      relationship: { id: relId, recipients: 1 },
+    });
+    const spoofed = await scanCorpus(org, 'spoofed/spf-fail.eml');
+    expect(spoofed.codes).toContain('bec.trusted_relationship_unauthenticated');
+    expect(spoofed.codes).not.toContain('bec.trusted_relationship');
+    expect(spoofed.rules.every((r) => r.suppressed === null)).toBe(true);
+    const foreign = await scanCorpus(other, 'clean/clean-dkim-aligned.eml');
+    expect(foreign.codes).not.toContain('bec.trusted_relationship');
+    expect(foreign.codes).not.toContain('bec.trusted_relationship_unauthenticated');
+  });
+
+  it('name-scope history: a known display name from a new domain on first contact fires M1', async () => {
+    const org = await tenant('m1');
+    await bfx.settings(org, { history: { enabled: true } });
+    await scanCorpus(org, 'clean/clean-dkim-aligned.eml');
+    const [name] = (await bfx.historyRows(org)).filter((r) => r.scope === 'name');
+    expect(name).toBeDefined();
+    // Earlier correspondence of "Alice Martin" (the scope's counters, as more messages would).
+    const earlier = new Date(Date.now() - 10 * 86_400_000);
+    await bfx.prisma.becContactHistory.updateMany({
+      where: { organizationId: org, scope: 'name' },
+      data: { messageCount: 5, inboundCount: 5, firstSeenAt: earlier },
+    });
+    const sender = `alice.martin@${label()}-mail.test`;
+    const eml = plainEml(
+      { From: `Alice Martin <${sender}>`, To: rcptOf(org), Subject: 'New bank account' },
+      'Hello, please note our new remittance details for the next transfer.',
+    );
+    const changed = await runRound(
+      pipeline,
+      await bfx.message(org, eml, { from: sender, ip: '192.0.2.61', rcpt: [rcptOf(org)] }),
+    );
+    expect(changed.codes).toContain('bec.history.sender_domain_changed');
+    expect(ruleOf(changed.rules, 'M1')!.evidence[0]).toMatchObject({
+      displayName: 'Alice Martin',
+      domain: `${label()}-mail.test`,
+      history: { firstContact: true, priorMessages: '3-9' },
+    });
+    // The same name from its known domain (clean corpus again) does not fire.
+    const known = await scanCorpus(org, 'clean/clean-dkim-aligned.eml');
+    expect(known.codes).not.toContain('bec.history.sender_domain_changed');
+  });
+
+  it('sender-domain age through an in-process RDAP: new → N1; an outage → informational code only', async () => {
+    const config = workerConfig({
+      ...urlOnly(ca.path),
+      SCAN_ENGINES: 'rspamd,url,bec',
+      URL_RDAP_BASE_URL: 'http://rdap.fixture.test',
+    });
+    const lookups: string[] = [];
+    const fetcher = {
+      fetchResource: (input: string): Promise<ResourceResult> => {
+        lookups.push(input);
+        if (input.includes('rdap-down')) {
+          return Promise.resolve({
+            status: 'error',
+            error: 'timeout',
+            blockedReason: null,
+            httpStatus: null,
+            contentType: null,
+            body: null,
+          });
+        }
+        const fresh = input.includes('fresh');
+        const registered = new Date(Date.now() - (fresh ? 3 : 4000) * 86_400_000);
+        return Promise.resolve({
+          status: 'completed',
+          error: null,
+          blockedReason: null,
+          httpStatus: 200,
+          contentType: 'application/rdap+json',
+          body: Buffer.from(
+            JSON.stringify({
+              events: [{ eventAction: 'registration', eventDate: registered.toISOString() }],
+            }),
+          ),
+        });
+      },
+    } as unknown as GuardedFetcher;
+    const checker = createSenderDomainAge(
+      { config, redis: null, registry: new MetricsService({ service: `it-rdap-${fx.suffix}` }) },
+      { fetcher, cache: null },
+    );
+    expect(checker).not.toBeNull();
+    const rdap = BecPipeline.start(fx, ca.path, { bec: { senderDomainAge: checker } });
+    try {
+      const org = await tenant('n1');
+      const send = async (domain: string) => {
+        const sender = `info@${domain}`;
+        const eml = plainEml(
+          { From: `Info <${sender}>`, To: rcptOf(org), Subject: 'Hello' },
+          'See you at the meeting on Thursday.',
+        );
+        return runRound(
+          rdap,
+          await bfx.message(org, eml, { from: sender, ip: '192.0.2.62', rcpt: [rcptOf(org)] }),
+        );
+      };
+      const fresh = await send(`fresh-${fx.suffix}.test`);
+      expect(fresh.codes).toContain('bec.sender.new_domain');
+      expect(ruleOf(fresh.rules, 'N1')!.evidence[0]).toMatchObject({
+        domainAge: { status: 'new' },
+      });
+      const old = await send(`old-${fx.suffix}.test`);
+      expect(old.codes).not.toContain('bec.sender.new_domain');
+      const down = await send(`rdap-down-${fx.suffix}.test`);
+      expect(down.codes).toContain('bec.sender.domain_age_unavailable');
+      expect(down.codes).not.toContain('bec.sender.new_domain');
+      expect(down.state.bec[0]!.verdict).toBe(old.state.bec[0]!.verdict);
+      // Tenant and free-mail senders are never looked up; every lookup went to the fixture RDAP.
+      expect(lookups.every((u) => u.startsWith('http://rdap.fixture.test/domain/'))).toBe(true);
+      expect(lookups).toHaveLength(3);
+      expect(await rdap.text()).toMatch(/bec_sender_domain_age_total\{result="new"[^}]*\} 1/);
+    } finally {
+      await rdap.close();
+    }
+  });
+
+  it('outbound evaluate mode with an ATO account snapshot: O1 + O2 malicious; observe mode stays skipped', async () => {
+    const evaluate = await tenant('ob-eval');
+    const observe = await tenant('ob-observe');
+    await bfx.settings(evaluate, { outbound: { mode: 'evaluate' } });
+    const results = new Map<bigint, RoundResult>();
+    for (const org of [evaluate, observe]) {
+      const sender = `finance@${domains.get(org)!}`;
+      await bfx.atoAccount(org, sender, 92, 'critical');
+      const eml = plainEml(
+        { From: `Finance <${sender}>`, To: 'billing@globex.example', Subject: 'Request' },
+        'Please buy gift cards today and send me the codes, it is urgent.',
+      );
+      const message = await bfx.message(org, eml, {
+        direction: 'outbound',
+        from: sender,
+        rcpt: ['billing@globex.example'],
+      });
+      results.set(org, await runRound(pipeline, message));
+    }
+    const snapshot = {
+      version: 'bec-account-risk/1',
+      accountKnown: true,
+      riskScore: 92,
+      riskLevel: 'critical',
+      incidentActive: false,
+    };
+    const evaluated = results.get(evaluate)!;
+    const row = evaluated.state.bec[0]!;
+    expect(row.verdict).toBe('malicious');
+    expect(row.accountRisk).toEqual(snapshot);
+    expect(evaluated.rules.map((r) => r.id)).toEqual(['O1', 'O2']);
+    expect(ruleOf(evaluated.rules, 'O2')!.evidence[0]).toEqual({
+      account: { riskLevel: 'critical', riskScore: 92 },
+      observations: { categories: ['gift_card'] },
+    });
+    expect(evaluated.codes).toEqual([
+      'bec.outbound.compromised_financial_request',
+      'bec.outbound.account_at_risk',
+    ]);
+    expect(evaluated.state.finals.find((f) => f.engine === 'bec')!.outcome).toBe('malicious');
+    // Observe mode (the default): today's skipped result, the snapshot stored for the risk input.
+    const observed = results.get(observe)!;
+    expect(observed.state.bec[0]).toMatchObject({ verdict: 'skipped', score: 0 });
+    expect(observed.codes).toEqual(['bec.not_inbound']);
+    expect(observed.state.bec[0]!.accountRisk).toEqual(snapshot);
+    // The completion's risk score reads the snapshot: risk-input/2 with ato_account_risk.
+    for (const result of [evaluated, observed]) {
+      const scores = await bfx.prisma.messageRiskScore.findMany({
+        where: { messageId: result.message.messageId, receivedAt: result.message.receivedAt },
+      });
+      expect(scores).toHaveLength(1);
+      expect(scores[0]!.inputVersion).toBe('risk-input/2');
+      expect(JSON.stringify(scores[0]!.contributions)).toContain('ato_account_risk_critical');
     }
   });
 });

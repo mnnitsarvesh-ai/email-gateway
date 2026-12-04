@@ -116,7 +116,7 @@ function NewPolicyContent() {
 
 function NewPolicyWorkspace({ catalog }: { catalog: BuilderCatalog }) {
   const router = useRouter();
-  const { directory, names } = useDirectoryOptions();
+  const { directory, names } = useDirectoryOptions({ brands: true });
   const [initial] = useState(() => emptyDefinition());
   const { state, dispatch } = useBuilderState(initial);
   const { definition, paths } = useMemo(() => buildDefinition(state), [state]);

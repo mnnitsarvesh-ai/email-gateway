@@ -398,6 +398,8 @@ export function fullRound(overrides: Partial<ScanRound> = {}): ScanRound {
         feedback: [
           { id: 'fb-0001', kind: 'false_positive', createdAt: '2026-11-12T12:00:00.000Z' },
         ],
+        brands: [],
+        accountRisk: null,
       },
     },
   );

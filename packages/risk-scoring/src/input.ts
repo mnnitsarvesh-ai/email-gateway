@@ -19,14 +19,15 @@ import {
   engineOutcomeSchema,
   MAX_REASON_CODES,
   reasonCodeSchema,
+  becAccountRiskSchema,
 } from '@email-gateway/security-contracts';
 import { z } from 'zod';
 import { MESSAGE_DIRECTIONS, RISK_ROW_MISSING_CODES } from './signals';
-import { RISK_INPUT_VERSION } from './vocabulary';
+import { RISK_INPUT_VERSION, RISK_INPUT_VERSION_ACCOUNT, RISK_INPUT_VERSIONS } from './vocabulary';
 
 /**
- * The scoring input `risk-input/1` (step 5.1 R2) and its pure assembly from the round's stored
- * rows (R12). The canonical JSON of the input is hashed into `input_sha256`, so the email-worker
+ * The scoring input `risk-input/1` (step 5.1 R2; `risk-input/2` exactly when the optional ATP-7
+ * `account` fact is present) and its pure assembly from the round's stored rows (R12). The canonical JSON of the input is hashed into `input_sha256`, so the email-worker
  * (writer, at completion) and the api dry-run (replica) produce identical inputs from the same
  * rows. Outcomes, codes, counts and versions only: never addresses, domains or content.
  */
@@ -83,9 +84,13 @@ export const SANDBOX_INPUT_OUTCOMES = [
 export const CAMPAIGN_INPUT_SEVERITIES = ['medium', 'high', 'critical'] as const;
 export type CampaignInputSeverity = (typeof CAMPAIGN_INPUT_SEVERITIES)[number];
 
+/** ATO account-risk levels that enter the input (step ATP-7 G7: `low`/`medium` never do). */
+export const ACCOUNT_INPUT_RISK_LEVELS = ['high', 'critical'] as const;
+export type AccountInputRiskLevel = (typeof ACCOUNT_INPUT_RISK_LEVELS)[number];
+
 export const scoringInputSchema = z
   .strictObject({
-    version: z.literal(RISK_INPUT_VERSION),
+    version: z.enum(RISK_INPUT_VERSIONS),
     revision: z.union([z.literal(0), z.literal(1)]),
     round: z.strictObject({
       scanKind: z.enum(['initial', 'rescan']),
@@ -140,8 +145,28 @@ export const scoringInputSchema = z
      * input without membership (all inputs stored before ATP-5) are unchanged.
      */
     campaign: z.strictObject({ severity: z.enum(CAMPAIGN_INPUT_SEVERITIES) }).optional(),
+    /**
+     * Step ATP-7 G7 (ADR-0118): the envelope sender's ATO account snapshot of an outbound or
+     * internal message (`bec_scan_results.account_risk`) at level high or critical. OPTIONAL and
+     * omitted otherwise; present exactly in `risk-input/2`.
+     */
+    account: z.strictObject({ riskLevel: z.enum(ACCOUNT_INPUT_RISK_LEVELS) }).optional(),
   })
   .superRefine((input, ctx) => {
+    if ((input.account !== undefined) !== (input.version === RISK_INPUT_VERSION_ACCOUNT)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['version'],
+        message: 'The account input is present exactly in risk-input/2',
+      });
+    }
+    if (input.account !== undefined && input.envelope.direction === 'inbound') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['account'],
+        message: 'The account input is outbound/internal only',
+      });
+    }
     const names = input.engines.map((e) => e.engine);
     if (!sortedUnique(names)) {
       ctx.addIssue({
@@ -222,7 +247,16 @@ export interface RoundRows {
     dmarcPolicy: DmarcPolicy | null;
     arc: AuthOutcome | null;
   } | null; // the rspamd email_auth_results row
-  bec: { deterministicVerdict: string; verdict: string; rules: unknown /* JSON */ } | null;
+  bec: {
+    deterministicVerdict: string;
+    verdict: string;
+    rules: unknown /* JSON */;
+    /**
+     * Step ATP-7 G7: `bec_scan_results.account_risk` (`bec-account-risk/1` JSON, or null/absent
+     * when not applicable). Both risk readers select it, so their inputs are identical.
+     */
+    accountRisk?: unknown;
+  } | null;
   dlp: { action: string; verdict: string; coverage: string; categories: unknown /* JSON */ } | null;
   /**
    * Step ATP-5 C9: the `campaign_severity` snapshots of the message's `campaign_members` rows
@@ -426,11 +460,15 @@ export function buildScoringInput(rows: RoundRows, revision: 0 | 1): ScoringInpu
     );
     const verdict = parseOrFail(z.enum(BEC_VERDICTS), rows.bec.verdict, 'bec verdict');
     const allCodes = new Set([...activeRuleCodes, ...becFinalCodes]);
-    const trustedSender = allCodes.has('bec.trusted_sender')
-      ? 'authenticated'
-      : allCodes.has('bec.trusted_sender_unauthenticated')
-        ? 'unauthenticated'
-        : 'none';
+    // Step ATP-7 G2: an authenticated trusted relationship (T3) is trust like T1, its
+    // unauthenticated form (T4) like T2.
+    const trustedSender =
+      allCodes.has('bec.trusted_sender') || allCodes.has('bec.trusted_relationship')
+        ? 'authenticated'
+        : allCodes.has('bec.trusted_sender_unauthenticated') ||
+            allCodes.has('bec.trusted_relationship_unauthenticated')
+          ? 'unauthenticated'
+          : 'none';
     const aiCodePresent = becFinalCodes.some((c) =>
       (BEC_AI_CODES as readonly string[]).includes(c),
     );
@@ -510,5 +548,30 @@ export function buildScoringInput(rows: RoundRows, revision: 0 | 1): ScoringInpu
   const campaignSeverity = campaignInputSeverity(rows.campaign);
   const withCampaign =
     campaignSeverity !== null ? { ...input, campaign: { severity: campaignSeverity } } : input;
-  return parseOrFail(scoringInputSchema, withCampaign, 'scoring input');
+  // Step ATP-7 G7: an outbound/internal account snapshot at high/critical (else omitted, and the
+  // input stays risk-input/1).
+  const accountLevel = accountInputRiskLevel(rows);
+  const withAccount =
+    accountLevel !== null
+      ? {
+          ...withCampaign,
+          version: RISK_INPUT_VERSION_ACCOUNT,
+          account: { riskLevel: accountLevel },
+        }
+      : withCampaign;
+  return parseOrFail(scoringInputSchema, withAccount, 'scoring input');
+}
+
+/**
+ * The account level of the input (G7): the stored `bec-account-risk/1` snapshot of an outbound or
+ * internal round at `high` or `critical`, else null. A malformed snapshot is malformed round data
+ * (`RiskInputError`, R13). Inbound rounds never carry one (ignored).
+ */
+export function accountInputRiskLevel(rows: RoundRows): AccountInputRiskLevel | null {
+  const raw = rows.bec?.accountRisk;
+  if (raw === null || raw === undefined || rows.message.direction === 'inbound') return null;
+  const snapshot = parseOrFail(becAccountRiskSchema, raw, 'bec account risk');
+  return snapshot.riskLevel === 'high' || snapshot.riskLevel === 'critical'
+    ? snapshot.riskLevel
+    : null;
 }

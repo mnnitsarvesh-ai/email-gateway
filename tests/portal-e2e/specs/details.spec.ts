@@ -8,6 +8,7 @@
  * approval by a second MFA administrator; a rescan; cross-tenant isolation of the page, every
  * section's api, saved views and the reveal operations. Step ATP-4: the risk section shows the
  * ATP score and severity and the confidence of each contribution (seeded `risk-signals/2` rows).
+ * Step ATP-7: the phishing section shows the platform brand chip and the domain-age badge.
  */
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
@@ -72,7 +73,8 @@ const PHISH_MARKERS: Record<string, Array<string | RegExp>> = {
   ],
   authentication: [/fail/i, 'lookalike-alpha.e2e-portal.test'],
   spam: ['PHISHING', 'h***@freemail.e2e-portal.test'],
-  phishing: ['bec.reply_to.freemail'],
+  // Step ATP-7 G12: the platform brand chip and the sender-domain age badge of the evidence.
+  phishing: ['bec.reply_to.freemail', 'bec.display_name.brand_mismatch', 'sender domain New'],
   urls: ['login.lookalike-alpha.e2e-portal.test'],
   attachments: ['password-reset.html'],
   dlp: [],

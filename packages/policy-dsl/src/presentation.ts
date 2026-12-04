@@ -190,7 +190,7 @@ function groupOf(name: PolicyFieldName): PolicyFieldGroupId {
   if (name.startsWith('urls.') || name.startsWith('url.')) return 'urls';
   if (name.startsWith('risk.')) return 'risk';
   if (name.startsWith('dlp.')) return 'dlp';
-  if (name.startsWith('bec.')) return 'bec';
+  if (name.startsWith('bec.') || name.startsWith('brand.')) return 'bec';
   if (name.startsWith('scan.')) return 'scan';
   if (name.startsWith('time.')) return 'time';
   if (name.startsWith('ato.')) return 'account_takeover';
@@ -292,6 +292,7 @@ const LABELS: Readonly<Record<PolicyFieldName, string>> = Object.freeze({
   'bec.rule_codes': 'BEC rule codes',
   'bec.verdict': 'BEC verdict including AI (AI-derived)',
   'bec.ai_raised': 'Raised by the BEC AI layer (AI-derived)',
+  'brand.targets': 'Targeted brands',
   'scan.outcome': 'Scan outcome',
   'scan.verdict': 'Scan verdict',
   'scan.reason_codes': 'Scan reason codes',

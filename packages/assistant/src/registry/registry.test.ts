@@ -57,6 +57,7 @@ import {
   READ_TOOLS_TESTED_BY,
   PLATFORM_THREAT_INTEL_PORTAL_ONLY_WRITES,
   THREAT_INTEL_WRITES_TESTED_BY,
+  BEC_BRAND_WRITES_TESTED_BY,
   THREAT_INTEL_WRITES_TESTED_BY_SUITE,
   classifyOperation,
 } from './manifest';
@@ -157,7 +158,8 @@ describe('registry completeness and consistency (D3)', () => {
               AI4_WRITES_TESTED_BY[tool.operationId] ??
               AI5_WRITES_TESTED_BY[tool.operationId] ??
               API_MODE_WRITES_TESTED_BY[tool.operationId] ??
-              THREAT_INTEL_WRITES_TESTED_BY[tool.operationId],
+              THREAT_INTEL_WRITES_TESTED_BY[tool.operationId] ??
+              BEC_BRAND_WRITES_TESTED_BY[tool.operationId],
           );
           expect(confirmationSpecOf(tool.operationId), tool.name).toBeDefined();
           expect(['low', 'medium', 'high'], tool.name).toContain(tool.risk);
@@ -1483,7 +1485,7 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     'ApiModeSettingsController_get_v1',
   ];
 
-  it('ATP-5 totals: 520 operations, 405 operation tools (405 enabled), 407 enabled tools (223 reads, 184 writes), 115 not applicable, MISSING 0', () => {
+  it('ATP-7 totals: 530 operations, 415 operation tools (415 enabled), 417 enabled tools (227 reads, 190 writes), 115 not applicable, MISSING 0', () => {
     const count = (pred: (t: OperationTool) => boolean) => OPERATION_TOOLS.filter(pred).length;
     const enabled = ALL_TOOLS.filter((t) => t.enabled);
     // 464 after API-2 plus the 19 operations of step API-3 (7 enabled reads, 11 new writes —
@@ -1497,15 +1499,17 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
     // Step ATP-4 (design note 44 A8) adds `GET /reports/atp`, an enabled AI-1 read like
     // `GET /reports/threats` (400 operation tools, 218 reads). Step ATP-5 (design note 45 C11)
     // adds the 5 campaign reads, enabled AI-1 reads of the own organization (405 operation
-    // tools, 223 reads).
-    expect(operations).toHaveLength(520);
-    expect(OPERATION_TOOLS).toHaveLength(405);
+    // tools, 223 reads). Step ATP-7 (design note 46 G11) adds the 10 protected brand and trusted
+    // relationship operations: 4 AI-1 reads and 6 confirmed writes of the own organization (415
+    // operation tools, 227 reads, 190 writes).
+    expect(operations).toHaveLength(530);
+    expect(OPERATION_TOOLS).toHaveLength(415);
     expect(NATIVE_TOOLS).toHaveLength(2);
     expect(NOT_APPLICABLE_OPERATIONS).toHaveLength(115);
-    expect(count((t) => t.enabled)).toBe(405);
-    expect(enabled).toHaveLength(407);
-    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(223);
-    expect(enabled.filter((t) => t.access === 'write')).toHaveLength(184);
+    expect(count((t) => t.enabled)).toBe(415);
+    expect(enabled).toHaveLength(417);
+    expect(enabled.filter((t) => t.access === 'read')).toHaveLength(227);
+    expect(enabled.filter((t) => t.access === 'write')).toHaveLength(190);
     expect(count((t) => t.status === 'MISSING')).toBe(0);
     expect(count((t) => t.enabled && t.platformOnly)).toBe(13);
     expect(
@@ -1517,7 +1521,7 @@ describe('step API-3 (docs/plan/steps/37-api-mode-clawback-reporting.md C15)', (
       NOT_APPLICABLE_OPERATIONS.filter((o) => o.reason === NOT_APPLICABLE_REASONS.ceremony),
     ).toHaveLength(17);
     expect(Object.fromEntries(PROGRAM_PHASES.map((p) => [p, count((t) => t.phase === p)]))).toEqual(
-      { 'AI-1': 209, 'AI-2': 35, 'AI-3': 42, 'AI-R': 0, 'AI-4': 66, 'AI-5': 27, 'AI-6': 26 },
+      { 'AI-1': 213, 'AI-2': 35, 'AI-3': 42, 'AI-R': 0, 'AI-4': 72, 'AI-5': 27, 'AI-6': 26 },
     );
     expect(ASSISTANT_PROGRAM_PHASE).toBe('AI-6');
   });
@@ -2227,6 +2231,6 @@ describe('step AI-7a (docs/plan/steps/40-assistant-own-org-scope.md D3, ADR-0111
       /\| `DeadLettersController_stats_v1` +\| `platform:operations` +\| platform-global +\| R +\|/,
     );
     expect(matrix).toMatch(/\| `AuthController_me_v1` +\| \(authenticated\) +\| own +\| R +\|/);
-    expect(matrix).toContain('- By org scope (enabled OpenAPI tools): own 392, platform-global 13');
+    expect(matrix).toContain('- By org scope (enabled OpenAPI tools): own 402, platform-global 13');
   });
 });

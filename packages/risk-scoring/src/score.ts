@@ -140,11 +140,11 @@ function profileLine(resolved: ResolvedProfile): ExplanationLine {
   return { code: 'profile', params };
 }
 
-function versionsOf(resolved: ResolvedProfile): RiskResult['versions'] {
+function versionsOf(resolved: ResolvedProfile, input: ScoringInput | null): RiskResult['versions'] {
   return {
     scorer: RISK_SCORER_VERSION,
     signalMap: RISK_SIGNAL_MAP_VERSION,
-    input: RISK_INPUT_VERSION,
+    input: input?.version ?? RISK_INPUT_VERSION,
     profile: {
       source: resolved.source,
       id: resolved.id,
@@ -292,6 +292,8 @@ export function scoreRisk(input: ScoringInput, resolved: ResolvedProfile): RiskR
 
   // Step ATP-5 C9: prior membership of a campaign ≥ medium (inbound only, by the signal).
   if (input.campaign) collect('campaign', `member.${input.campaign.severity}`);
+  // Step ATP-7 G7: the envelope sender's ATO account risk (outbound/internal, by the signal).
+  if (input.account) collect('account', `risk.${input.account.riskLevel}`);
 
   const has = (id: string): boolean => fired.has(id);
 
@@ -611,7 +613,7 @@ export function scoreRisk(input: ScoringInput, resolved: ResolvedProfile): RiskR
     },
     evidence: evidenceOf(input, unmappedList.slice(0, MAX_UNMAPPED_CODES), aiRaiseOnly),
     explanation: { lines: explanationLines, text: renderExplanation(explanationLines) },
-    versions: versionsOf(resolved),
+    versions: versionsOf(resolved, input),
     inputSha256: sha256Hex(canonicalJson(input)),
   };
 }
@@ -672,7 +674,7 @@ export function scoringErrorResult(
     trust: { status: 'not_trusted', factorPermille: 1000, reducedGroups: [], pointsRemoved: 0 },
     evidence: evidenceOf(input, [], false),
     explanation: { lines, text: renderExplanation(lines) },
-    versions: versionsOf(resolved),
+    versions: versionsOf(resolved, input),
     inputSha256,
   };
 }

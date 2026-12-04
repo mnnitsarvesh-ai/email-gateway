@@ -364,6 +364,25 @@ export const THREAT_INTEL_WRITES_TESTED_BY: Readonly<Record<string, string>> = O
 );
 
 /**
+ * Step ATP-7 G11 (docs/plan/steps/46-atp-bec-impersonation-ato.md, ADR-0118): the protected
+ * brand and trusted relationship writes are confirmed write tools like the other BEC tenant
+ * data writes (suite `assistant-writes-detection.test.ts`). A relationship adds trust (T3
+ * neutralizes findings), so its create is `high` (I20, as a trusted sender); a brand create or
+ * update with official domains, a disabled brand and a relationship expiry change escalate to
+ * `high` in their confirmation specs.
+ */
+export const BEC_BRAND_WRITES_TESTED_BY: Readonly<Record<string, string>> = Object.fromEntries(
+  [
+    'BecProtectedBrandsController_create_v1',
+    'BecProtectedBrandsController_update_v1',
+    'BecProtectedBrandsController_remove_v1',
+    'BecTrustedRelationshipsController_create_v1',
+    'BecTrustedRelationshipsController_update_v1',
+    'BecTrustedRelationshipsController_remove_v1',
+  ].map((id) => [id, DETECTION_WRITES_TESTED_BY]),
+);
+
+/**
  * Input properties of enabled writes whose key matches the credential-key pattern
  * (`isCredentialKey`) but which are not credentials (step AI-3 D6, I14). Named per operation and
  * argument path with the reason; the credential safe list (`SAFE_KEYS`) is never widened for
@@ -719,6 +738,8 @@ export const RISK_OVERRIDES: Readonly<Record<string, ToolRisk>> = {
   // Step AI-4 D2 (I20: weakening detection needs re-authentication).
   AtoAccountsController_addTrustedContext_v1: 'high',
   BecTrustedSendersController_create_v1: 'high',
+  // Step ATP-7 G2: a trusted relationship neutralizes findings like a trusted sender (I20).
+  BecTrustedRelationshipsController_create_v1: 'high',
   DlpExceptionsController_create_v1: 'high',
   AtoSettingsController_update_v1: 'high',
   AtoProvidersController_update_v1: 'high',
@@ -959,6 +980,11 @@ export const CONTROLLER_HINTS: Readonly<
     resourceType: 'bec_feedback',
   },
   BecTrustedSendersController: { portalRoute: '/policies', resourceType: 'bec_trusted_sender' },
+  BecProtectedBrandsController: { portalRoute: '/policies', resourceType: 'bec_protected_brand' },
+  BecTrustedRelationshipsController: {
+    portalRoute: '/policies',
+    resourceType: 'bec_trusted_relationship',
+  },
   BecVendorsController: { portalRoute: '/policies', resourceType: 'bec_vendor' },
   BillingController: { portalRoute: '/billing', resourceType: 'billing' },
   DeadLettersController: { portalRoute: '/organizations', resourceType: 'dead_letter_queue' },
@@ -1685,7 +1711,10 @@ const BASE_OVERRIDES: Readonly<Record<string, OperationOverride>> = {
   OrganizationConfigurationController_getSettings_v1: { bind: SELF_ORGANIZATION },
 };
 
-/** The overrides with the AI-2, AI-3, AI-4, AI-5, API-3 and ATP-1 writes' `testedBy` merged in. */
+/**
+ * The overrides with the AI-2, AI-3, AI-4, AI-5, API-3, ATP-1 and ATP-7 writes' `testedBy`
+ * merged in.
+ */
 export const OPERATION_OVERRIDES: Readonly<Record<string, OperationOverride>> = (() => {
   const out: Record<string, OperationOverride> = { ...BASE_OVERRIDES };
   for (const [operationId, testedBy] of Object.entries({
@@ -1695,6 +1724,7 @@ export const OPERATION_OVERRIDES: Readonly<Record<string, OperationOverride>> = 
     ...AI5_WRITES_TESTED_BY,
     ...API_MODE_WRITES_TESTED_BY,
     ...THREAT_INTEL_WRITES_TESTED_BY,
+    ...BEC_BRAND_WRITES_TESTED_BY,
   }))
     out[operationId] = { ...out[operationId], testedBy };
   return out;

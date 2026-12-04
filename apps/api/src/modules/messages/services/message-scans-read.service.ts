@@ -10,6 +10,7 @@ import {
   type DlpInputs,
   encodeScanCursor,
   NO_BEC,
+  becTenantBrandIds,
   NO_DLP,
   roundOf,
   URL_ENGINE,
@@ -174,6 +175,9 @@ export class MessageScansReadService {
           suppression: big(refs.suppression),
         })
       : NO_BEC.ids;
-    return { results, feedback, ids };
+    // Step ATP-7 G1: tenant brand names, resolved inside the caller's organization only.
+    const brandIds = [...new Set(results.flatMap((row) => becTenantBrandIds(row.rules)))];
+    const brandNames = await this.rounds.tenantBrandNames(scope, brandIds);
+    return { results, feedback, ids, brandNames };
   }
 }

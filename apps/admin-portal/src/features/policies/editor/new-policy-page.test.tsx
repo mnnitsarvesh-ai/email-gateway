@@ -13,6 +13,7 @@ import {
 } from '@/test';
 import { TEST_RESPONSE } from '../builder/test-support/responses';
 import {
+  BRANDS_PAGE,
   DEPARTMENTS_PAGE,
   POLICY_ID,
   REAL_CATALOG,
@@ -31,6 +32,7 @@ function mockReads() {
   mockApi({
     PolicyToolsController_catalog_v1: () => okJson(REAL_CATALOG),
     DepartmentsController_list_v1: () => okJson(DEPARTMENTS_PAGE),
+    BecProtectedBrandsController_list_v1: () => okJson(BRANDS_PAGE),
     UsersController_list_v1: () => okJson(USERS_PAGE),
     // The editor auto-validates 2 s after the last edit; a slow run can reach that point.
     PolicyToolsController_validate_v1: () => okJson(validateResponse()),

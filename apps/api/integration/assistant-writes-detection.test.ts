@@ -13,6 +13,9 @@
  *   payment-change sensitivity off) / delete (query `version` injected); per-message feedback on a seeded
  *   synthetic message with a BEC scan result (without a suppression low, with one escalated to
  *   high) and the suppression's delete (medium, the new single read as precondition).
+ * - BEC protected brands and trusted relationships (step ATP-7 G11): brand create (domains
+ *   escalate to high) / update (disabled and domains escalate) / delete; relationship create
+ *   (high: trust, I20) / update (expiry escalates) / delete, CAS `version` injected.
  * - DLP: policies, rules (the selected rule's `version`), exceptions (create high; widening
  *   escalates), patterns (a pattern change is medium, disable high), dictionaries, the Aadhaar
  *   compliance basis enable / disable (high, `expectedVersion` injected, minimum 0); the
@@ -37,6 +40,12 @@
 // @covers patch /api/v1/bec/vendors/:id
 // @covers delete /api/v1/bec/vendors/:id
 // @covers delete /api/v1/bec/suppressions/:id
+// @covers post /api/v1/bec/protected-brands
+// @covers patch /api/v1/bec/protected-brands/:id
+// @covers delete /api/v1/bec/protected-brands/:id
+// @covers post /api/v1/bec/trusted-relationships
+// @covers patch /api/v1/bec/trusted-relationships/:id
+// @covers delete /api/v1/bec/trusted-relationships/:id
 // @covers post /api/v1/messages/:messageId/scans/:scanId/bec-feedback
 // @covers put /api/v1/dlp/compliance/aadhaar
 // @covers delete /api/v1/dlp/compliance/aadhaar
@@ -487,6 +496,118 @@ async function insertBecRound(message: LifecycleMessage): Promise<bigint> {
   });
   return scan.id;
 }
+
+describe('BEC protected brands and trusted relationships (step ATP-7 G11)', () => {
+  it('bec_protected_brands_create (domains → high) / update (disabled → high) / remove (high)', async () => {
+    const created = await chat('bec_protected_brands_create', {
+      body: { name: `Acme Payroll ${run}`, domains: [`acmepay-${run}.example`] },
+    });
+    expectRisk(created, 'high', W.brandDomains);
+    expectExecuted(created, 201);
+    const id = (
+      await ctx.prisma.tenantProtectedBrand.findFirstOrThrow({
+        where: { organizationId: org.id },
+        orderBy: { id: 'desc' },
+      })
+    ).publicId;
+    await audited(created, 'bec_protected_brand.created');
+    const row = () =>
+      ctx.prisma.tenantProtectedBrand.findUniqueOrThrow({ where: { publicId: id } });
+
+    await waitForRead(ctx, analyst, `/api/v1/bec/protected-brands/${id}`);
+    const aliased = await chat('bec_protected_brands_update', {
+      id,
+      body: { version: STALE, aliases: ['AcmePay'] },
+    });
+    expectRisk(aliased, 'low');
+    expectExecuted(aliased, 200);
+    expect(await sentVersion(aliased)).toBe(1);
+    expect(await row()).toMatchObject({ aliases: ['AcmePay'], version: 2 });
+    await audited(aliased, 'bec_protected_brand.updated');
+
+    await waitForRead(ctx, analyst, `/api/v1/bec/protected-brands/${id}`, (b) => b.version === 2);
+    const disabled = await chat('bec_protected_brands_update', {
+      id,
+      body: { version: STALE, enabled: false },
+    });
+    expectRisk(disabled, 'high', W.brandDisabled);
+    expectExecuted(disabled, 200);
+    expect(await row()).toMatchObject({ enabled: false, version: 3 });
+
+    await waitForRead(ctx, analyst, `/api/v1/bec/protected-brands/${id}`, (b) => b.version === 3);
+    const removed = await chat('bec_protected_brands_remove', { id });
+    expectRisk(removed, 'high');
+    const write = expectExecuted(removed, 204);
+    expect(write.path).toBe(`/api/v1/bec/protected-brands/${id}?version=3`);
+    expect(await ctx.prisma.tenantProtectedBrand.count({ where: { publicId: id } })).toBe(0);
+    await audited(removed, 'bec_protected_brand.deleted');
+  });
+
+  it('bec_trusted_relationships_create (high) / update (expiry → high) / remove (high)', async () => {
+    const domain = `rel-${run}.example`;
+    await ctx.prisma.domain.create({
+      data: { organizationId: org.id, name: domain, status: 'active' },
+    });
+    const created = await chat('bec_trusted_relationships_create', {
+      body: {
+        senderKind: 'domain',
+        senderValue: 'partner.example',
+        recipientAddress: `finance@${domain}`,
+        reason: 'Payroll partner',
+        expiresAt: new Date(Date.now() + 30 * DAY_MS).toISOString(),
+      },
+    });
+    expectRisk(created, 'high');
+    expectExecuted(created, 201);
+    const id = (
+      await ctx.prisma.becTrustedRelationship.findFirstOrThrow({
+        where: { organizationId: org.id },
+        orderBy: { id: 'desc' },
+      })
+    ).publicId;
+    await audited(created, 'bec_trusted_relationship.created');
+    const row = () =>
+      ctx.prisma.becTrustedRelationship.findUniqueOrThrow({ where: { publicId: id } });
+
+    await waitForRead(ctx, analyst, `/api/v1/bec/trusted-relationships/${id}`);
+    const renamed = await chat('bec_trusted_relationships_update', {
+      id,
+      body: { version: STALE, reason: 'Renewed contract' },
+    });
+    expectRisk(renamed, 'low');
+    expectExecuted(renamed, 200);
+    expect(await sentVersion(renamed)).toBe(1);
+    expect(await row()).toMatchObject({ reason: 'Renewed contract', version: 2 });
+    await audited(renamed, 'bec_trusted_relationship.updated');
+
+    await waitForRead(
+      ctx,
+      analyst,
+      `/api/v1/bec/trusted-relationships/${id}`,
+      (b) => b.version === 2,
+    );
+    const extended = await chat('bec_trusted_relationships_update', {
+      id,
+      body: { version: STALE, expiresAt: new Date(Date.now() + 60 * DAY_MS).toISOString() },
+    });
+    expectRisk(extended, 'high', W.relationshipExpiry);
+    expectExecuted(extended, 200);
+    expect(await row()).toMatchObject({ version: 3 });
+
+    await waitForRead(
+      ctx,
+      analyst,
+      `/api/v1/bec/trusted-relationships/${id}`,
+      (b) => b.version === 3,
+    );
+    const removed = await chat('bec_trusted_relationships_remove', { id });
+    expectRisk(removed, 'high');
+    const write = expectExecuted(removed, 204);
+    expect(write.path).toBe(`/api/v1/bec/trusted-relationships/${id}?version=3`);
+    expect(await ctx.prisma.becTrustedRelationship.count({ where: { publicId: id } })).toBe(0);
+    await audited(removed, 'bec_trusted_relationship.deleted');
+  });
+});
 
 describe('BEC per-message feedback and suppressions (D5 #29–#30)', () => {
   it('bec_message_feedback_record: without suppress low; with suppress high; the suppression deleted (medium)', async () => {

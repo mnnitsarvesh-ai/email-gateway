@@ -49,7 +49,7 @@ flowchart LR
     bec_scan_results[(bec_scan_results P)]
     scan_engine_settings
     attachment_rescan_jobs
-    bec_profiles[bec_executive_profiles, bec_vendor_profiles, bec_trusted_senders]
+    bec_profiles[bec_executive_profiles, bec_vendor_profiles, bec_trusted_senders, bec_trusted_relationships, tenant_protected_brands]
     bec_feedback
     bec_suppression_rules
     bec_contact_history
@@ -578,12 +578,16 @@ erDiagram
   organizations ||--o{ bec_executive_profiles : "RESTRICT"
   organizations ||--o{ bec_vendor_profiles : "RESTRICT"
   organizations ||--o{ bec_trusted_senders : "RESTRICT"
+  organizations ||--o{ bec_trusted_relationships : "RESTRICT"
+  organizations ||--o{ tenant_protected_brands : "RESTRICT"
   organizations ||--o{ bec_feedback : "RESTRICT"
   organizations ||--o{ bec_suppression_rules : "RESTRICT"
   organizations ||--o{ bec_contact_history : "RESTRICT"
   users |o--o{ bec_executive_profiles : "created_by, updated_by, SET NULL"
   users |o--o{ bec_vendor_profiles : "created_by, updated_by, SET NULL"
   users |o--o{ bec_trusted_senders : "created_by, SET NULL"
+  users |o--o{ bec_trusted_relationships : "created_by, SET NULL"
+  users |o--o{ tenant_protected_brands : "created_by, updated_by, SET NULL"
   users |o--o{ bec_feedback : "created_by, SET NULL"
   users |o--o{ bec_suppression_rules : "created_by, SET NULL"
   bec_scan_results ||..o{ bec_feedback : "bec_result_id + message_received_at"
@@ -760,6 +764,24 @@ erDiagram
     varchar value
     datetime expires_at "nullable"
   }
+  bec_trusted_relationships {
+    bigint id PK
+    char public_id UK
+    bigint organization_id FK "UK with sender_kind, sender_value, recipient_address"
+    enum sender_kind "address, domain"
+    varchar sender_value
+    varchar recipient_address
+    datetime expires_at "required"
+  }
+  tenant_protected_brands {
+    bigint id PK
+    char public_id UK
+    bigint organization_id FK "UK with normalized_name"
+    varchar normalized_name
+    json aliases
+    json domains
+    boolean enabled
+  }
   bec_feedback {
     bigint id PK
     char public_id UK
@@ -778,7 +800,7 @@ erDiagram
   bec_contact_history {
     bigint id PK
     bigint organization_id FK "UK with scope, key_hash"
-    enum scope "sender, pair"
+    enum scope "sender, pair, name"
     char key_hash "HMAC-SHA256, no plaintext"
     int message_count
     datetime last_seen_at

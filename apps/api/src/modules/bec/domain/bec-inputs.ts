@@ -119,16 +119,17 @@ export function normalizeVendorDomains(raw: readonly string[]): {
 export function normalizeTrustedValue(
   kind: 'address' | 'domain',
   raw: string,
+  field = 'value',
 ): { value: string; freemail: boolean } {
   if (kind === 'address') {
     const address = normalizeAddress(raw);
-    if (address === null) throw new BadRequestException(['value: Not a valid e-mail address']);
+    if (address === null) throw new BadRequestException([`${field}: Not a valid e-mail address`]);
     return { value: address, freemail: false };
   }
-  const { domain, registrableDomain } = normalizeRegistrableDomain('value', raw);
+  const { domain, registrableDomain } = normalizeRegistrableDomain(field, raw);
   if (domain !== registrableDomain) {
     throw new BadRequestException([
-      `value: Must be a registrable domain (${registrableDomain}), not a subdomain`,
+      `${field}: Must be a registrable domain (${registrableDomain}), not a subdomain`,
     ]);
   }
   return { value: registrableDomain, freemail: isFreemail(registrableDomain) };
@@ -147,5 +148,60 @@ export function checkTrustedExpiry(value: string | null | undefined, now: Date):
   if (at.getTime() - now.getTime() > TRUSTED_MAX_EXPIRY_MS) {
     throw new BadRequestException(['expiresAt: must be at most 365 days ahead']);
   }
+  return at;
+}
+
+/** Step ATP-7 G1: a one-word brand name needs at least this many characters (FP guard). */
+export const BRAND_MIN_SINGLE_TOKEN = 4;
+
+/**
+ * A protected brand name or alias (G1) in its normalized form: ≥ 1 word, and a one-word name
+ * ≥ 4 characters (the engine ignores shorter names; refused here so nothing is stored unused).
+ */
+export function normalizedBrandName(field: string, raw: string): string {
+  const name = normalizeName(raw);
+  if (name.tokens.length === 0) {
+    throw new BadRequestException([`${field}: Must contain letters or digits`]);
+  }
+  if (name.tokens.length === 1 && [...name.normalized].length < BRAND_MIN_SINGLE_TOKEN) {
+    throw new BadRequestException([
+      `${field}: A one-word brand name needs at least ${BRAND_MIN_SINGLE_TOKEN} characters`,
+    ]);
+  }
+  return [...name.normalized].slice(0, MAX_NORMALIZED_NAME).join('');
+}
+
+/** Brand aliases trimmed and checked like the name, duplicates (by normalized form) removed. */
+export function normalizeBrandAliases(raw: readonly string[], nameKey: string): string[] {
+  const seen = new Set<string>([nameKey]);
+  const out: string[] = [];
+  raw.forEach((value, index) => {
+    const key = normalizedBrandName(`aliases.${index}`, value);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(value.trim());
+  });
+  return out;
+}
+
+/** Official brand domains (G1): registrable domains, duplicates removed; first free-mail index. */
+export const normalizeBrandDomains = normalizeVendorDomains;
+
+/**
+ * A trusted relationship (G2): the sender value as a trusted sender value, the recipient as a
+ * normalized address (its domain is checked against the organization's active domains by the
+ * service), the expiry required, future and ≤ 365 days ahead.
+ */
+export function normalizeRelationshipRecipient(raw: string): { address: string; domain: string } {
+  const address = normalizeAddress(raw);
+  if (address === null) {
+    throw new BadRequestException(['recipientAddress: Not a valid e-mail address']);
+  }
+  return { address, domain: address.slice(address.lastIndexOf('@') + 1) };
+}
+
+export function checkRelationshipExpiry(value: string, now: Date): Date {
+  const at = checkTrustedExpiry(value, now);
+  if (at === null) throw new BadRequestException(['expiresAt: Required']);
   return at;
 }

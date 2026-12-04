@@ -10,7 +10,11 @@ import {
   maxRisk,
   type RiskEscalation,
 } from './escalation';
-import { AI4_WRITES_TESTED_BY, AI5_WRITES_TESTED_BY } from '../registry/manifest';
+import {
+  AI4_WRITES_TESTED_BY,
+  AI5_WRITES_TESTED_BY,
+  BEC_BRAND_WRITES_TESTED_BY,
+} from '../registry/manifest';
 import {
   AI4_ESCALATION_WARNINGS,
   CONFIRMATION_SPECS,
@@ -30,7 +34,8 @@ describe('conditional risk escalation (design 30 D4)', () => {
       (s) =>
         s.escalate &&
         !(s.operationId in AI4_WRITES_TESTED_BY) &&
-        !(s.operationId in AI5_WRITES_TESTED_BY),
+        !(s.operationId in AI5_WRITES_TESTED_BY) &&
+        !(s.operationId in BEC_BRAND_WRITES_TESTED_BY),
     ).flatMap((s) => s.escalate!.map((e) => [s.operationId, escalationNote(e), e.warning]));
     expect(table).toEqual([
       ['UsersController_update_v1', '↑ high when body.email', ESCALATION_WARNINGS.userEmail],
@@ -290,7 +295,45 @@ describe('conditional risk escalation of step AI-4 (design 32 D4, I20)', () => {
       dlpDetectorDisabled: 'This detector stops matching in every policy that uses it.',
       dlpPatternChanged: 'Changes what the detector matches.',
       dlpExceptionWidened: 'Widens or extends who is exempt from DLP.',
+      brandDisabled: 'Impersonation of this brand is no longer detected.',
+      brandDomains:
+        "Mail from these domains is treated as the brand's own and never flagged for it.",
+      relationshipExpiry: 'Changes how long this sender stays trusted for the recipient.',
     });
+  });
+
+  it('step ATP-7 G11: the protected brand and trusted relationship escalations', () => {
+    const W = AI4_ESCALATION_WARNINGS;
+    const table = CONFIRMATION_SPECS.filter(
+      (s) => s.escalate && s.operationId in BEC_BRAND_WRITES_TESTED_BY,
+    ).flatMap((s) => s.escalate!.map((e) => [s.operationId, escalationNote(e), e.warning]));
+    expect(table).toEqual([
+      ['BecProtectedBrandsController_create_v1', '↑ high when body.domains', W.brandDomains],
+      [
+        'BecProtectedBrandsController_update_v1',
+        '↑ high when body.enabled = false',
+        W.brandDisabled,
+      ],
+      ['BecProtectedBrandsController_update_v1', '↑ high when body.domains', W.brandDomains],
+      [
+        'BecTrustedRelationshipsController_update_v1',
+        '↑ high when body.expiresAt',
+        W.relationshipExpiry,
+      ],
+    ]);
+    const id = '0190f0f0-0000-7000-8000-0000000000c1';
+    expect(risk('bec_protected_brands_create', { body: { name: 'Acme Pay' } }).risk).toBe('low');
+    expect(
+      risk('bec_protected_brands_create', { body: { name: 'Acme Pay', domains: ['a.example'] } })
+        .risk,
+    ).toBe('high');
+    expect(
+      risk('bec_protected_brands_update', { id, body: { version: 1, enabled: false } }).risk,
+    ).toBe('high');
+    expect(risk('bec_trusted_relationships_create', { body: {} }).risk).toBe('high');
+    expect(
+      risk('bec_trusted_relationships_update', { id, body: { version: 1, reason: 'x' } }).risk,
+    ).toBe('low');
   });
 
   it('each row escalates; harmless changes keep the registry risk', () => {

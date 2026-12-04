@@ -17,6 +17,7 @@ import { MetricsService } from '@email-gateway/common';
 import { createLogger } from '@email-gateway/logger';
 import {
   BEC_PLATFORM_DEFAULTS,
+  type BecAccountRisk,
   type BecEffectiveSettings,
   becRuleEvidenceSchema,
   normalizedEngineResultSchema,
@@ -43,7 +44,9 @@ import {
   type BecTenantRecord,
   type BecUrlResultRow,
   InconsistentBecReadError,
+  UNKNOWN_ACCOUNT_RISK,
 } from './bec-store';
+import type { SenderDomainAgeChecker } from './sender-domain-age';
 import { BecEngine } from './bec.engine';
 import { SenderIntel, type SenderIntelQuery } from './sender-intel';
 import type { BudgetResult } from './bec-metrics';
@@ -113,8 +116,13 @@ class FakeStore implements BecStore {
     suppressions: [],
     urlSettingsRow: null,
     atoDetection: false,
+    atoEnabled: false,
+    protectedBrands: [],
+    trustedRelationships: [],
   };
   history = new Map<string, BecHistoryRead>();
+  account: BecAccountRisk | null = null;
+  accountAddresses: string[] = [];
   failOn: { read: string; error: Error } | null = null;
   readonly calls: string[] = [];
 
@@ -156,13 +164,18 @@ class FakeStore implements BecStore {
   }
   loadHistory(
     _: bigint,
-    scope: 'sender' | 'pair',
+    scope: 'sender' | 'pair' | 'name',
     keys: readonly string[],
   ): Promise<BecHistoryRead[]> {
     this.guard('history');
     return Promise.resolve(
       keys.map((k) => this.history.get(`${scope}:${k}`)).filter((r): r is BecHistoryRead => !!r),
     );
+  }
+  loadAccountRisk(_: bigint, address: string): Promise<BecAccountRisk | null> {
+    this.guard('account');
+    this.accountAddresses.push(address);
+    return Promise.resolve(this.account ?? { ...UNKNOWN_ACCOUNT_RISK });
   }
 }
 
@@ -234,6 +247,7 @@ function build(
     textMaxBytes?: number;
     outboundObservations?: boolean;
     senderIntel?: SenderIntel | null;
+    senderDomainAge?: SenderDomainAgeChecker | null;
   } = {},
 ) {
   const store = new FakeStore();
@@ -281,6 +295,7 @@ function build(
     urlSettings,
     outboundObservations: options.outboundObservations ?? false,
     senderIntel: options.senderIntel ?? null,
+    senderDomainAge: options.senderDomainAge ?? null,
     readiness: { localModel: 'bec-lr/1' },
     metrics,
     logger,
@@ -315,7 +330,7 @@ function ctx(
       open: () => Promise.resolve(Readable.from([])),
     },
     settings: s,
-    settingsVersion: 'bec-map/2;p=000000000000;t=none',
+    settingsVersion: 'bec-map/3;p=000000000000;t=none',
     ...overrides,
   };
 }
@@ -407,7 +422,7 @@ describe('BecEngine (step 4.4 B4)', () => {
     const row = out.childRows!.bec!.result;
     expect(row).toMatchObject({
       lifecycleRound: 0,
-      rulesVersion: 'bec-map/2',
+      rulesVersion: 'bec-map/3',
       lexiconVersion: data.lexicon.version,
       textVersion: 'bec-text/1',
       deterministicVerdict: 'malicious',
@@ -881,6 +896,136 @@ describe('BecEngine (step 4.4 B4)', () => {
         definite(await run(noParse.engine, ctx(outbound))).childRows!.bec!.result
           .outboundObservations,
       ).toMatchObject({ status: 'unavailable', reason: 'parse_row_missing' });
+    });
+  });
+
+  describe('step ATP-7 (bec-map/3)', () => {
+    const outbound = {
+      direction: 'outbound' as const,
+      envelope: {
+        clientIp: '10.0.0.5',
+        clientHelo: null,
+        clientName: null,
+        envelopeFrom: 'Finance@AcmeCorp.test',
+        recipients: ['billing@globexsupplies.test'],
+        queueId: null,
+      },
+    };
+    const GIFT_TEXT = 'Please buy gift cards today and send me the codes. It is urgent.';
+    const prepareOutbound = (t: ReturnType<typeof build>, ato: boolean) => {
+      t.store.headers = {
+        From: ['Finance <finance@acmecorp.test>'],
+        To: ['billing@globexsupplies.test'],
+      };
+      t.store.subject = 'Request';
+      t.store.finals = [
+        { engine: 'rspamd', outcome: 'clean' },
+        { engine: 'url', outcome: 'clean' },
+      ];
+      t.store.tenant = { ...t.store.tenant, atoDetection: ato, atoEnabled: ato };
+      withText(t.store, t.parts, GIFT_TEXT);
+    };
+    const critical: BecAccountRisk = {
+      version: 'bec-account-risk/1',
+      accountKnown: true,
+      riskScore: 91,
+      riskLevel: 'critical',
+      incidentActive: true,
+    };
+
+    it('observe mode (default) stays skipped and stores the account snapshot', async () => {
+      const t = build({ outboundObservations: true });
+      prepareOutbound(t, true);
+      t.store.account = critical;
+      const out = definite(await run(t.engine, ctx(outbound)));
+      expect(out.result).toMatchObject({
+        outcome: 'skipped',
+        reasonCodes: ['bec.not_inbound'],
+        score: null,
+      });
+      expect(out.childRows!.bec!.result.rules).toEqual([]);
+      expect(out.childRows!.bec!.result.accountRisk).toEqual(critical);
+      // The envelope sender (lower case) is the account, never a header address.
+      expect(t.store.accountAddresses).toEqual(['finance@acmecorp.test']);
+    });
+
+    it('no ATO: no account read and no snapshot', async () => {
+      const t = build({ outboundObservations: true });
+      prepareOutbound(t, false);
+      const out = definite(await run(t.engine, ctx(outbound)));
+      expect(t.store.calls).not.toContain('account');
+      expect(out.childRows!.bec!.result.accountRisk).toBeUndefined();
+    });
+
+    it('evaluate mode: O1 + O2 from the snapshot and observations → malicious', async () => {
+      const t = build({ outboundObservations: false });
+      prepareOutbound(t, true);
+      t.store.account = critical;
+      const evaluate = settings({ outbound: { mode: 'evaluate' } });
+      const out = definite(await run(t.engine, ctx(outbound, evaluate)));
+      expect(out.result).toMatchObject({
+        outcome: 'malicious',
+        score: 85,
+        reasonCodes: ['bec.outbound.compromised_financial_request', 'bec.outbound.account_at_risk'],
+      });
+      const row = out.childRows!.bec!.result;
+      expect(row.rules.map((r) => r.id)).toEqual(['O1', 'O2']);
+      for (const rule of row.rules) {
+        expect(becRuleEvidenceSchema.safeParse((rule.evidence as unknown[])[0]).success).toBe(true);
+      }
+      expect(row.inputs.text).toBe('complete');
+      // Observations are computed in evaluate mode even with the 8.4 switch off.
+      expect(row.outboundObservations).toMatchObject({ status: 'complete' });
+      expect(row.accountRisk).toEqual(critical);
+      expect(row.ai).toBeNull();
+      expect(out.childRows!.bec!.history).toEqual([]);
+    });
+
+    it('evaluate mode without ATO: nothing fired → clean; a read failure → unknown', async () => {
+      const t = build();
+      prepareOutbound(t, false);
+      const evaluate = settings({ outbound: { mode: 'evaluate' } });
+      expect(definite(await run(t.engine, ctx(outbound, evaluate))).result).toMatchObject({
+        outcome: 'clean',
+        reasonCodes: ['clean.below_threshold'],
+      });
+      const missing = build();
+      prepareOutbound(missing, false);
+      missing.parts.objects.clear();
+      expect(definite(await run(missing.engine, ctx(outbound, evaluate))).result).toMatchObject({
+        outcome: 'unknown',
+        reasonCodes: ['bec.content_incomplete'],
+      });
+    });
+
+    it('sender-domain age: new → N1; unavailable → informational code; skipped for tenant mail', async () => {
+      const checks: string[] = [];
+      const checker = (age: 'new' | 'unavailable'): SenderDomainAgeChecker => ({
+        check: (domain) => {
+          checks.push(domain);
+          return Promise.resolve(age);
+        },
+      });
+      const fresh = build({ senderDomainAge: checker('new') });
+      const envelope = partner(fresh.store, 'Hello');
+      withText(fresh.store, fresh.parts, 'See you at the meeting.');
+      const off = settings({ ai: { llm: 'off', localModel: 'off' } });
+      const out = definite(await run(fresh.engine, ctx({ envelope }, off)));
+      expect(out.result.reasonCodes).toContain('bec.sender.new_domain');
+      expect(checks).toEqual(['partner.test']);
+      expect(await fresh.registry.metrics()).toMatch(
+        /bec_sender_domain_age_total\{result="new"[^}]*\} 1/,
+      );
+
+      const down = build({ senderDomainAge: checker('unavailable') });
+      const downEnvelope = partner(down.store, 'Hello');
+      withText(down.store, down.parts, 'See you at the meeting.');
+      const downOut = definite(await run(down.engine, ctx({ envelope: downEnvelope }, off)));
+      expect(downOut.result.outcome).toBe('clean');
+      expect(downOut.result.reasonCodes).toEqual([
+        'bec.sender.domain_age_unavailable',
+        'clean.below_threshold',
+      ]);
     });
   });
 

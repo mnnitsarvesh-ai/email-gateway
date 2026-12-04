@@ -348,6 +348,8 @@ function becDetails(message: FixtureMessage, engine: Engine): Bec {
             },
           ]
         : [],
+    brands: [],
+    accountRisk: null,
   };
 }
 

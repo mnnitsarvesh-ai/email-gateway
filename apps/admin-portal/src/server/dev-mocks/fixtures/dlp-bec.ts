@@ -44,6 +44,8 @@ type Incident = ListItem<'DlpIncidentsController_list_v1'>;
 type Executive = ListItem<'BecExecutivesController_list_v1'>;
 type Vendor = ListItem<'BecVendorsController_list_v1'>;
 type Trusted = ListItem<'BecTrustedSendersController_list_v1'>;
+type Brand = ListItem<'BecProtectedBrandsController_list_v1'>;
+type Relationship = ListItem<'BecTrustedRelationshipsController_list_v1'>;
 type Feedback = ListItem<'BecFeedbackController_list_v1'>;
 type Suppression = ListItem<'BecFeedbackController_listSuppressions_v1'>;
 
@@ -58,6 +60,8 @@ interface OrgState {
   executives: Executive[];
   vendors: Vendor[];
   trusted: Trusted[];
+  brands: Brand[];
+  relationships: Relationship[];
   feedback: Feedback[];
   suppressions: Suppression[];
   idempotency: Map<string, FixtureResponse>;
@@ -86,6 +90,8 @@ export const FIXTURE_DLP_BEC_LIMITS = {
   executives: 100,
   vendors: 200,
   trustedSenders: 500,
+  protectedBrands: 50,
+  trustedRelationships: 1000,
   patternTestsPerMinute: 30,
   exceptionMaxDays: 365,
 } as const;
@@ -419,6 +425,8 @@ function seed(orgId: string): OrgState {
         updatedByUserId: admin,
       },
     ],
+    brands: [],
+    relationships: [],
     trusted: [
       {
         ...becAudit('trusted:partner', 30, 20),
@@ -2061,6 +2069,249 @@ const becSenders: FixtureHandlers = {
   }),
 };
 
+// ---------------------------------------------------------------------------------------------
+// Protected brands and trusted relationships (step ATP-7 G11)
+// ---------------------------------------------------------------------------------------------
+
+const brandNotFound = () =>
+  apiError(404, 'bec_protected_brand_not_found', 'Protected brand not found');
+const relationshipNotFound = () =>
+  apiError(404, 'bec_trusted_relationship_not_found', 'Trusted relationship not found');
+const brandKey = (id: string) => `tenant.${id.replace(/-/g, '')}`;
+const withRelationshipExpiry = (r: Relationship): Relationship => ({
+  ...r,
+  expired: Date.parse(r.expiresAt) <= Date.now(),
+});
+
+function brandWrite(request: FixtureRequest, state: OrgState, brand: Brand | null) {
+  const body = bodyOf(request);
+  const create = brand === null;
+  const domains = stringList(body, 'domains', { max: 20, itemMax: 253 });
+  const problems = [
+    ...unknownKeys(body, [...(create ? [] : ['version']), 'name', 'aliases', 'domains', 'enabled']),
+    textProblem(body, 'name', 2, 128, create),
+    ...domains.problems,
+    ...listProblems(body, 'aliases', 10, 2, 128),
+    typeof body.name === 'string' && /^\S{1,3}$/.test(normalizedName(body.name))
+      ? 'name: A one-word brand name needs at least 4 characters'
+      : null,
+  ].filter((p): p is string => p !== null);
+  if (problems.length) return invalid(problems);
+  if (brand) {
+    const conflict = checkVersion(body, brand.version);
+    if (conflict) return conflict;
+  }
+  const freemail = (domains.value ?? []).findIndex(isFreemail);
+  if (freemail >= 0) {
+    return apiError(
+      422,
+      'brand_domain_freemail',
+      'A free-mail domain cannot be an official brand domain',
+      { index: freemail },
+    );
+  }
+  if (typeof body.name === 'string') {
+    const key = normalizedName(body.name);
+    const taken = state.brands.find((b) => b.id !== brand?.id && b.normalizedName === key);
+    if (taken)
+      return apiError(
+        409,
+        'protected_brand_exists',
+        'A protected brand with this normalized name exists',
+        { id: taken.id },
+      );
+  }
+  const at = nowIso();
+  const lower = (list: unknown) => [
+    ...new Set((list as string[]).map((v) => v.trim().toLowerCase())),
+  ];
+  if (!brand) {
+    if (state.brands.length >= FIXTURE_DLP_BEC_LIMITS.protectedBrands) {
+      return limitReached('bec_protected_brands', FIXTURE_DLP_BEC_LIMITS.protectedBrands);
+    }
+    const id = newId();
+    const created: Brand = {
+      id,
+      name: String(body.name).trim(),
+      normalizedName: normalizedName(String(body.name)),
+      aliases: ((body.aliases as string[] | undefined) ?? []).map((a) => a.trim()),
+      domains: lower(body.domains ?? []),
+      enabled: body.enabled !== false,
+      policyKey: brandKey(id),
+      updatedByUserId: actorOf(request),
+      version: 1,
+      createdByUserId: actorOf(request),
+      createdAt: at,
+      updatedAt: at,
+    };
+    state.brands.unshift(created);
+    return ok('BecProtectedBrandsController_create_v1', created, 201);
+  }
+  Object.assign(brand, {
+    ...(typeof body.name === 'string'
+      ? { name: body.name.trim(), normalizedName: normalizedName(body.name) }
+      : {}),
+    ...(Array.isArray(body.aliases) ? { aliases: body.aliases } : {}),
+    ...(Array.isArray(body.domains) ? { domains: lower(body.domains) } : {}),
+    ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+    version: brand.version + 1,
+    updatedByUserId: actorOf(request),
+    updatedAt: at,
+  });
+  return ok('BecProtectedBrandsController_update_v1', brand);
+}
+
+const becBrands: FixtureHandlers = {
+  BecProtectedBrandsController_list_v1: handler((request, state) =>
+    ok(
+      'BecProtectedBrandsController_list_v1',
+      page(
+        state.brands.filter((b) => flag(request.query, 'enabled', b.enabled)),
+        request.query,
+      ),
+    ),
+  ),
+  BecProtectedBrandsController_get_v1: handler((request, state) => {
+    const brand = state.brands.find((b) => b.id === request.params.id);
+    return brand ? ok('BecProtectedBrandsController_get_v1', brand) : brandNotFound();
+  }),
+  BecProtectedBrandsController_create_v1: handler((request, state) =>
+    brandWrite(request, state, null),
+  ),
+  BecProtectedBrandsController_update_v1: handler((request, state) => {
+    const brand = state.brands.find((b) => b.id === request.params.id);
+    return brand ? brandWrite(request, state, brand) : brandNotFound();
+  }),
+  BecProtectedBrandsController_remove_v1: handler((request, state) => {
+    const brand = state.brands.find((b) => b.id === request.params.id);
+    if (!brand) return brandNotFound();
+    const conflict = checkDeleteVersion(request, brand.version);
+    if (conflict) return conflict;
+    state.brands = state.brands.filter((b) => b.id !== brand.id);
+    return noContent();
+  }),
+  BecTrustedRelationshipsController_list_v1: handler((request, state) =>
+    ok(
+      'BecTrustedRelationshipsController_list_v1',
+      page(
+        state.relationships
+          .map(withRelationshipExpiry)
+          .filter(
+            (r) =>
+              !request.query.get('senderKind') || request.query.get('senderKind') === r.senderKind,
+          ),
+        request.query,
+      ),
+    ),
+  ),
+  BecTrustedRelationshipsController_get_v1: handler((request, state) => {
+    const found = state.relationships.find((r) => r.id === request.params.id);
+    return found
+      ? ok('BecTrustedRelationshipsController_get_v1', withRelationshipExpiry(found))
+      : relationshipNotFound();
+  }),
+  BecTrustedRelationshipsController_create_v1: handler((request, state) => {
+    const body = bodyOf(request);
+    const problems = [
+      ...unknownKeys(body, [
+        'senderKind',
+        'senderValue',
+        'recipientAddress',
+        'reason',
+        'expiresAt',
+      ]),
+      enumProblem(body, 'senderKind', ['address', 'domain'], true),
+      textProblem(body, 'senderValue', 3, 320, true),
+      textProblem(body, 'recipientAddress', 3, 320, true),
+      textProblem(body, 'reason', 1, 512, true),
+      body.expiresAt === undefined
+        ? 'expiresAt: Required'
+        : expiryProblem(body.expiresAt, 'expiresAt', 365, false),
+    ].filter((p): p is string => p !== null);
+    if (problems.length) return invalid(problems);
+    const senderKind = body.senderKind as Relationship['senderKind'];
+    const senderValue = String(body.senderValue).trim().toLowerCase();
+    const recipientAddress = String(body.recipientAddress).trim().toLowerCase();
+    if (senderKind === 'domain' && isFreemail(senderValue)) {
+      return apiError(
+        422,
+        'trusted_domain_freemail',
+        'A free-mail domain cannot be a trusted sender domain; trust the address instead',
+      );
+    }
+    if (
+      !/^[^\s@]+@[^\s@]+$/.test(recipientAddress) ||
+      isFreemail(recipientAddress.split('@')[1]!)
+    ) {
+      return apiError(
+        422,
+        'recipient_not_tenant',
+        'The recipient must be an address on an active domain of the organization',
+      );
+    }
+    const taken = state.relationships.find(
+      (r) =>
+        r.senderKind === senderKind &&
+        r.senderValue === senderValue &&
+        r.recipientAddress === recipientAddress,
+    );
+    if (taken)
+      return apiError(
+        409,
+        'trusted_relationship_exists',
+        'This trusted relationship (sender and recipient) exists',
+        { id: taken.id },
+      );
+    if (state.relationships.length >= FIXTURE_DLP_BEC_LIMITS.trustedRelationships) {
+      return limitReached('bec_trusted_relationships', FIXTURE_DLP_BEC_LIMITS.trustedRelationships);
+    }
+    const at = nowIso();
+    const created: Relationship = {
+      id: newId(),
+      senderKind,
+      senderValue,
+      recipientAddress,
+      reason: String(body.reason).trim(),
+      expiresAt: String(body.expiresAt),
+      expired: false,
+      version: 1,
+      createdByUserId: actorOf(request),
+      createdAt: at,
+      updatedAt: at,
+    };
+    state.relationships.unshift(created);
+    return ok('BecTrustedRelationshipsController_create_v1', created, 201);
+  }),
+  BecTrustedRelationshipsController_update_v1: handler((request, state) => {
+    const found = state.relationships.find((r) => r.id === request.params.id);
+    if (!found) return relationshipNotFound();
+    const body = bodyOf(request);
+    const problems = [
+      ...unknownKeys(body, ['version', 'reason', 'expiresAt']),
+      textProblem(body, 'reason', 1, 512, false),
+      body.expiresAt === undefined ? null : expiryProblem(body.expiresAt, 'expiresAt', 365, false),
+    ].filter((p): p is string => p !== null);
+    if (problems.length) return invalid(problems);
+    const conflict = checkVersion(body, found.version);
+    if (conflict) return conflict;
+    Object.assign(found, {
+      ...(typeof body.reason === 'string' ? { reason: body.reason.trim() } : {}),
+      ...(typeof body.expiresAt === 'string' ? { expiresAt: body.expiresAt } : {}),
+      version: found.version + 1,
+      updatedAt: nowIso(),
+    });
+    return ok('BecTrustedRelationshipsController_update_v1', withRelationshipExpiry(found));
+  }),
+  BecTrustedRelationshipsController_remove_v1: handler((request, state) => {
+    const found = state.relationships.find((r) => r.id === request.params.id);
+    if (!found) return relationshipNotFound();
+    const conflict = checkDeleteVersion(request, found.version);
+    if (conflict) return conflict;
+    state.relationships = state.relationships.filter((r) => r.id !== found.id);
+    return noContent();
+  }),
+};
+
 /** Every DLP and BEC operation the portal's DLP and BEC tabs call (the fixture test checks it). */
 export const DLP_BEC_OPERATIONS: readonly OperationId[] = [
   ...Object.keys(dlpPolicies),
@@ -2070,6 +2321,7 @@ export const DLP_BEC_OPERATIONS: readonly OperationId[] = [
   ...Object.keys(dlpCompliance),
   ...Object.keys(becProfiles),
   ...Object.keys(becSenders),
+  ...Object.keys(becBrands),
 ] as OperationId[];
 
 export const fixtures: FixtureHandlers = {
@@ -2080,4 +2332,5 @@ export const fixtures: FixtureHandlers = {
   ...dlpCompliance,
   ...becProfiles,
   ...becSenders,
+  ...becBrands,
 };

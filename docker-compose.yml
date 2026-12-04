@@ -286,6 +286,9 @@ x-bec-env: &bec-env
   BEC_MAX_EXECUTIVES: ${BEC_MAX_EXECUTIVES:-500}
   BEC_MAX_VENDORS: ${BEC_MAX_VENDORS:-2000}
   BEC_MAX_TRUSTED_SENDERS: ${BEC_MAX_TRUSTED_SENDERS:-1000}
+  # Step ATP-7 G1/G2: protected brands and trusted relationships per organization.
+  BEC_MAX_PROTECTED_BRANDS: ${BEC_MAX_PROTECTED_BRANDS:-50}
+  BEC_MAX_TRUSTED_RELATIONSHIPS: ${BEC_MAX_TRUSTED_RELATIONSHIPS:-1000}
 
 # Data loss prevention platform values (step 4.5 §5, docs/plan/steps/13-dlp.md D18, D21). The
 # bounds block is shared by the email-worker (dlp engine) and the api (scan settings bounds,
@@ -2009,6 +2012,9 @@ services:
       BEC_TENANT_DATA_CACHE_TTL_MS: ${BEC_TENANT_DATA_CACHE_TTL_MS:-30000}
       # Step 8.4 D6: outbound observations for organizations with ato_detection (verdict unchanged).
       BEC_OUTBOUND_OBSERVATIONS_ENABLED: ${BEC_OUTBOUND_OBSERVATIONS_ENABLED:-true}
+      # Step ATP-7 G3: sender-domain age (RDAP through the url engine's fetcher and cache).
+      BEC_SENDER_DOMAIN_AGE_ENABLED: ${BEC_SENDER_DOMAIN_AGE_ENABLED:-true}
+      BEC_SENDER_DOMAIN_AGE_TIMEOUT_MS: ${BEC_SENDER_DOMAIN_AGE_TIMEOUT_MS:-2000}
       # Data loss prevention (step 4.5, docs/plan/steps/13-dlp.md §5): the dlp engine (scan.dlp,
       # stage 1), the extractor child pool and the evidence sweeper (keys: x-dlp-env). The
       # evidence key-encryption key reaches only this service and the api (D24).

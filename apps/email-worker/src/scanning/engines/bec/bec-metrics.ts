@@ -28,8 +28,24 @@ export const BEC_READS = [
   'message',
   'tenant',
   'history',
+  // Step ATP-7 G7: the ATO account snapshot (`ato_settings`, `ato_accounts`).
+  'account',
 ] as const;
 export type BecRead = (typeof BEC_READS)[number];
+
+/**
+ * `bec_sender_domain_age_total{result}` (step ATP-7 G3): one sender-domain age check of an inbound
+ * message: `new`, `established`, `not_found`, `unavailable` (error or timeout), or `skipped`
+ * (not eligible: tenant, vendor, free-mail or brand domain, trusted, or the check is disabled).
+ */
+export const SENDER_DOMAIN_AGE_RESULTS = [
+  'new',
+  'established',
+  'not_found',
+  'unavailable',
+  'skipped',
+] as const;
+export type SenderDomainAgeResult = (typeof SENDER_DOMAIN_AGE_RESULTS)[number];
 
 export const BEC_INPUTS = {
   auth: ['available', 'failed', 'missing', 'not_in_round'],
@@ -76,6 +92,7 @@ export class BecMetrics {
   readonly outboundObservations: Counter<'status'>;
   readonly senderIntelChecks: Counter<'status'>;
   readonly fingerprintRuns: Counter<'status'>;
+  readonly senderDomainAge: Counter<'result'>;
 
   /** One instance per registry (the engine, the repository hook and the sweeper share it). */
   static for(registry: MetricsService): BecMetrics {
@@ -168,6 +185,12 @@ export class BecMetrics {
       ['status'],
     );
     for (const status of ['computed', 'unavailable']) this.fingerprintRuns.inc({ status }, 0);
+    this.senderDomainAge = metrics.counter(
+      'bec_sender_domain_age_total',
+      'Sender-domain age (RDAP) checks of inbound mail (step ATP-7 G3), by result (new, established, not_found, unavailable, skipped)',
+      ['result'],
+    );
+    for (const result of SENDER_DOMAIN_AGE_RESULTS) this.senderDomainAge.inc({ result }, 0);
     // Zero series so the alert rules see them before the first event.
     for (const status of OUTBOUND_OBSERVATION_STATUSES)
       this.outboundObservations.inc({ status }, 0);
@@ -241,6 +264,11 @@ export class BecMetrics {
   /** Step ATP-4 A3: one sender TI check (lookup counts are `ti_lookup_total{consumer="bec"}`). */
   senderIntel(status: BecSenderTiStatus): void {
     this.senderIntelChecks.inc({ status });
+  }
+
+  /** Step ATP-7 G3: one sender-domain age check (or skip) of an inbound message. */
+  domainAge(result: SenderDomainAgeResult): void {
+    this.senderDomainAge.inc({ result });
   }
 
   /** Step ATP-5 C2: one campaign fingerprint computation of an inbound round. */

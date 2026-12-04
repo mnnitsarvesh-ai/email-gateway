@@ -8,6 +8,10 @@
  * control; the Aadhaar compliance basis needs `dlp:compliance_manage` and an MFA session (the
  * seeded MFA organization admin records and withdraws it; an admin without MFA sees the
  * MFA-required state); beta's rows are never visible to alpha. Every write is checked on the api.
+ * Step ATP-7 G12 (docs/plan/steps/46-atp-bec-impersonation-ato.md): the analyst adds, edits and
+ * deletes a protected brand (its policy key shown) and a trusted relationship (recipient on
+ * alpha's active domain; a recipient on beta's domain is refused with recipient_not_tenant); the
+ * BEC settings show the Outbound mode.
  */
 import type { Locator, Page } from '@playwright/test';
 import { signIn } from '../support/auth';
@@ -274,6 +278,79 @@ test('security analyst: BEC executives, vendors, trusted senders and a suppressi
   expect(gone.status).toBe(404);
 });
 
+test('security analyst: protected brands and trusted relationships (step ATP-7)', async ({
+  page,
+}) => {
+  await signIn(page, 'alphaAnalyst', { next: '/policies?tab=bec' });
+
+  // Protected brand: create (policy key shown), disable, delete.
+  let panel = await openSection(page, 'bec', 'Protected brands');
+  await panel.getByRole('button', { name: 'New protected brand' }).click();
+  let sheet = page.getByRole('dialog', { name: 'New protected brand' });
+  const brand = `Example Payroll ${RUN}`;
+  await sheet.getByRole('textbox', { name: 'Brand name (required)' }).fill(brand);
+  await sheet
+    .getByRole('textbox', { name: 'Official domains (optional)' })
+    .fill(`payroll-brand-${RUN}.e2e-portal.test`);
+  await expectNoSeriousA11yViolations(page, 'new protected brand sheet');
+  await sheet.getByRole('button', { name: 'Add brand' }).click();
+  await expect(sheet).toHaveCount(0);
+  const brandRow = panel.getByRole('row').filter({ hasText: brand });
+  await expect(brandRow).toBeVisible();
+  await expect(brandRow).toContainText(/tenant\.[0-9a-f]{32}/);
+  const listed = await bff(page, 'GET', '/bec/protected-brands?limit=100');
+  expect(listed.status).toBe(200);
+  const created = (
+    listed.body as { data: Array<{ id: string; name: string; policyKey: string }> }
+  ).data.find((b) => b.name === brand);
+  expect(created?.policyKey).toBe(`tenant.${created?.id.replace(/-/g, '')}`);
+  await rowAction(page, panel, brand, 'Edit');
+  sheet = page.getByRole('dialog').last();
+  await sheet.getByRole('switch', { name: 'Enabled' }).click();
+  await sheet.getByRole('button', { name: /^Save/ }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(panel.getByRole('row').filter({ hasText: brand })).toContainText(/Disabled/i);
+  await rowAction(page, panel, brand, 'Delete');
+  await confirm(page, /^(Delete|Remove)/);
+  await expect(panel.getByRole('row').filter({ hasText: brand })).toHaveCount(0);
+
+  // Trusted relationship: create (expiry required), edit the reason, delete.
+  panel = await openSection(page, 'bec', 'Trusted relationships');
+  await panel.getByRole('button', { name: 'New trusted relationship' }).click();
+  sheet = page.getByRole('dialog', { name: 'New trusted relationship' });
+  const sender = `partner-${RUN}.test`;
+  const expires = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  await sheet.getByRole('textbox', { name: 'Sender domain (required)' }).fill(sender);
+  await sheet
+    .getByRole('textbox', { name: 'Recipient address (required)' })
+    .fill('finance@beta.e2e-portal.test');
+  await sheet.getByRole('textbox', { name: 'Reason (required)' }).fill('Payroll partner (e2e)');
+  await sheet.getByLabel(/^Expires/).fill(expires);
+  await expectNoSeriousA11yViolations(page, 'new trusted relationship sheet');
+  await sheet.getByRole('button', { name: 'Add trusted relationship' }).click();
+  // Another organization's domain is never a tenant recipient.
+  await expect(
+    sheet.getByText('The recipient must be an address on one of your active domains.'),
+  ).toBeVisible();
+  await sheet
+    .getByRole('textbox', { name: 'Recipient address (required)' })
+    .fill('finance@alpha.e2e-portal.test');
+  await sheet.getByRole('button', { name: 'Add trusted relationship' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(panel.getByRole('row').filter({ hasText: sender })).toBeVisible();
+  await rowAction(page, panel, sender, 'Edit');
+  sheet = page.getByRole('dialog').last();
+  await sheet
+    .getByRole('textbox', { name: 'Reason (required)' })
+    .fill('Payroll partner, renewed (e2e)');
+  await sheet.getByRole('button', { name: /^Save/ }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(panel.getByRole('row').filter({ hasText: sender })).toContainText('renewed');
+  await rowAction(page, panel, sender, 'Delete');
+  await confirm(page, /^(Delete|Remove)/);
+  await expect(panel.getByRole('row').filter({ hasText: sender })).toHaveCount(0);
+});
+
 test('read permission without manage: no editing controls', async ({ page }) => {
   await signIn(page, 'alphaAuditor', { next: '/policies?tab=dlp' });
   const granted = new Set((await me(page)).permissions);
@@ -288,6 +365,8 @@ test('read permission without manage: no editing controls', async ({ page }) => 
     ['bec', 'Executives', 'New executive'],
     ['bec', 'Vendors', 'New vendor'],
     ['bec', 'Trusted senders', 'New trusted sender'],
+    ['bec', 'Protected brands', 'New protected brand'],
+    ['bec', 'Trusted relationships', 'New trusted relationship'],
   ] as const) {
     const panel = await openSection(page, tab, section);
     await expect(panel.getByRole('button', { name: button })).toHaveCount(0);
@@ -379,7 +458,13 @@ test('cross-tenant: beta DLP and BEC rows are never visible to alpha', async ({ 
   expect(executive.status).toBe(404);
   const lift = await bff(page, 'DELETE', `/bec/suppressions/${policies.beta.suppressionId}`);
   expect(lift.status).toBe(404);
-  for (const path of ['/dlp/patterns', '/bec/executives', '/bec/suppressions']) {
+  for (const path of [
+    '/dlp/patterns',
+    '/bec/executives',
+    '/bec/suppressions',
+    '/bec/protected-brands',
+    '/bec/trusted-relationships',
+  ]) {
     const list = await bff(page, 'GET', `${path}?limit=100`);
     expect(list.status).toBe(200);
     expect(JSON.stringify(list.body)).not.toMatch(/BETA-ONLY|beta-only-vendor/);

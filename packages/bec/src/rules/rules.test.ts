@@ -139,7 +139,7 @@ describe('baseline', () => {
       verdict: 'clean',
       score: 0,
       codes: ['clean.below_threshold'],
-      rulesVersion: 'bec-map/2',
+      rulesVersion: 'bec-map/3',
     });
     expect(Object.keys(r.features)).toEqual(AI_FEATURE_NAMES);
   });
@@ -1024,16 +1024,16 @@ describe('feedback suppression (B11)', () => {
 
 describe('shared lists', () => {
   it('rule ids, codes and weights are the B6 table', () => {
-    expect(BEC_RULE_IDS).toHaveLength(50);
-    expect(new Set(BEC_RULES.map((r) => r.code)).size).toBe(50);
+    expect(BEC_RULE_IDS).toHaveLength(58);
+    expect(new Set(BEC_RULES.map((r) => r.code)).size).toBe(58);
     expect(BEC_RULE_BY_ID.get('A6')).toMatchObject({
       severity: 'critical',
       weight: 50,
       category: 'auth',
     });
-    expect(BEC_MAPPER_CODES).toHaveLength(50 + 5 + 1 + 4 + 5);
+    expect(BEC_MAPPER_CODES).toHaveLength(58 + 5 + 1 + 4 + 5 + 1);
     expect(BEC_MAPPER_CODES).toContain('clean.below_threshold');
-    expect(BEC_SUPPRESSIBLE_CODES).toHaveLength(19);
+    expect(BEC_SUPPRESSIBLE_CODES).toHaveLength(22);
     for (const code of BEC_SUPPRESSIBLE_CODES) expect(BEC_MAPPER_CODES).toContain(code);
     expect(AI_INDICATORS).toHaveLength(15);
     expect(AI_FEATURE_NAMES).toHaveLength(49 + 10 + 4 + 7);

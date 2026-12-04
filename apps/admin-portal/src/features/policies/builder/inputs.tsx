@@ -273,6 +273,7 @@ export function ChipsInput({
   maxItems,
   maxItemLength,
   suggestions,
+  suggestionLabels,
   placeholder,
   split = false,
   inputRef,
@@ -286,6 +287,8 @@ export function ChipsInput({
   maxItems?: number | null;
   maxItemLength?: number | null;
   suggestions?: readonly string[] | null;
+  /** Labels of suggestions (shown next to the value in the list). */
+  suggestionLabels?: ReadonlyMap<string, string>;
   placeholder?: string;
   split?: boolean;
   inputRef?: (element: HTMLElement | null) => void;
@@ -343,7 +346,7 @@ export function ChipsInput({
       {suggestions && suggestions.length > 0 ? (
         <datalist id={listId}>
           {suggestions.map((s) => (
-            <option key={s} value={s} />
+            <option key={s} value={s} label={suggestionLabels?.get(s)} />
           ))}
         </datalist>
       ) : null}

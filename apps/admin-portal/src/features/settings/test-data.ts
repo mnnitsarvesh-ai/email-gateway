@@ -168,6 +168,7 @@ export const BEC: Extract<EngineView, { engine: 'bec' }> = {
       llmDailyCallLimit: { min: 0, max: 500 },
       raiseConfidence: { min: 0.5, max: 0.99 },
     },
+    outbound: { mode: ['observe', 'evaluate'] },
   },
   override: null,
   effective: {
@@ -183,6 +184,7 @@ export const BEC: Extract<EngineView, { engine: 'bec' }> = {
       corroborateConfidence: 0.6,
       maliciousBand: 85,
     },
+    outbound: { mode: 'observe' },
   },
   required: false,
   tenantMayDisable: true,

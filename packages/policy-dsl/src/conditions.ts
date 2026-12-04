@@ -456,6 +456,8 @@ export function buildFacts(input: PolicyInput): Facts {
     'bec.rule_codes': input.bec?.ruleCodes,
     'bec.verdict': input.bec?.verdict,
     'bec.ai_raised': input.bec?.aiRaised,
+    // Step ATP-7 G1: [] with a BEC row without brands; unknown without a BEC row.
+    'brand.targets': input.bec ? (input.bec.brandTargets ?? []) : undefined,
     'scan.outcome': input.scan.outcome,
     'scan.verdict': input.scan.verdict,
     'scan.reason_codes': notScanned ? null : input.scan.reasonCodes,

@@ -22,6 +22,9 @@ export type PatternTestResult = SuccessBody<'DlpPatternsController_test_v1'>;
 export type Executive = ListItem<'BecExecutivesController_list_v1'>;
 export type Vendor = ListItem<'BecVendorsController_list_v1'>;
 export type TrustedSender = ListItem<'BecTrustedSendersController_list_v1'>;
+/** Step ATP-7 G11: protected brands and trusted relationships. */
+export type ProtectedBrand = ListItem<'BecProtectedBrandsController_list_v1'>;
+export type TrustedRelationship = ListItem<'BecTrustedRelationshipsController_list_v1'>;
 export type BecFeedback = ListItem<'BecFeedbackController_list_v1'>;
 export type Suppression = ListItem<'BecFeedbackController_listSuppressions_v1'>;
 

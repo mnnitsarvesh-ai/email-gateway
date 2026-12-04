@@ -344,10 +344,12 @@ describe('tool sweep over every enabled read (§9 item 4)', () => {
     // reads (+ the 3 tenant and 5 platform threat-intelligence reads) + 194 writes (+ the 4
     // tenant threat-indicator writes); step AI-7a (design note 40 D3): 401 = 217 reads (+ the 3
     // own-account reads, − the 4 cross-organization reads) + 184 writes (− the 10
-    // cross-organization writes).
-    expect(ENABLED_READS).toHaveLength(217);
-    expect(ENABLED_WRITES).toHaveLength(184);
-    expect(ENABLED_TOOLS).toHaveLength(401);
+    // cross-organization writes); step ATP-4/ATP-5 add 6 own-organization reads (223); step
+    // ATP-7 (design note 46 G11): 417 = 227 reads (+ the 4 protected brand and trusted
+    // relationship reads) + 190 writes (+ their 6 confirmed writes).
+    expect(ENABLED_READS).toHaveLength(227);
+    expect(ENABLED_WRITES).toHaveLength(190);
+    expect(ENABLED_TOOLS).toHaveLength(417);
     expect(ENABLED_TOOLS.filter((t) => t.native).map((t) => [t.name, t.access])).toEqual([
       ['report_generate', 'read'],
       ['report_send_email', 'write'],
@@ -750,6 +752,24 @@ const WRITE_SAMPLES: Readonly<Record<string, () => Record<string, unknown>>> = {
   }),
   bec_vendors_update: () => ({ id: unknown(), body: { version: 1, name: 'it sweep' } }),
   bec_vendors_remove: () => ({ id: unknown() }),
+  // Step ATP-7 G11: creates become pending proposals; updates/removes read the record (404).
+  bec_protected_brands_create: () => ({ body: { name: `Sweep Brand ${tag()}` } }),
+  bec_protected_brands_update: () => ({ id: unknown(), body: { version: 1, enabled: false } }),
+  bec_protected_brands_remove: () => ({ id: unknown() }),
+  bec_trusted_relationships_create: () => ({
+    body: {
+      senderKind: 'domain',
+      senderValue: `sweep-${tag()}.example`,
+      recipientAddress: 'finance@sweep.example',
+      reason: sweepReason,
+      expiresAt: inDays(30),
+    },
+  }),
+  bec_trusted_relationships_update: () => ({
+    id: unknown(),
+    body: { version: 1, reason: sweepReason },
+  }),
+  bec_trusted_relationships_remove: () => ({ id: unknown() }),
   bec_feedback_delete_suppression: () => ({ id: unknown() }),
   bec_message_feedback_record: () => ({
     messageId: unknown(),
@@ -1071,6 +1091,9 @@ async function writeTargets(): Promise<Record<string, string>> {
     becExecutives: sha(await p.becExecutiveProfile.findMany({ where, orderBy })),
     becVendors: sha(await p.becVendorProfile.findMany({ where, orderBy })),
     becTrusted: sha(await p.becTrustedSender.findMany({ where, orderBy })),
+    // Step ATP-7 G11.
+    becBrands: sha(await p.tenantProtectedBrand.findMany({ where, orderBy })),
+    becRelationships: sha(await p.becTrustedRelationship.findMany({ where, orderBy })),
     becFeedback: sha(await p.becFeedback.findMany({ where, orderBy })),
     becSuppressions: sha(await p.becSuppressionRule.findMany({ where, orderBy })),
     dlpPolicies: sha(await p.dlpPolicy.findMany({ where, orderBy })),
@@ -1275,6 +1298,9 @@ describe('no write without confirmation: every enabled write (§9 item 4)', () =
         'bec_executives_create',
         'bec_trusted_senders_create',
         'bec_vendors_create',
+        // Step ATP-7 G11: creates without a record to read.
+        'bec_protected_brands_create',
+        'bec_trusted_relationships_create',
         'dlp_dictionaries_create',
         'dlp_exceptions_create',
         'dlp_patterns_create',

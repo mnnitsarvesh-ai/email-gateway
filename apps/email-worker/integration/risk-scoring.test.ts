@@ -718,3 +718,111 @@ describe('risk revision 1 from the sandbox (step 5.1 R13 (a)/(b))', () => {
     expect(await lateSignals(org, round.message.messageId)).toEqual([]);
   });
 });
+
+describe('risk-input/2: the ATO account snapshot (step ATP-7 G7; ADR-0118)', () => {
+  type StoredContribution = { signal: string; codes: string[]; confidence?: string };
+  const orgs: bigint[] = [];
+  afterAll(async () => {
+    // The scan fixtures do not own bec rows: the suite's own rows go first.
+    await fx.prisma.becScanResult.deleteMany({ where: { organizationId: { in: orgs } } });
+  });
+
+  /** The round's `bec_scan_results` row as the bec engine writes it for outbound observe mode. */
+  async function becRow(scan: ScanRound, accountRisk: Record<string, unknown> | null) {
+    await fx.prisma.becScanResult.create({
+      data: {
+        receivedAt: scan.receivedAt,
+        messageId: scan.messageId,
+        organizationId: scan.organizationId,
+        scanId: scan.scanId,
+        lifecycleRound: scan.round,
+        engineVersion: 'bec/1;lex=00000000;fm=00000000;br=00000000',
+        rulesVersion: 'bec-map/3',
+        settingsVersion: 'bec-map/3;p=000000000000;t=none',
+        lexiconVersion: '00000000',
+        textVersion: 'bec-text/1',
+        deterministicScore: 0,
+        score: 0,
+        deterministicVerdict: 'skipped',
+        verdict: 'skipped',
+        inputs: { auth: 'available', url: 'not_in_round', text: 'absent', history: 'disabled' },
+        rules: [],
+        durationMs: 2,
+        ...(accountRisk !== null ? { accountRisk: accountRisk as Prisma.InputJsonObject } : {}),
+      },
+    });
+    // Its final (the reader reads the bec row of a round with a bec final, as written together).
+    await fx.prisma.scanEngineResult.create({
+      data: {
+        receivedAt: scan.receivedAt,
+        messageId: scan.messageId,
+        organizationId: scan.organizationId,
+        scanId: scan.scanId,
+        engine: 'bec',
+        engineVersion: 'bec/1;lex=00000000;fm=00000000;br=00000000',
+        outcome: 'skipped',
+        durationMs: 2,
+        attempt: 1,
+        isFinal: true,
+        reasonCodes: ['bec.not_inbound'],
+        settingsVersion: 'bec-map/3;p=000000000000;t=none',
+        completedAt: new Date(),
+      },
+    });
+  }
+
+  const snapshot = (riskLevel: string, riskScore: number) => ({
+    version: 'bec-account-risk/1',
+    accountKnown: true,
+    riskScore,
+    riskLevel,
+    incidentActive: riskLevel === 'critical',
+  });
+
+  it('an outbound high/critical snapshot scores ato_account_risk; others keep risk-input/1', async () => {
+    const org = await fx.organization('atp7-account');
+    orgs.push(org);
+    const cases: Array<[Record<string, unknown> | null, string, string | null]> = [
+      [snapshot('critical', 95), 'risk-input/2', 'ato_account_risk_critical'],
+      [snapshot('high', 70), 'risk-input/2', 'ato_account_risk_high'],
+      [snapshot('medium', 45), 'risk-input/1', null],
+      [null, 'risk-input/1', null],
+    ];
+    for (const [accountRisk, version, signal] of cases) {
+      const message = await fx.message(org, {
+        eml: Buffer.from('x'),
+        upload: false,
+        envelope: { direction: 'outbound', from: 'finance@corp.example' },
+      });
+      const scan = await openRound(message);
+      await becRow(scan, accountRisk);
+      await finalize(scan, rspamdFinal('clean', ['clean.below_threshold']));
+      const [row] = await rows(scan.scanId, scan.receivedAt);
+      expect(row!.status).toBe('scored');
+      expect(row!.inputVersion).toBe(version);
+      const contributions = row!.contributions as StoredContribution[];
+      const ato = contributions.filter((c) => c.signal.startsWith('ato_account_risk'));
+      if (signal === null) expect(ato).toEqual([]);
+      else {
+        expect(ato).toEqual([
+          expect.objectContaining({
+            signal,
+            codes: [`account:risk.${signal.endsWith('critical') ? 'critical' : 'high'}`],
+            confidence: 'high',
+          }),
+        ]);
+      }
+    }
+  });
+
+  it('an inbound round ignores the column (never an account fact)', async () => {
+    const org = await fx.organization('atp7-inbound');
+    orgs.push(org);
+    const message = await fx.message(org, { eml: Buffer.from('x'), upload: false });
+    const scan = await openRound(message);
+    await becRow(scan, snapshot('critical', 99));
+    await finalize(scan, rspamdFinal('clean', ['clean.below_threshold']));
+    const [row] = await rows(scan.scanId, scan.receivedAt);
+    expect(row!.inputVersion).toBe('risk-input/1');
+  });
+});

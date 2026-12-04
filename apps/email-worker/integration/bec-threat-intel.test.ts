@@ -158,7 +158,7 @@ describe('bec sender threat intelligence: platform rows through the gate (A3)', 
     expect(clean.senderIntel).toMatchObject({ status: 'checked', hits: [] });
     // Engine-level codes only: the deterministic BEC verdict is the same.
     expect(hit.verdict).toBe(clean.verdict);
-    expect(hit.state.bec[0]!.rulesVersion).toBe('bec-map/2');
+    expect(hit.state.bec[0]!.rulesVersion).toBe('bec-map/3');
     expect(
       await counter(
         pipeline,

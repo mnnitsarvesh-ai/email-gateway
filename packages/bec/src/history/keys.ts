@@ -4,6 +4,7 @@ import { registrableDomainOf } from '@email-gateway/url-security';
 import type { Alignment } from '../identity/alignment';
 import { normalizeExtraDomains } from '../identity/freemail';
 import { parseEnvelopeAddress, parseMailboxList } from '../identity/mailbox';
+import { normalizeName } from '../identity/names';
 import type { BecDirection, BecHeaders } from '../rules/types';
 
 /**
@@ -16,8 +17,15 @@ import type { BecDirection, BecHeaders } from '../rules/types';
  */
 
 export const HISTORY_KEY_PREFIX = 'eg-bec-ctx/v1\0';
-export type HistoryScope = 'sender' | 'pair';
-export const HISTORY_MAX_ROWS_PER_MESSAGE = 51;
+/**
+ * `name` (step ATP-7 G4): the normalized From display name; its `infra` holds the fingerprints of
+ * the From registrable domains seen with that name.
+ */
+export type HistoryScope = 'sender' | 'pair' | 'name';
+export const HISTORY_MAX_ROWS_PER_MESSAGE = 52;
+/** Name keys need at least this many tokens and letters (G4 false-positive guard). */
+export const HISTORY_NAME_MIN_TOKENS = 2;
+export const HISTORY_NAME_MIN_LETTERS = 6;
 export const HISTORY_FINGERPRINT_HEX = 16;
 
 const hmac = (key: string | Buffer, message: string): string =>
@@ -26,7 +34,7 @@ const hmac = (key: string | Buffer, message: string): string =>
 export function contextKeyHash(
   key: string | Buffer,
   organizationId: string | bigint,
-  scope: HistoryScope | 'infra',
+  scope: HistoryScope | 'infra' | 'name-domain',
   canonical: string,
 ): string {
   if ((typeof key === 'string' ? Buffer.byteLength(key) : key.length) === 0) {
@@ -99,6 +107,35 @@ export function fingerprintHash(
   );
 }
 
+/**
+ * The canonical `name` key of a display name (G4): the normalized name (bec `normalizeName`)
+ * when it has ≥ 2 tokens and ≥ 6 letters, else null (no name row is read or written).
+ */
+export function canonicalHistoryName(displayName: string | null | undefined): string | null {
+  if (!displayName) return null;
+  const name = normalizeName(displayName);
+  if (name.tokens.length < HISTORY_NAME_MIN_TOKENS) return null;
+  const letters = [...name.normalized].filter((c) => /\p{L}/u.test(c)).length;
+  return letters >= HISTORY_NAME_MIN_LETTERS ? name.normalized : null;
+}
+
+/**
+ * First 16 hex of the keyed hash of a From registrable domain (the `infra[].fp` value of a `name`
+ * row, G4). A separate key domain from the infrastructure fingerprints.
+ */
+export function nameDomainFingerprint(
+  key: string | Buffer,
+  organizationId: string | bigint,
+  registrableDomain: string,
+): string {
+  return contextKeyHash(
+    key,
+    organizationId,
+    'name-domain',
+    registrableDomain.trim().toLowerCase(),
+  ).slice(0, HISTORY_FINGERPRINT_HEX);
+}
+
 export interface HistoryUpdate {
   scope: HistoryScope;
   keyHash: string;
@@ -106,7 +143,10 @@ export interface HistoryUpdate {
   inbound: 0 | 1;
   outbound: 0 | 1;
   receivedAt: Date;
-  /** Sender scope only: the fingerprint hash to add/refresh in `infra`. */
+  /**
+   * Sender scope: the infrastructure fingerprint hash to add/refresh in `infra`; name scope: the
+   * From-domain fingerprint (`nameDomainFingerprint`).
+   */
   fingerprintHash: string | null;
 }
 
@@ -114,6 +154,10 @@ export interface HistoryReadKeys {
   sender: string | null;
   /** One per checked recipient, in recipient order (≤ maxRecipients). */
   pairs: string[];
+  /** Step ATP-7 G4: the `name` row of an eligible From display name (null otherwise). */
+  name: string | null;
+  /** The From-domain fingerprint compared with the name row's entries (null without a domain). */
+  nameDomainFp: string | null;
 }
 
 export interface HistoryMessageInput {
@@ -138,14 +182,35 @@ export interface HistoryMessageInput {
   inboundEligible: boolean;
 }
 
-const fromAddressOf = (headers: BecHeaders): string | null => {
+const fromMailboxOf = (headers: BecHeaders) => {
   for (const [name, values] of Object.entries(headers)) {
     if (name.toLowerCase() !== 'from') continue;
     const mailbox = parseMailboxList(values[0] ?? null).mailboxes.find((m) => m.address);
-    if (mailbox?.address) return canonicalAddress(mailbox.address);
+    if (mailbox?.address) return mailbox;
   }
   return null;
 };
+
+const fromAddressOf = (headers: BecHeaders): string | null => {
+  const mailbox = fromMailboxOf(headers);
+  return mailbox?.address ? canonicalAddress(mailbox.address) : null;
+};
+
+/** The name key and the From-domain fingerprint of an inbound message (G4), or nulls. */
+function nameKeys(
+  key: string | Buffer,
+  organizationId: string | bigint,
+  headers: BecHeaders,
+): { name: string | null; nameDomainFp: string | null } {
+  const mailbox = fromMailboxOf(headers);
+  const canonical = canonicalHistoryName(mailbox?.displayName);
+  const registrable = mailbox?.domain ? registrableDomainOf(mailbox.domain) : null;
+  if (canonical === null || registrable === null) return { name: null, nameDomainFp: null };
+  return {
+    name: contextKeyHash(key, organizationId, 'name', canonical),
+    nameDomainFp: nameDomainFingerprint(key, organizationId, registrable),
+  };
+}
 
 const recipientsOf = (recipients: readonly string[], max: number): string[] => {
   const out: string[] = [];
@@ -165,18 +230,24 @@ export function historyReadKeys(
   input: Omit<HistoryMessageInput, 'inboundEligible'>,
 ): HistoryReadKeys {
   const from = fromAddressOf(input.headers);
-  if (!from) return { sender: null, pairs: [] };
+  if (!from) return { sender: null, pairs: [], name: null, nameDomainFp: null };
+  const names =
+    input.direction === 'inbound'
+      ? nameKeys(key, input.organizationId, input.headers)
+      : { name: null, nameDomainFp: null };
   return {
     sender: contextKeyHash(key, input.organizationId, 'sender', from),
     pairs: recipientsOf(input.recipients, input.maxRecipients)
       .filter((r) => r !== from)
       .map((r) => contextKeyHash(key, input.organizationId, 'pair', canonicalPair(from, r))),
+    ...names,
   };
 }
 
 /**
  * The history update list of one message (round 0 only; B12): inbound → the sender row plus
- * one pair row per recipient (inbound_count), only when `inboundEligible`; outbound / internal → pair rows of the internal
+ * one pair row per recipient (inbound_count) and (step ATP-7 G4) the `name` row of an eligible
+ * From display name, only when `inboundEligible`; outbound / internal → pair rows of the internal
  * sender with each external recipient (outbound_count). ≤ 51 rows, sorted by (scope, key) so
  * concurrent upserts lock rows in the same order.
  */
@@ -213,6 +284,18 @@ export function buildHistoryUpdates(
         outbound: 0,
         receivedAt: input.receivedAt,
         fingerprintHash: null,
+      });
+    }
+    // G4: the display name row with the From-domain fingerprint (eligible names only).
+    const names = nameKeys(key, input.organizationId, input.headers);
+    if (names.name !== null) {
+      updates.push({
+        scope: 'name',
+        keyHash: names.name,
+        inbound: 1,
+        outbound: 0,
+        receivedAt: input.receivedAt,
+        fingerprintHash: names.nameDomainFp,
       });
     }
   } else {

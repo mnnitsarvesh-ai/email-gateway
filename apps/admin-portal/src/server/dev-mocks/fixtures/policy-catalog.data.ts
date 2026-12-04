@@ -12,7 +12,11 @@ export { DEV_MOCK_MARKER } from '../types';
  * regenerate it when the snapshot changes.
  */
 export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog_v1'> = {
-  versions: { dsl: 'policy-dsl/1', input: 'policy-input/1', evaluator: 'policy-eval/2' },
+  versions: {
+    dsl: 'policy-dsl/1',
+    input: 'policy-input/1',
+    evaluator: 'policy-eval/2',
+  },
   platformDefault: {
     id: 'pol-default/1',
     description:
@@ -39,7 +43,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'message',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.envelope.address',
@@ -61,7 +70,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.envelope.domain',
@@ -83,7 +97,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.envelope.local_part',
@@ -105,7 +124,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.header_from.address',
@@ -127,7 +151,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.header_from.domain',
@@ -149,7 +178,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.authenticated.address',
@@ -172,7 +206,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.authenticated.domain',
@@ -194,7 +233,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.trusted',
@@ -217,7 +261,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.department',
@@ -239,7 +288,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'sender.user',
@@ -261,7 +315,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'sender',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'recipient.address',
@@ -283,7 +342,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'recipient',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'recipient.domain',
@@ -305,7 +369,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'recipient',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'recipient.local_part',
@@ -327,7 +396,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'recipient',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'recipient.department',
@@ -349,7 +423,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'recipient',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'recipient.user',
@@ -371,7 +450,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'recipient',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'recipients.count',
@@ -393,7 +477,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'recipient',
       unit: 'count',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'client.ip',
@@ -415,7 +504,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'connection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'client.hostname',
@@ -437,7 +531,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'connection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'auth.spf',
@@ -459,7 +558,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'authentication',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'auth.dkim',
@@ -481,7 +585,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'authentication',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'auth.dmarc',
@@ -503,7 +612,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'authentication',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'auth.arc',
@@ -525,7 +639,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'authentication',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'auth.dmarc_policy',
@@ -547,7 +666,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'authentication',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'message.size_bytes',
@@ -569,7 +693,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'message',
       unit: 'bytes',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachments.count',
@@ -591,7 +720,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: 'count',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachments.total_bytes',
@@ -613,7 +747,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: 'bytes',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachments.truncated',
@@ -635,7 +774,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.extension',
@@ -657,7 +801,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.filename',
@@ -679,7 +828,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.declared_type',
@@ -701,7 +855,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.detected_type',
@@ -723,7 +882,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.type_family',
@@ -755,7 +919,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.size_bytes',
@@ -777,7 +946,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: 'bytes',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.sha256',
@@ -799,7 +973,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.verdict',
@@ -821,7 +1000,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.reason_codes',
@@ -930,7 +1114,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'yara.low',
         'yara.medium',
       ],
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.static_codes',
@@ -987,7 +1176,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.is_archive',
@@ -1009,7 +1203,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.encrypted',
@@ -1031,7 +1230,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'attachment.type_mismatch',
@@ -1053,7 +1257,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'attachments',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'urls.count',
@@ -1075,7 +1284,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: 'count',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'urls.truncated',
@@ -1097,7 +1311,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'urls.rewrite_status',
@@ -1119,7 +1338,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'url.host',
@@ -1141,7 +1365,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'url.domain',
@@ -1163,7 +1392,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'url.scheme',
@@ -1185,7 +1419,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'url.host_kind',
@@ -1207,7 +1446,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'url.verdict',
@@ -1229,7 +1473,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'urls',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'url.reason_codes',
@@ -1338,7 +1587,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'url.unsafe_scheme',
         'url.userinfo',
       ],
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.present',
@@ -1360,7 +1614,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.score',
@@ -1382,7 +1641,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: 'score',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.level',
@@ -1404,7 +1668,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.verdict',
@@ -1436,7 +1705,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.recommended_action',
@@ -1458,7 +1732,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.hard_blocks',
@@ -1490,7 +1769,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.reason_codes',
@@ -1565,6 +1849,8 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'risk.profile.tenant',
         'risk.sandbox.included',
         'risk.scoring_error',
+        'risk.signal.ato_account_risk_critical',
+        'risk.signal.ato_account_risk_high',
         'risk.signal.attachment_archive_attack',
         'risk.signal.attachment_denied_type',
         'risk.signal.attachment_disguised_exec',
@@ -1597,16 +1883,19 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'risk.signal.bec_financial_identifiers',
         'risk.signal.bec_first_contact',
         'risk.signal.bec_first_contact_payment',
+        'risk.signal.bec_forged_reply',
         'risk.signal.bec_forged_return_path',
         'risk.signal.bec_from_invalid',
         'risk.signal.bec_gift_card',
         'risk.signal.bec_new_infrastructure',
+        'risk.signal.bec_outbound_compromised_request',
         'risk.signal.bec_payment_change',
         'risk.signal.bec_payment_request',
         'risk.signal.bec_reply_to_freemail',
         'risk.signal.bec_reply_to_mismatch',
         'risk.signal.bec_reply_without_history',
         'risk.signal.bec_secrecy',
+        'risk.signal.bec_sender_domain_changed',
         'risk.signal.bec_sender_mismatch',
         'risk.signal.bec_urgency',
         'risk.signal.bec_vendor_name',
@@ -1655,6 +1944,7 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'risk.signal.qr_url_threat',
         'risk.signal.sandbox_failed',
         'risk.signal.sandbox_suspicious',
+        'risk.signal.sender_new_domain',
         'risk.signal.sender_ti_malicious',
         'risk.signal.sender_ti_suspicious',
         'risk.signal.spam_bayes',
@@ -1684,7 +1974,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'risk.trust.denied_auth_failure',
         'risk.trust.denied_unauthenticated',
       ],
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.status',
@@ -1706,7 +2001,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'risk.sandbox_outcome',
@@ -1728,7 +2028,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'risk',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'atp.score',
@@ -1751,7 +2056,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: 'score',
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'atp.severity',
@@ -1774,7 +2084,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'qr.present',
@@ -1797,7 +2112,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'qr.url_threat',
@@ -1820,7 +2140,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'qr.decode_incomplete',
@@ -1843,7 +2168,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'ti.match',
@@ -1866,7 +2196,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'ti.sender_match',
@@ -1889,7 +2224,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'ti.tenant_indicator',
@@ -1912,7 +2252,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'threat_protection',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.present',
@@ -1934,7 +2279,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'dlp',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.action',
@@ -1956,7 +2306,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'dlp',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.verdict',
@@ -1978,7 +2333,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'dlp',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.coverage',
@@ -2000,7 +2360,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'dlp',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.max_severity',
@@ -2022,7 +2387,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'dlp',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.categories',
@@ -2055,7 +2425,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'dlp',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'dlp.detector_codes',
@@ -2101,7 +2476,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'dlp.personal_info.india_mobile',
         'dlp.source_code.snippet',
       ],
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'bec.deterministic_verdict',
@@ -2123,7 +2503,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'bec',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'bec.rule_codes',
@@ -2168,8 +2553,10 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'bec.history.first_contact',
         'bec.history.first_contact_lookalike',
         'bec.history.first_contact_payment',
+        'bec.history.forged_reply_subject',
         'bec.history.new_infrastructure',
         'bec.history.reply_without_history',
+        'bec.history.sender_domain_changed',
         'bec.impersonation.executive_freemail',
         'bec.impersonation.executive_name',
         'bec.impersonation.executive_reply_to',
@@ -2183,20 +2570,31 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'bec.lookalike.sender_brand',
         'bec.lookalike.sender_tenant',
         'bec.lookalike.sender_vendor',
+        'bec.outbound.account_at_risk',
+        'bec.outbound.compromised_financial_request',
+        'bec.outbound.phishing_link',
         'bec.reply_to.domain_mismatch',
         'bec.reply_to.freemail',
         'bec.reply_to.lookalike',
         'bec.return_path.domain_mismatch',
         'bec.return_path.forged_header',
         'bec.sender.from_invalid',
+        'bec.sender.new_domain',
         'bec.sender.not_authenticated',
         'bec.sender.sender_mismatch',
+        'bec.trusted_relationship',
+        'bec.trusted_relationship_unauthenticated',
         'bec.trusted_sender',
         'bec.trusted_sender_unauthenticated',
         'bec.vendor.payment_change',
         'bec.vendor.unknown_sender',
       ],
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'bec.verdict',
@@ -2218,7 +2616,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'bec',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: true, holdRule: false },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: true,
+        holdRule: false,
+      },
     },
     {
       name: 'bec.ai_raised',
@@ -2240,7 +2643,40 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'bec',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: true, holdRule: false },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: true,
+        holdRule: false,
+      },
+    },
+    {
+      name: 'brand.targets',
+      type: 'codes',
+      scope: 'message',
+      ops: ['contains_any', 'contains_all', 'exists'],
+      quantified: false,
+      authenticatedIdentity: false,
+      senderIdentity: null,
+      aiDerived: false,
+      strictOnly: false,
+      directions: ['inbound'],
+      values: null,
+      ordered: false,
+      min: null,
+      max: null,
+      description:
+        'Inbound only. Brand keys of the active (unsuppressed) BEC rule evidence: `platform.<brand id>` (dashes as `_`) and `tenant.<protected brand id without dashes>`; empty with a BEC row without brands; unknown without a BEC row.',
+      label: 'Targeted brands',
+      group: 'bec',
+      unit: null,
+      suggestions: null,
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'scan.outcome',
@@ -2262,7 +2698,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'scan',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'scan.verdict',
@@ -2284,7 +2725,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'scan',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'scan.reason_codes',
@@ -2351,8 +2797,10 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'bec.history.first_contact',
         'bec.history.first_contact_lookalike',
         'bec.history.first_contact_payment',
+        'bec.history.forged_reply_subject',
         'bec.history.new_infrastructure',
         'bec.history.reply_without_history',
+        'bec.history.sender_domain_changed',
         'bec.history_unavailable',
         'bec.impersonation.executive_freemail',
         'bec.impersonation.executive_name',
@@ -2370,12 +2818,17 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'bec.lookalike.sender_tenant',
         'bec.lookalike.sender_vendor',
         'bec.not_inbound',
+        'bec.outbound.account_at_risk',
+        'bec.outbound.compromised_financial_request',
+        'bec.outbound.phishing_link',
         'bec.reply_to.domain_mismatch',
         'bec.reply_to.freemail',
         'bec.reply_to.lookalike',
         'bec.return_path.domain_mismatch',
         'bec.return_path.forged_header',
+        'bec.sender.domain_age_unavailable',
         'bec.sender.from_invalid',
+        'bec.sender.new_domain',
         'bec.sender.not_authenticated',
         'bec.sender.sender_mismatch',
         'bec.sender.ti_low_confidence',
@@ -2383,6 +2836,8 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'bec.sender.ti_suspicious',
         'bec.sender.ti_tenant_indicator',
         'bec.sender.ti_unavailable',
+        'bec.trusted_relationship',
+        'bec.trusted_relationship_unauthenticated',
         'bec.trusted_sender',
         'bec.trusted_sender_unauthenticated',
         'bec.vendor.payment_change',
@@ -2618,7 +3073,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
         'yara.low',
         'yara.medium',
       ],
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'scan.failed_engines',
@@ -2640,7 +3100,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'scan',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'scan.unknown_engines',
@@ -2662,7 +3127,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'scan',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'time.window',
@@ -2684,7 +3154,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'time',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'time.date_range',
@@ -2706,7 +3181,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'time',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: true, relaxingWhen: true, holdRule: true },
+      contexts: {
+        when: true,
+        exception: true,
+        relaxingWhen: true,
+        holdRule: true,
+      },
     },
     {
       name: 'ato.risk_score',
@@ -2729,7 +3209,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'account_takeover',
       unit: 'score',
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'ato.risk_level',
@@ -2751,7 +3236,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'account_takeover',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'ato.incident_severity',
@@ -2774,7 +3264,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'account_takeover',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
     {
       name: 'ato.incident_status',
@@ -2797,7 +3292,12 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
       group: 'account_takeover',
       unit: null,
       suggestions: null,
-      contexts: { when: true, exception: false, relaxingWhen: false, holdRule: true },
+      contexts: {
+        when: true,
+        exception: false,
+        relaxingWhen: false,
+        holdRule: true,
+      },
     },
   ],
   operators: [
@@ -2880,27 +3380,76 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
   settingsDefaults: {
     allowRecommendationOverrides: false,
     recipientSplit: true,
-    notices: { senderNonDelivery: true },
-    alerts: { enabled: true },
-    tagging: { platformTagHeader: true, platformTagOutbound: false },
+    notices: {
+      senderNonDelivery: true,
+    },
+    alerts: {
+      enabled: true,
+    },
+    tagging: {
+      platformTagHeader: true,
+      platformTagOutbound: false,
+    },
   },
   enforcement:
     'The policy engine **enforces** the final disposition per recipient when rules are recipient-scoped (`recipientSplit`, step 5.3: ALLOW delivers; QUARANTINE and REQUIRE_APPROVAL create quarantine entries; REJECT discards the recipient) and the strictness floor (hard blocks, failures, the DLP binding and missing data are never weakened), plus TAG/WARN headers in a delivered copy; from step 5.3 the WARN body banner and URL_REWRITE are applied to the delivered copy after the scan when the message allows it (signed, encrypted or oversized messages record a `skipped_*` outcome instead). It **requests** ARCHIVE (performed by the archive-worker, step 8.1), ALERT and sender non-delivery notices (notification-worker). Quarantine release re-validates against the current policy (GET /quarantine/catalog); archiving and journaling are step 8.1.',
   fieldGroups: [
-    { id: 'message', label: 'Message' },
-    { id: 'sender', label: 'Sender' },
-    { id: 'recipient', label: 'Recipients' },
-    { id: 'connection', label: 'Connection' },
-    { id: 'authentication', label: 'Authentication' },
-    { id: 'attachments', label: 'Attachments' },
-    { id: 'urls', label: 'Links' },
-    { id: 'risk', label: 'Risk' },
-    { id: 'threat_protection', label: 'Advanced threat protection' },
-    { id: 'dlp', label: 'Data loss prevention' },
-    { id: 'bec', label: 'Business email compromise' },
-    { id: 'account_takeover', label: 'Account takeover' },
-    { id: 'scan', label: 'Scan results' },
-    { id: 'time', label: 'Time' },
+    {
+      id: 'message',
+      label: 'Message',
+    },
+    {
+      id: 'sender',
+      label: 'Sender',
+    },
+    {
+      id: 'recipient',
+      label: 'Recipients',
+    },
+    {
+      id: 'connection',
+      label: 'Connection',
+    },
+    {
+      id: 'authentication',
+      label: 'Authentication',
+    },
+    {
+      id: 'attachments',
+      label: 'Attachments',
+    },
+    {
+      id: 'urls',
+      label: 'Links',
+    },
+    {
+      id: 'risk',
+      label: 'Risk',
+    },
+    {
+      id: 'threat_protection',
+      label: 'Advanced threat protection',
+    },
+    {
+      id: 'dlp',
+      label: 'Data loss prevention',
+    },
+    {
+      id: 'bec',
+      label: 'Business email compromise',
+    },
+    {
+      id: 'account_takeover',
+      label: 'Account takeover',
+    },
+    {
+      id: 'scan',
+      label: 'Scan results',
+    },
+    {
+      id: 'time',
+      label: 'Time',
+    },
   ],
   operatorDefinitions: [
     {
@@ -3360,10 +3909,22 @@ export const POLICY_CATALOG_SNAPSHOT: SuccessBody<'PolicyToolsController_catalog
     },
   ],
   quantifiers: [
-    { id: 'any', label: 'any', phrase: 'Any' },
-    { id: 'all', label: 'every', phrase: 'Every' },
+    {
+      id: 'any',
+      label: 'any',
+      phrase: 'Any',
+    },
+    {
+      id: 'all',
+      label: 'every',
+      phrase: 'Every',
+    },
   ],
-  scopeNouns: { recipients: 'recipient', attachments: 'attachment', urls: 'link' },
+  scopeNouns: {
+    recipients: 'recipient',
+    attachments: 'attachment',
+    urls: 'link',
+  },
   contextRules: {
     defaultQuantifier: 'any',
     exceptionQuantifier: 'all',

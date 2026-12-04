@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ATO_RISK_LEVELS } from './ato';
 import { authOutcomeSchema, dmarcPolicySchema } from './results';
 import type { SettingsViolation } from './settings';
 import { LOOKALIKE_RULES, urlDomainSchema } from './url';
@@ -20,9 +21,17 @@ import { LOOKALIKE_RULES, urlDomainSchema } from './url';
  * Mapping version of the BEC verdict map (B6); also the prefix of `settings_version` (B13).
  * `bec-map/2` (step ATP-4 A3, ADR-0115): the sender threat-intelligence codes
  * (`BEC_SENDER_TI_CODES`) are appended; rules, weights and verdicts are those of `bec-map/1`.
- * Stored rows keep the version they were written with.
+ * `bec-map/3` (step ATP-7 G9, ADR-0118): the rules N1, M1, Y1, T3, T4, O1, O2, O3 are appended
+ * after S1 and the engine code `bec.sender.domain_age_unavailable` at the end of the codes; the
+ * weights and verdicts of the earlier rules are unchanged.
+ * Stored rows keep the version they were written with; readers accept every version of
+ * `BEC_MAPPING_VERSIONS`.
  */
-export const BEC_MAPPING_VERSION = 'bec-map/2';
+export const BEC_MAPPING_VERSION = 'bec-map/3';
+
+/** Every verdict map version a stored row may carry (readers accept all of them). */
+export const BEC_MAPPING_VERSIONS = ['bec-map/1', 'bec-map/2', 'bec-map/3'] as const;
+export type BecMappingVersion = (typeof BEC_MAPPING_VERSIONS)[number];
 
 /** Verdicts of a `bec_scan_results` row (Prisma `BecVerdict`; `skipped` = not inbound, B1). */
 export const BEC_VERDICTS = ['clean', 'suspicious', 'malicious', 'unknown', 'skipped'] as const;
@@ -101,6 +110,15 @@ export const BEC_RULE_IDS = [
   'T1',
   'T2',
   'S1',
+  // bec-map/3 (step ATP-7).
+  'N1',
+  'M1',
+  'Y1',
+  'T3',
+  'T4',
+  'O1',
+  'O2',
+  'O3',
 ] as const;
 export type BecRuleId = (typeof BEC_RULE_IDS)[number];
 export const becRuleIdSchema = z.enum(BEC_RULE_IDS);
@@ -166,6 +184,14 @@ export const BEC_RULES: Readonly<
   T1: Object.freeze({ code: 'bec.trusted_sender', category: 'engine' }),
   T2: Object.freeze({ code: 'bec.trusted_sender_unauthenticated', category: 'engine' }),
   S1: Object.freeze({ code: 'bec.feedback_suppressed', category: 'engine' }),
+  N1: Object.freeze({ code: 'bec.sender.new_domain', category: 'identity' }),
+  M1: Object.freeze({ code: 'bec.history.sender_domain_changed', category: 'history' }),
+  Y1: Object.freeze({ code: 'bec.history.forged_reply_subject', category: 'history' }),
+  T3: Object.freeze({ code: 'bec.trusted_relationship', category: 'engine' }),
+  T4: Object.freeze({ code: 'bec.trusted_relationship_unauthenticated', category: 'engine' }),
+  O1: Object.freeze({ code: 'bec.outbound.account_at_risk', category: 'identity' }),
+  O2: Object.freeze({ code: 'bec.outbound.compromised_financial_request', category: 'intent' }),
+  O3: Object.freeze({ code: 'bec.outbound.phishing_link', category: 'link' }),
 });
 
 /**
@@ -227,6 +253,15 @@ export const BEC_REASON_CODES = [
   'bec.trusted_sender',
   'bec.trusted_sender_unauthenticated',
   'bec.feedback_suppressed',
+  // bec-map/3 rules (step ATP-7 G9): N1, M1, Y1, T3, T4, O1, O2, O3.
+  'bec.sender.new_domain',
+  'bec.history.sender_domain_changed',
+  'bec.history.forged_reply_subject',
+  'bec.trusted_relationship',
+  'bec.trusted_relationship_unauthenticated',
+  'bec.outbound.account_at_risk',
+  'bec.outbound.compromised_financial_request',
+  'bec.outbound.phishing_link',
   // Engine level: E0 (not inbound) and E1 (inputs not available).
   'bec.not_inbound',
   'bec.input_unavailable.auth',
@@ -247,6 +282,9 @@ export const BEC_REASON_CODES = [
   'bec.sender.ti_low_confidence',
   'bec.sender.ti_unavailable',
   'bec.sender.ti_tenant_indicator',
+  // Sender-domain age (step ATP-7 G3, bec-map/3): the RDAP lookup failed; informational, never
+  // E1, never a change of the verdict.
+  'bec.sender.domain_age_unavailable',
 ] as const;
 export type BecReasonCode = (typeof BEC_REASON_CODES)[number];
 export const becReasonCodeSchema = z.enum(BEC_REASON_CODES);
@@ -328,8 +366,8 @@ export type BecSenderIntelEvidence = z.infer<typeof becSenderIntelEvidenceSchema
 
 /**
  * The codes a tenant may suppress from a false-positive feedback (B11): P1, P2, I2, I3, D1, D3,
- * R1, R2, V3, C1, C4, C5, C7, C8, C10, H1, H3, H4, H5. Never A*, L*, R3, X*, V1, V2, V4, C2, C3,
- * C6, C9, K*, E*, T2 or the AI codes.
+ * R1, R2, V3, C1, C4, C5, C7, C8, C10, H1, H3, H4, H5 and (bec-map/3, ATP-7) N1, M1, Y1. Never
+ * A*, L*, R3, X*, V1, V2, V4, C2, C3, C6, C9, K*, E*, T2, T4, O* or the AI codes.
  */
 export const BEC_SUPPRESSIBLE_CODES = Object.freeze([
   'bec.return_path.domain_mismatch',
@@ -351,6 +389,9 @@ export const BEC_SUPPRESSIBLE_CODES = Object.freeze([
   'bec.history.reply_without_history',
   'bec.history.new_infrastructure',
   'bec.history.first_contact_payment',
+  'bec.sender.new_domain',
+  'bec.history.sender_domain_changed',
+  'bec.history.forged_reply_subject',
 ] as const satisfies readonly BecReasonCode[]);
 export type BecSuppressibleCode = (typeof BEC_SUPPRESSIBLE_CODES)[number];
 export const becSuppressibleCodeSchema = z.enum(BEC_SUPPRESSIBLE_CODES);
@@ -533,7 +574,8 @@ export const BEC_FEEDBACK_KINDS = ['false_positive', 'false_negative'] as const;
 export type BecFeedbackKind = (typeof BEC_FEEDBACK_KINDS)[number];
 export const BEC_SUPPRESSION_SCOPES = ['address', 'domain'] as const;
 export type BecSuppressionScope = (typeof BEC_SUPPRESSION_SCOPES)[number];
-export const BEC_CONTACT_SCOPES = ['sender', 'pair'] as const;
+/** History scopes (`name`: step ATP-7 G4, the display-name → From-domain fingerprints). */
+export const BEC_CONTACT_SCOPES = ['sender', 'pair', 'name'] as const;
 export type BecContactScope = (typeof BEC_CONTACT_SCOPES)[number];
 
 // ---------------------------------------------------------------------------------------------
@@ -685,6 +727,16 @@ export function becPlatformSettingsFromEnv(
 }
 
 /**
+ * Outbound/internal BEC modes (step ATP-7 G6): `observe` keeps the verdict `skipped`
+ * (`bec.not_inbound`, observations only); `evaluate` produces a verdict from the O-rules.
+ */
+export const BEC_OUTBOUND_MODES = ['observe', 'evaluate'] as const;
+export type BecOutboundMode = (typeof BEC_OUTBOUND_MODES)[number];
+export const becOutboundModeSchema = z.enum(BEC_OUTBOUND_MODES);
+/** Platform default of `outbound.mode` (G10). */
+export const BEC_DEFAULT_OUTBOUND_MODE: BecOutboundMode = 'observe';
+
+/**
  * A tenant override (`scan_engine_settings.settings` of engine `bec`, B13): strict at every
  * level, every key optional. Bounds (including those that depend on the platform: the mode caps,
  * the daily call limit and the maximum retention) are checked by `resolveBecSettings`.
@@ -713,6 +765,12 @@ export const becTenantSettingsSchema = z.strictObject({
       raiseConfidence: confidence.optional(),
     })
     .optional(),
+  /** Step ATP-7 G6: outbound/internal BEC mode (`observe` = verdict `skipped`, the default). */
+  outbound: z
+    .strictObject({
+      mode: becOutboundModeSchema.optional(),
+    })
+    .optional(),
 });
 export type BecTenantSettings = z.infer<typeof becTenantSettingsSchema>;
 
@@ -732,6 +790,8 @@ export interface BecEffectiveSettings {
     /** Platform only. */
     maliciousBand: number;
   };
+  /** Step ATP-7 G6 (default `observe`). */
+  outbound: { mode: BecOutboundMode };
 }
 
 export type BecSettingsResolution =
@@ -751,6 +811,7 @@ export interface BecSettingsBounds {
     llmDailyCallLimit: { min: number; max: number };
     raiseConfidence: { min: number; max: number };
   };
+  outbound: { mode: readonly BecOutboundMode[] };
 }
 
 const modesUpTo = (cap: BecAiMode): BecAiMode[] =>
@@ -775,6 +836,7 @@ export function becSettingsBounds(platform: BecPlatformSettings): BecSettingsBou
       llmDailyCallLimit: { min: 1, max: platform.llmMaxCallsPerTenantPerDay },
       raiseConfidence: { ...BEC_AI_RAISE_CONFIDENCE_BOUNDS },
     },
+    outbound: { mode: [...BEC_OUTBOUND_MODES] },
   };
 }
 
@@ -792,6 +854,7 @@ const platformEffective = (platform: BecPlatformSettings): BecEffectiveSettings 
     corroborateConfidence: platform.aiCorroborateConfidence,
     maliciousBand: platform.aiMaliciousBand,
   },
+  outbound: { mode: BEC_DEFAULT_OUTBOUND_MODE },
 });
 
 const hasDefinedValue = (value: unknown): boolean => {
@@ -907,6 +970,7 @@ export function resolveBecSettings(
         corroborateConfidence: base.ai.corroborateConfidence,
         maliciousBand: base.ai.maliciousBand,
       },
+      outbound: { mode: tenant.outbound?.mode ?? base.outbound.mode },
     },
   };
 }
@@ -972,6 +1036,51 @@ export const BEC_EVIDENCE_HEADERS = [
 
 /** Prior message buckets of history evidence (B15); never exact counts. */
 export const BEC_PRIOR_MESSAGE_BUCKETS = ['0', '1-2', '3-9', '10+'] as const;
+
+/** Brand sources (step ATP-7 G1): the packaged platform list or a tenant protected brand. */
+export const BEC_BRAND_SOURCES = ['platform', 'tenant'] as const;
+export type BecBrandSource = (typeof BEC_BRAND_SOURCES)[number];
+/**
+ * A brand reference of rule / lookalike evidence (G1): a platform brand id (`brands.json`) or a
+ * tenant protected brand's public id.
+ */
+export const becBrandRefSchema = z.strictObject({
+  source: z.enum(BEC_BRAND_SOURCES),
+  id: z.string().min(1).max(64),
+});
+export type BecBrandRef = z.infer<typeof becBrandRefSchema>;
+
+/**
+ * The outbound observation categories of `bec-outbound-obs/1` (step 8.4 D6), in the order of
+ * `@email-gateway/bec` `OUTBOUND_OBSERVATION_CATEGORIES`.
+ */
+export const BEC_OUTBOUND_OBSERVATION_CATEGORIES = [
+  'payment_request',
+  'bank_change',
+  'gift_card',
+  'wire_transfer',
+  'invoice_change',
+  'payroll_change',
+  'urgency',
+  'secrecy',
+  'credential_request',
+] as const;
+export type BecOutboundObservationCategory = (typeof BEC_OUTBOUND_OBSERVATION_CATEGORIES)[number];
+
+/**
+ * The ATO account-risk snapshot of the envelope sender stored in `bec_scan_results.account_risk`
+ * (step ATP-7 G7) for outbound/internal mail of organizations with ATO enabled: NULL otherwise.
+ * An unknown account is `accountKnown: false`, score 0, level `low`, no incident.
+ */
+export const BEC_ACCOUNT_RISK_VERSION = 'bec-account-risk/1';
+export const becAccountRiskSchema = z.strictObject({
+  version: z.literal(BEC_ACCOUNT_RISK_VERSION),
+  accountKnown: z.boolean(),
+  riskScore: z.number().int().min(0).max(100),
+  riskLevel: z.enum(ATO_RISK_LEVELS),
+  incidentActive: z.boolean(),
+});
+export type BecAccountRisk = z.infer<typeof becAccountRiskSchema>;
 
 /**
  * Evidence of one fired rule (B15): structured, bounded, never message text. `suppressedCodes`
@@ -1043,6 +1152,30 @@ export const becRuleEvidenceSchema = z.strictObject({
       swift: z.number().int().min(0).max(64),
       ifsc_account: z.number().int().min(0).max(64),
       amount: z.number().int().min(0).max(64),
+    })
+    .optional(),
+  /** D2, L3, R3, K3 (step ATP-7 G1): the platform or tenant brand the rule matched. */
+  brand: becBrandRefSchema.optional(),
+  /** T3, T4 (G2): the first matching relationship and the number of covered recipients. */
+  relationship: z
+    .strictObject({ id: publicId, recipients: z.number().int().min(1).max(1000) })
+    .optional(),
+  /** N1 (G3). */
+  domainAge: z.strictObject({ status: z.literal('new') }).optional(),
+  /** O1, O2 (G6, G7): the envelope sender's ATO account snapshot. */
+  account: z
+    .strictObject({
+      riskLevel: z.enum(ATO_RISK_LEVELS),
+      riskScore: z.number().int().min(0).max(100),
+    })
+    .optional(),
+  /** O2 (G6): the observed intent category names (never counts beyond > 0, never text). */
+  observations: z
+    .strictObject({
+      categories: z
+        .array(z.enum(BEC_OUTBOUND_OBSERVATION_CATEGORIES))
+        .max(BEC_OUTBOUND_OBSERVATION_CATEGORIES.length)
+        .refine(unique, { message: 'Duplicate category' }),
     })
     .optional(),
 });

@@ -38,6 +38,8 @@ export interface DirectoryOption {
 export interface BuilderDirectory {
   departments?: DirectoryOption[];
   users?: DirectoryOption[];
+  /** Step ATP-7 G12: the organization's protected brands (`id` = the `brand.targets` key). */
+  brands?: DirectoryOption[];
   loading?: boolean;
 }
 

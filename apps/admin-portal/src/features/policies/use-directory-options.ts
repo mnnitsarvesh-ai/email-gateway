@@ -36,6 +36,7 @@ async function walk<T>(
 }
 
 type Department = ListItem<'DepartmentsController_list_v1'>;
+type Brand = ListItem<'BecProtectedBrandsController_list_v1'>;
 type User = ListItem<'UsersController_list_v1'>;
 
 export interface DirectoryOptions {
@@ -55,7 +56,7 @@ const userLabel = (user: User) =>
  * B10), read only when the user may list them (`user:read`); without it the pickers fall back to
  * public id entry and the summaries show shortened ids.
  */
-export function useDirectoryOptions(): DirectoryOptions {
+export function useDirectoryOptions(options: { brands?: boolean } = {}): DirectoryOptions {
   const canDepartments = useCan('DepartmentsController_list_v1');
   const canUsers = useCan('UsersController_list_v1');
   const departments = useQuery<Walked<Department>, ApiError>({
@@ -86,6 +87,24 @@ export function useDirectoryOptions(): DirectoryOptions {
     staleTime: DIRECTORY_STALE_MS,
     retry: shouldRetry,
   });
+  // Step ATP-7 G12: protected brands for the `brand.targets` picker (policy editors only, with
+  // `bec:read`).
+  const canBrands = useCan('BecProtectedBrandsController_list_v1') && options.brands === true;
+  const brands = useQuery<Walked<Brand>, ApiError>({
+    queryKey: ['BecProtectedBrandsController_list_v1', { all: true }],
+    queryFn: ({ signal }) =>
+      walk((cursor) =>
+        callOperation(
+          'BecProtectedBrandsController_list_v1',
+          { query: { limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) } },
+          { signal },
+        ),
+      ),
+    enabled: canBrands,
+    staleTime: DIRECTORY_STALE_MS,
+    retry: shouldRetry,
+  });
+  const brandData = brands.data;
   const departmentData = departments.data;
   const userData = users.data;
   const loading = (canDepartments && departments.isLoading) || (canUsers && users.isLoading);
@@ -98,10 +117,15 @@ export function useDirectoryOptions(): DirectoryOptions {
       id: u.id,
       label: userLabel(u),
     }));
+    const brandOptions: DirectoryOption[] | undefined = brandData?.items.map((b) => ({
+      id: b.policyKey,
+      label: b.name,
+    }));
     return {
       directory: {
         ...(departmentOptions ? { departments: departmentOptions } : {}),
         ...(userOptions ? { users: userOptions } : {}),
+        ...(brandOptions ? { brands: brandOptions } : {}),
         loading,
       },
       names: {
@@ -110,5 +134,5 @@ export function useDirectoryOptions(): DirectoryOptions {
       },
       truncated: Boolean(departmentData?.truncated || userData?.truncated),
     };
-  }, [departmentData, userData, loading]);
+  }, [departmentData, userData, brandData, loading]);
 }

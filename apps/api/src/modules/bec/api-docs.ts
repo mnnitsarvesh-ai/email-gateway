@@ -3,6 +3,12 @@ import { ApiCodedError } from '../../http/coded-exception';
 import { ZodValidationPipe } from '../../validation/zod-validation.pipe';
 import {
   BEC_EXECUTIVE_NOT_FOUND,
+  BEC_PROTECTED_BRAND_NOT_FOUND,
+  BEC_TRUSTED_RELATIONSHIP_NOT_FOUND,
+  BRAND_DOMAIN_FREEMAIL,
+  PROTECTED_BRAND_EXISTS,
+  RECIPIENT_NOT_TENANT,
+  TRUSTED_RELATIONSHIP_EXISTS,
   BEC_LIMIT_REACHED,
   BEC_RESULT_NOT_FOUND,
   BEC_SCAN_NOT_FOUND,
@@ -23,7 +29,9 @@ import {
 import {
   BecIdSchema,
   BecScanIdSchema,
+  type BecProtectedBrandView,
   type BecSuppressionView,
+  type BecTrustedRelationshipView,
   type BecTrustedSenderView,
 } from './dto/bec.schemas';
 import { MESSAGE_NOT_FOUND } from '../messages/messages.errors';
@@ -36,7 +44,8 @@ export const BEC_FEEDBACK_EXPORT = 'bec:feedback_export';
 
 /** How quickly the engine sees a change (B4 tenant data cache). */
 export const BEC_APPLY_NOTE =
-  'The BEC engine caches the organization’s profiles, trusted senders and suppressions for up ' +
+  'The BEC engine caches the organization’s profiles, trusted senders, protected brands, ' +
+  'trusted relationships and suppressions for up ' +
   'to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned ' +
   'after that.';
 
@@ -64,6 +73,11 @@ export const ApiTrustedSenderNotFound = (): MethodDecorator =>
   ApiBecNotFound(BEC_TRUSTED_SENDER_NOT_FOUND, 'Trusted sender');
 export const ApiSuppressionNotFound = (): MethodDecorator =>
   ApiBecNotFound(BEC_SUPPRESSION_NOT_FOUND, 'Suppression rule');
+
+export const ApiProtectedBrandNotFound = (): MethodDecorator =>
+  ApiBecNotFound(BEC_PROTECTED_BRAND_NOT_FOUND, 'Protected brand');
+export const ApiTrustedRelationshipNotFound = (): MethodDecorator =>
+  ApiBecNotFound(BEC_TRUSTED_RELATIONSHIP_NOT_FOUND, 'Trusted relationship');
 
 export const ApiFeedbackTargetNotFound = (): MethodDecorator =>
   ApiCodedError(
@@ -96,6 +110,11 @@ export const ApiVendorConflict = (): MethodDecorator => ApiBecConflict(VENDOR_EX
 export const ApiTrustedSenderConflict = (): MethodDecorator =>
   ApiBecConflict(TRUSTED_SENDER_EXISTS);
 
+export const ApiProtectedBrandConflict = (): MethodDecorator =>
+  ApiBecConflict(PROTECTED_BRAND_EXISTS);
+export const ApiTrustedRelationshipConflict = (): MethodDecorator =>
+  ApiBecConflict(TRUSTED_RELATIONSHIP_EXISTS);
+
 export const ApiVersionOnlyConflict = (): MethodDecorator =>
   ApiCodedError(409, '`version` is not the current version', [BEC_VERSION_CONFLICT], {
     currentVersion: { type: 'integer', minimum: 1 },
@@ -108,6 +127,22 @@ export const ApiVendorDomainFreemail = (): MethodDecorator =>
 
 export const ApiTrustedDomainFreemail = (): MethodDecorator =>
   ApiCodedError(422, 'A trusted domain is a free-mail domain', [TRUSTED_DOMAIN_FREEMAIL]);
+
+export const ApiBrandDomainFreemail = (): MethodDecorator =>
+  ApiCodedError(
+    422,
+    'An official brand domain is a free-mail domain (`index`)',
+    [BRAND_DOMAIN_FREEMAIL],
+    { index: { type: 'integer', minimum: 0 } },
+  );
+
+export const ApiRelationshipInvalid = (): MethodDecorator =>
+  ApiCodedError(
+    422,
+    '`trusted_domain_freemail` (the sender domain is a free-mail domain) or ' +
+      '`recipient_not_tenant` (the recipient is not on an active domain of the organization)',
+    [TRUSTED_DOMAIN_FREEMAIL, RECIPIENT_NOT_TENANT],
+  );
 
 export const ApiFeedbackConflict = (): MethodDecorator =>
   ApiCodedError(
@@ -158,4 +193,31 @@ export const BEC_EXAMPLES = {
     createdByUserId: '0190f0f0-0000-7000-8000-0000000000a1',
     createdAt: '2026-11-20T09:30:00.000Z',
   } satisfies BecSuppressionView,
+  protectedBrand: {
+    id: '0190f0f0-0000-7000-8000-0000000000b4',
+    name: 'Example Payments',
+    normalizedName: 'example payments',
+    aliases: ['ExPay'],
+    domains: ['example-payments.example'],
+    enabled: true,
+    policyKey: 'tenant.0190f0f00000700080000000000000b4',
+    updatedByUserId: '0190f0f0-0000-7000-8000-0000000000a1',
+    version: 1,
+    createdByUserId: '0190f0f0-0000-7000-8000-0000000000a1',
+    createdAt: '2026-12-04T09:30:00.000Z',
+    updatedAt: '2026-12-04T09:30:00.000Z',
+  } satisfies BecProtectedBrandView,
+  trustedRelationship: {
+    id: '0190f0f0-0000-7000-8000-0000000000b5',
+    senderKind: 'domain',
+    senderValue: 'partner.example',
+    recipientAddress: 'finance@customer.example',
+    reason: 'Payroll partner of the finance team',
+    expiresAt: '2027-03-01T00:00:00.000Z',
+    expired: false,
+    version: 1,
+    createdByUserId: '0190f0f0-0000-7000-8000-0000000000a1',
+    createdAt: '2026-12-04T09:30:00.000Z',
+    updatedAt: '2026-12-04T09:30:00.000Z',
+  } satisfies BecTrustedRelationshipView,
 };

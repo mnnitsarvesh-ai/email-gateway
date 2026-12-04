@@ -943,6 +943,17 @@ export const urlLookalikeFindingSchema = z.strictObject({
   targetKind: z.enum(LOOKALIKE_TARGET_KINDS).nullable(),
   targetDomain: urlDomainSchema.nullable(),
   score: z.number().finite().min(0).max(1),
+  /**
+   * Step ATP-7 G1: the imitated brand of a `targetKind = 'brand'` finding — a platform brand id
+   * or a tenant protected brand's public id. Absent on findings stored before ATP-7.
+   */
+  brand: z
+    .strictObject({
+      source: z.enum(['platform', 'tenant']),
+      id: z.string().min(1).max(64),
+    })
+    .nullable()
+    .optional(),
 });
 export type UrlLookalikeFinding = z.infer<typeof urlLookalikeFindingSchema>;
 

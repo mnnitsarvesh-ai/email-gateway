@@ -9,6 +9,7 @@ import {
   AI4_WRITES_TESTED_BY,
   AI5_WRITES_TESTED_BY,
   API_MODE_WRITES_TESTED_BY,
+  BEC_BRAND_WRITES_TESTED_BY,
   CREDENTIAL_KEY_EXCEPTIONS,
   THREAT_INTEL_WRITES_TESTED_BY,
 } from '../registry/manifest';
@@ -41,8 +42,10 @@ describe('confirmation specs (D4)', () => {
   it('one spec per AI-2, AI-3, native AI-R, AI-4, AI-5, API-3, API-4 and ATP-1 write, every one an enabled write of the registry', () => {
     // Step API-4 (design note 38 B10): + the mailbox scope put and the provider ownership check;
     // step ATP-1 (design note 39 §5): + the four tenant threat-indicator writes; step AI-7a
-    // (ADR-0111): − the ten writes on other organizations (crossOrganization, portal only).
-    expect(CONFIRMATION_SPECS).toHaveLength(184);
+    // (ADR-0111): − the ten writes on other organizations (crossOrganization, portal only); step
+    // ATP-7 G11: + the six protected brand and trusted relationship writes.
+    expect(CONFIRMATION_SPECS).toHaveLength(190);
+    expect(Object.keys(BEC_BRAND_WRITES_TESTED_BY)).toHaveLength(6);
     expect(Object.keys(THREAT_INTEL_WRITES_TESTED_BY)).toHaveLength(4);
     expect(Object.keys(API_MODE_WRITES_TESTED_BY)).toHaveLength(22);
     expect(Object.keys(AI4_WRITES_TESTED_BY)).toHaveLength(60);
@@ -56,6 +59,7 @@ describe('confirmation specs (D4)', () => {
         ...Object.keys(AI5_WRITES_TESTED_BY),
         ...Object.keys(API_MODE_WRITES_TESTED_BY),
         ...Object.keys(THREAT_INTEL_WRITES_TESTED_BY),
+        ...Object.keys(BEC_BRAND_WRITES_TESTED_BY),
       ].sort(),
     );
     expect(confirmationSpecOf('AssistantNative_reportSendEmail')).toEqual({
@@ -1061,10 +1065,10 @@ describe('AI-4 specs (design 32 D5)', () => {
   const AI4 = CONFIRMATION_SPECS.filter((s) => s.operationId in AI4_WRITES_TESTED_BY);
   const nameOf = (operationId: string) => (findOperation(operationId) as OperationTool).name;
 
-  it('covers the 60 AI-4 writes; 184 enabled writes (168 + 20 of step API-3 + 2 of step API-4 + 4 of step ATP-1 − 10 of step AI-7a) have one spec each', () => {
+  it('covers the 60 AI-4 writes; 190 enabled writes (168 + 20 of step API-3 + 2 of step API-4 + 4 of step ATP-1 − 10 of step AI-7a + 6 of step ATP-7) have one spec each', () => {
     expect(AI4).toHaveLength(60);
     const enabledWrites = ALL_TOOLS.filter((t) => t.enabled && t.access === 'write');
-    expect(enabledWrites).toHaveLength(184);
+    expect(enabledWrites).toHaveLength(190);
     for (const write of enabledWrites)
       expect(confirmationSpecOf(write.operationId), write.name).toBeDefined();
   });
@@ -1485,5 +1489,24 @@ describe('AI-4 registry consistency rules (synthetic breaks)', () => {
       'dlp_patterns_test: redactParams names the missing argument body.text',
     ]);
     expect(registryConsistencyIssues(tools)).toEqual([]);
+  });
+});
+
+describe('step ATP-7 G11 specs (protected brands, trusted relationships)', () => {
+  it('reads the record by id with its version CAS; creates have no precondition', () => {
+    expect(spec('BecProtectedBrandsController_create_v1').precondition).toBeNull();
+    expect(spec('BecTrustedRelationshipsController_create_v1').precondition).toBeNull();
+    for (const [operationId, tool, inject] of [
+      ['BecProtectedBrandsController_update_v1', 'bec_protected_brands_get', 'body'],
+      ['BecProtectedBrandsController_remove_v1', 'bec_protected_brands_get', 'query'],
+      ['BecTrustedRelationshipsController_update_v1', 'bec_trusted_relationships_get', 'body'],
+      ['BecTrustedRelationshipsController_remove_v1', 'bec_trusted_relationships_get', 'query'],
+    ] as const) {
+      expect(spec(operationId), operationId).toMatchObject({
+        precondition: { kind: 'single', tool, params: { id: 'id' }, rowVersionField: 'version' },
+        inject: { in: inject, field: 'version', min: 1 },
+      });
+      expect(findTool(tool)?.enabled, tool).toBe(true);
+    }
   });
 });

@@ -437,6 +437,14 @@ const QUERY_VERSION: CasInjection = { in: 'query', field: 'version', min: 1 };
 
 const EXECUTIVE_DISPLAY = ['displayName', 'title', 'enabled', 'knownAddresses'] as const;
 const TRUSTED_SENDER_DISPLAY = ['kind', 'value', 'reason', 'expiresAt'] as const;
+const BRAND_DISPLAY = ['name', 'enabled', 'domains', 'aliases'] as const;
+const RELATIONSHIP_DISPLAY = [
+  'senderKind',
+  'senderValue',
+  'recipientAddress',
+  'reason',
+  'expiresAt',
+] as const;
 const VENDOR_DISPLAY = [
   'name',
   'enabled',
@@ -536,6 +544,10 @@ export const AI4_ESCALATION_WARNINGS = {
   vendorDisabled: 'Impersonation of this vendor is no longer detected.',
   vendorSenders: "Mail from these senders or domains is treated as the vendor's own.",
   vendorPaymentChange: 'Payment-change requests from this vendor are no longer flagged.',
+  // Step ATP-7 G11.
+  brandDisabled: 'Impersonation of this brand is no longer detected.',
+  brandDomains: "Mail from these domains is treated as the brand's own and never flagged for it.",
+  relationshipExpiry: 'Changes how long this sender stays trusted for the recipient.',
   dlpPolicyDisabled: 'This DLP policy stops evaluating mail.',
   dlpPolicyMonitor: 'Matches are only recorded; mail is no longer blocked or held.',
   dlpAllowRule: 'Matching mail is allowed without further DLP action.',
@@ -1494,6 +1506,41 @@ export const CONFIRMATION_SPECS: readonly ConfirmationSpec[] = [
       displayFields: ['subject', 'headerFrom', 'direction', 'finalVerdict'],
     },
     escalate: [high({ present: 'body.suppress' }, W.becSuppress)],
+  },
+  // --- BEC protected brands and trusted relationships (step ATP-7 G11, 6) ---
+  // Official brand domains exempt senders from the brand display-name rule (like vendor
+  // domains), so a create or update naming domains escalates; a disabled brand weakens
+  // detection. A relationship create is `high` by its risk override (trust, I20).
+  {
+    operationId: 'BecProtectedBrandsController_create_v1',
+    precondition: null,
+    escalate: [high({ present: 'body.domains' }, W.brandDomains)],
+  },
+  {
+    operationId: 'BecProtectedBrandsController_update_v1',
+    precondition: versioned('bec_protected_brands_get', BRAND_DISPLAY),
+    inject: BODY_VERSION,
+    escalate: [
+      high(disabled(), W.brandDisabled),
+      high({ present: 'body.domains' }, W.brandDomains),
+    ],
+  },
+  {
+    operationId: 'BecProtectedBrandsController_remove_v1',
+    precondition: versioned('bec_protected_brands_get', BRAND_DISPLAY),
+    inject: QUERY_VERSION,
+  },
+  { operationId: 'BecTrustedRelationshipsController_create_v1', precondition: null },
+  {
+    operationId: 'BecTrustedRelationshipsController_update_v1',
+    precondition: versioned('bec_trusted_relationships_get', RELATIONSHIP_DISPLAY),
+    inject: BODY_VERSION,
+    escalate: [high({ present: 'body.expiresAt' }, W.relationshipExpiry)],
+  },
+  {
+    operationId: 'BecTrustedRelationshipsController_remove_v1',
+    precondition: versioned('bec_trusted_relationships_get', RELATIONSHIP_DISPLAY),
+    inject: QUERY_VERSION,
   },
   // --- DLP (17) ---
   {

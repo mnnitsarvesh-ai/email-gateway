@@ -21,6 +21,7 @@
 // @covers post /api/v1/risk-scoring/profile/versions/:versionId/publish
 // @covers put /api/v1/risk-scoring/profile/versions/:versionId
 // ---- end of route coverage ----
+import type { Prisma } from '@email-gateway/database';
 import {
   atpViewOf,
   buildScoringInput,
@@ -79,6 +80,7 @@ async function purgeRisk(orgIds: bigint[]): Promise<void> {
   await ctx.prisma.emailScan.deleteMany({ where });
   await ctx.prisma.campaignMember.deleteMany({ where });
   await ctx.prisma.threatCampaign.deleteMany({ where });
+  await ctx.prisma.becScanResult.deleteMany({ where });
 }
 
 const auditOf = (org: FixtureOrganization, action: string, resourceId: string) =>
@@ -102,6 +104,11 @@ async function insertScoredRound(
    * `critical` one after it, which the round must not see).
    */
   campaignMember = false,
+  /**
+   * Step ATP-7 G7: a `bec_scan_results` row (outbound observe mode: `skipped`) with this
+   * `account_risk` snapshot (null = column NULL); absent = no bec row.
+   */
+  bec?: { accountRisk: Record<string, unknown> | null },
 ) {
   const startedAt = new Date(message.receivedAt.getTime() + 1_000);
   const completedAt = new Date(startedAt.getTime() + 2_000);
@@ -185,6 +192,74 @@ async function insertScoredRound(
     bec: null,
     dlp: null,
   };
+  const stored = await ctx.prisma.emailMessage.findFirstOrThrow({
+    where: { id: message.id, receivedAt: message.receivedAt },
+    select: { direction: true, attachmentCount: true, recipientCount: true },
+  });
+  rows.message = {
+    direction: stored.direction,
+    attachmentCount: stored.attachmentCount,
+    recipientCount: stored.recipientCount,
+  };
+  if (bec) {
+    await ctx.prisma.becScanResult.create({
+      data: {
+        ...base,
+        scanId: scan.id,
+        lifecycleRound: 0,
+        engineVersion: 'bec/1;lex=00000000;fm=00000000;br=00000000',
+        rulesVersion: 'bec-map/3',
+        settingsVersion: 'bec-map/3;p=000000000000;t=none',
+        lexiconVersion: '00000000',
+        textVersion: 'bec-text/1',
+        deterministicScore: 0,
+        score: 0,
+        deterministicVerdict: 'skipped',
+        verdict: 'skipped',
+        inputs: { auth: 'available', url: 'not_in_round', text: 'absent', history: 'disabled' },
+        rules: [],
+        durationMs: 3,
+        ...(bec.accountRisk !== null
+          ? { accountRisk: bec.accountRisk as Prisma.InputJsonObject }
+          : {}),
+      },
+    });
+    const becFinal = await ctx.prisma.scanEngineResult.create({
+      data: {
+        ...base,
+        scanId: scan.id,
+        engine: 'bec',
+        engineVersion: 'bec/1;lex=00000000;fm=00000000;br=00000000',
+        outcome: 'skipped',
+        durationMs: 3,
+        attempt: 1,
+        isFinal: true,
+        reasonCodes: ['bec.not_inbound'],
+        settingsVersion: 'bec-map/3;p=000000000000;t=none',
+        completedAt,
+      },
+    });
+    rows.finals = [
+      ...rows.finals,
+      {
+        engine: becFinal.engine,
+        outcome: becFinal.outcome,
+        errorCode: becFinal.errorCode,
+        reasonCodes: becFinal.reasonCodes,
+        score: becFinal.score === null ? null : becFinal.score.toString(),
+        engineVersion: becFinal.engineVersion,
+        settingsVersion: becFinal.settingsVersion,
+        attempt: becFinal.attempt,
+        completedAt: becFinal.completedAt,
+      },
+    ];
+    rows.bec = {
+      deterministicVerdict: 'skipped',
+      verdict: 'skipped',
+      rules: [],
+      accountRisk: bec.accountRisk,
+    };
+  }
   if (campaignMember) {
     for (const [severity, joinedAt] of [
       ['high', new Date(startedAt.getTime() - 500)],
@@ -249,7 +324,7 @@ async function insertScoredRound(
       scanId: scan.id,
       lifecycleRound: 0,
       revision: 0,
-      direction: 'inbound',
+      direction: stored.direction,
       ...row,
       explanation: result.explanation.lines,
       profileVersionId: snapshot?.id ?? null,
@@ -549,6 +624,59 @@ describe('dry-run and the scans read API risk section (R12, R15)', () => {
     expect(body.reproducible).toBe(true);
     expect((body.result as { inputSha256: string }).inputSha256).toBe(round.result.inputSha256);
     expect(JSON.stringify(body.result)).toContain('campaign_member');
+  });
+
+  it('reproduces the stored input of outbound mail with and without the ATO account snapshot (ATP-7 G7)', async () => {
+    const dryRun = async (m: LifecycleMessage, scan: bigint) => {
+      let body: Record<string, unknown> = {};
+      await expect
+        .poll(async () => {
+          const res = await ctx.http
+            .post(`/api/v1/messages/${m.publicId}/scans/${scan.toString()}/risk/dry-run`)
+            .set(headers(analystA))
+            .send({ profile: 'active' });
+          body = res.body as Record<string, unknown>;
+          return res.status;
+        }, POLL)
+        .toBe(200);
+      return body;
+    };
+    const critical = {
+      version: 'bec-account-risk/1',
+      accountKnown: true,
+      riskScore: 92,
+      riskLevel: 'critical',
+      incidentActive: true,
+    };
+    const withAccount = await insertLifecycleMessage(ctx, orgA, {
+      state: 'scanned',
+      direction: 'outbound',
+    });
+    const atRisk = await insertScoredRound(withAccount, null, false, false, {
+      accountRisk: critical,
+    });
+    expect(atRisk.result.versions.input).toBe('risk-input/2');
+    expect(atRisk.result.contributions.map((c) => c.signal)).toContain('ato_account_risk_critical');
+    const body = await dryRun(withAccount, atRisk.scanId);
+    expect(body.reproducible).toBe(true);
+    const result = body.result as { inputSha256: string; versions: { input: string } };
+    expect(result.inputSha256).toBe(atRisk.result.inputSha256);
+    expect(result.versions.input).toBe('risk-input/2');
+    expect(JSON.stringify(body.result)).toContain('ato_account_risk_critical');
+
+    // A low snapshot and a NULL column both stay risk-input/1 (no account fact).
+    for (const accountRisk of [{ ...critical, riskScore: 10, riskLevel: 'low' }, null]) {
+      const m = await insertLifecycleMessage(ctx, orgA, {
+        state: 'scanned',
+        direction: 'outbound',
+      });
+      const round = await insertScoredRound(m, null, false, false, { accountRisk });
+      expect(round.result.versions.input).toBe('risk-input/1');
+      const plain = await dryRun(m, round.scanId);
+      expect(plain.reproducible).toBe(true);
+      expect((plain.result as { inputSha256: string }).inputSha256).toBe(round.result.inputSha256);
+      expect(JSON.stringify(plain.result)).not.toContain('ato_account_risk');
+    }
   });
 
   it('shows the stored score in GET /messages/{messageId}/scans (public ids only)', async () => {

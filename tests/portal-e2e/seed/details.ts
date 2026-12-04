@@ -284,6 +284,33 @@ const BEC_RULES = [
       },
     ],
   },
+  // Step ATP-7 G1/G3: a platform-brand display name and a newly registered sender domain (the
+  // evidence Email Details shows as a brand chip and a domain-age badge).
+  {
+    id: 'D2',
+    code: 'bec.display_name.brand_mismatch',
+    category: 'identity',
+    severity: 'medium',
+    weight: 20,
+    suppressed: null,
+    evidence: [
+      {
+        header: 'From',
+        displayName: 'Microsoft IT Support',
+        domain: 'lookalike-alpha.e2e-portal.test',
+        brand: { source: 'platform', id: 'microsoft' },
+      },
+    ],
+  },
+  {
+    id: 'N1',
+    code: 'bec.sender.new_domain',
+    category: 'identity',
+    severity: 'medium',
+    weight: 15,
+    suppressed: null,
+    evidence: [{ domain: 'e2e-portal.test', domainAge: { status: 'new' } }],
+  },
 ];
 
 /**

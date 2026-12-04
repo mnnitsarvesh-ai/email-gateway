@@ -212,6 +212,10 @@ data:
   BEC_MAX_EXECUTIVES: '500'
   BEC_MAX_VENDORS: '2000'
   BEC_MAX_TRUSTED_SENDERS: '1000'
+  # Step ATP-7 G1/G2: protected brands and trusted relationships per organization (api and
+  # email-worker-bec must agree).
+  BEC_MAX_PROTECTED_BRANDS: '50'
+  BEC_MAX_TRUSTED_RELATIONSHIPS: '1000'
   # Data loss prevention (step 4.5 §5, D18, D21; docs/deployment/dlp.md). Platform settings and
   # tenant bounds read by both the api (/api/v1/dlp/*, /api/v1/scan-settings/dlp) and
   # email-worker-dlp; they must agree. The engine-only keys are set in email-worker-dlp.yaml; the

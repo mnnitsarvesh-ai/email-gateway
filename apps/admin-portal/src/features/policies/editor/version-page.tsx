@@ -509,7 +509,7 @@ function BuilderWorkspace({
   const [loaded, setLoaded] = useState<Version>(initialVersion);
   const caps = useVersionCapabilities(policy, loaded);
   const editable = caps.edit;
-  const { directory, names } = useDirectoryOptions();
+  const { directory, names } = useDirectoryOptions({ brands: true });
   const { state, dispatch } = useBuilderState(initialModel);
   const { definition, paths } = useMemo(() => buildDefinition(state), [state]);
   const key = useMemo(() => canonicalJson(definition), [definition]);

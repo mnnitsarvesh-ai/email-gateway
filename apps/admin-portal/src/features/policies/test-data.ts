@@ -483,6 +483,27 @@ export const PLATFORM_RISK_PROFILE: SuccessBody<'RiskProfilesController_profile_
 /** A `GET /policies/executions`-style empty page. */
 export const EMPTY_PAGE = { data: [], nextCursor: null };
 
+/** Step ATP-7 G12: the organization's protected brands for the `brand.targets` picker. */
+export const BRANDS_PAGE = {
+  data: [
+    {
+      id: '0190f0f0-0000-7000-8000-0000000000c1',
+      name: 'Acme Pay',
+      normalizedName: 'acme pay',
+      aliases: [],
+      domains: ['acmepay.example'],
+      enabled: true,
+      policyKey: 'tenant.0190f0f00000700080000000000000c1',
+      updatedByUserId: null,
+      version: 1,
+      createdByUserId: null,
+      createdAt: '2026-12-04T09:30:00.000Z',
+      updatedAt: '2026-12-04T09:30:00.000Z',
+    },
+  ],
+  nextCursor: null,
+};
+
 export const DEPARTMENTS_PAGE = {
   data: [
     {

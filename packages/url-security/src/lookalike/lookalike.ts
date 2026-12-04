@@ -21,6 +21,36 @@ export interface Brand {
   id: string;
   label: string;
   officialDomains: string[];
+  /**
+   * Step ATP-7 G1: `platform` (the packaged list; `loadBrands` sets it) or `tenant` (a tenant
+   * protected brand passed by the engines, id `tenant-<public id>`). Absent = platform. Not part
+   * of `lookalikeVersion`.
+   */
+  source?: BrandSource;
+}
+
+export type BrandSource = 'platform' | 'tenant';
+
+/** Prefix of the `Brand.id` of a tenant protected brand (`tenant-<public id>`). */
+export const TENANT_BRAND_ID_PREFIX = 'tenant-';
+
+/** The brand reference of a finding (G1): the platform brand id or the tenant brand public id. */
+export interface LookalikeBrandRef {
+  source: BrandSource;
+  id: string;
+}
+
+/** The reference of a `Brand` (tenant ids without the `tenant-` prefix). */
+export function brandRefOf(brand: Pick<Brand, 'id' | 'source'>): LookalikeBrandRef {
+  if (brand.source === 'tenant') {
+    return {
+      source: 'tenant',
+      id: brand.id.startsWith(TENANT_BRAND_ID_PREFIX)
+        ? brand.id.slice(TENANT_BRAND_ID_PREFIX.length)
+        : brand.id,
+    };
+  }
+  return { source: 'platform', id: brand.id };
 }
 
 export interface LookalikeParams {
@@ -56,6 +86,8 @@ export interface LookalikeFinding {
   score: number;
   /** Damerau–Levenshtein distance between the skeletons (L2), else null. */
   distance: number | null;
+  /** Step ATP-7 G1: the imitated brand of a `targetKind = 'brand'` finding (absent otherwise). */
+  brand?: LookalikeBrandRef | null;
 }
 
 export interface LookalikeResult {
@@ -91,7 +123,7 @@ export function loadBrands(file?: string | null): Brand[] {
       }
     }
   }
-  return parsed.brands;
+  return parsed.brands.map((brand) => ({ ...brand, source: 'platform' as const }));
 }
 
 /** `lookalike/1;cf=<unicode version>;brands=<8 hex>` (part of the engine version). */
@@ -114,6 +146,8 @@ interface ProtectedEntry {
   label: string;
   skeleton: string;
   official: ReadonlySet<string>;
+  /** Brand entries only. */
+  brand: LookalikeBrandRef | null;
 }
 
 /** Label (registrable domain minus public suffix) of an ASCII registrable domain, in Unicode. */
@@ -154,6 +188,7 @@ export class ProtectedSet {
         label: brand.label,
         skeleton: skeleton(brand.label),
         official: new Set(brand.officialDomains),
+        brand: brandRefOf(brand),
       });
     }
     const tenant = new Set<string>();
@@ -173,6 +208,7 @@ export class ProtectedSet {
           label: parts.label,
           skeleton: skeleton(parts.label),
           official: new Set([registrable]),
+          brand: null,
         });
       }
     };
@@ -247,6 +283,7 @@ export function detectLookalikes(
           targetDomain: entry.targetDomain,
           score: round3(score),
           distance,
+          ...(entry.brand !== null ? { brand: entry.brand } : {}),
         });
       };
       const protectedLength = [...entry.label].length;

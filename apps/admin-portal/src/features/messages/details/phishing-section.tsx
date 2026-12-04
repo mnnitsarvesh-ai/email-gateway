@@ -24,7 +24,7 @@ const SEVERITY_TONE = {
 } as const;
 
 /** One structured BEC evidence item (ids, header names, sender-side addresses, spans by offset). */
-function EvidenceItem({ evidence }: { evidence: Evidence }) {
+function EvidenceItem({ evidence, brands }: { evidence: Evidence; brands?: Bec['brands'] }) {
   const parts: ReactNode[] = [];
   if (evidence.header) parts.push(<span key="h">header {evidence.header}</span>);
   if (evidence.address)
@@ -100,6 +100,51 @@ function EvidenceItem({ evidence }: { evidence: Evidence }) {
       <span key="pt">
         patterns IBAN {evidence.patterns.iban}, SWIFT {evidence.patterns.swift}, IFSC/account{' '}
         {evidence.patterns.ifsc_account}, amounts {evidence.patterns.amount}
+      </span>,
+    );
+  // Step ATP-7 G12: brand, relationship, sender-domain age, ATO account and outbound categories.
+  if (evidence.brand) {
+    const named = brands?.find(
+      (b) => b.source === evidence.brand!.source && b.id === evidence.brand!.id,
+    );
+    parts.push(
+      <span key="b" className="inline-flex items-center gap-1">
+        {evidence.brand.source === 'tenant' ? 'protected brand' : 'platform brand'}{' '}
+        <span className="rounded border px-1" data-testid="bec-brand-chip">
+          {named?.name ? (
+            <UntrustedText value={named.name} maxLength={60} />
+          ) : (
+            <span className="font-mono">{evidence.brand.id}</span>
+          )}
+        </span>
+      </span>,
+    );
+  }
+  if (evidence.relationship)
+    parts.push(
+      <span key="r" data-testid="bec-relationship-badge">
+        trusted relationship <span className="font-mono">{evidence.relationship.id}</span> (
+        {evidence.relationship.recipients} recipient
+        {evidence.relationship.recipients === 1 ? '' : 's'})
+      </span>,
+    );
+  if (evidence.domainAge)
+    parts.push(
+      <span key="da" data-testid="bec-domain-age-badge">
+        sender domain {humanize(evidence.domainAge.status)}
+      </span>,
+    );
+  if (evidence.account)
+    parts.push(
+      <span key="ac">
+        sender account risk {humanize(evidence.account.riskLevel)} (
+        {formatNumber(evidence.account.riskScore)})
+      </span>,
+    );
+  if (evidence.observations)
+    parts.push(
+      <span key="ob">
+        outbound {evidence.observations.categories.map((c) => humanize(c)).join(', ')}
       </span>,
     );
   if (parts.length === 0) return <span className="text-muted-foreground">No details</span>;
@@ -218,6 +263,46 @@ function BecBlock({ engine, bec }: { engine: Engine; bec: Bec }) {
               </span>
             ),
           },
+          ...(bec.accountRisk
+            ? [
+                {
+                  label: 'Sender account risk',
+                  value: (
+                    <span className="text-xs" data-testid="bec-account-risk">
+                      {bec.accountRisk.accountKnown
+                        ? `${humanize(bec.accountRisk.riskLevel)} (score ${formatNumber(bec.accountRisk.riskScore)})`
+                        : 'Account not known to account takeover detection'}
+                      {bec.accountRisk.incidentActive ? ', open incident' : ''}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
+          ...(bec.brands.length > 0
+            ? [
+                {
+                  label: 'Brands',
+                  value: (
+                    <span className="flex flex-wrap gap-1 text-xs">
+                      {bec.brands.map((brand) => (
+                        <span
+                          key={`${brand.source}:${brand.id}`}
+                          className="rounded border px-1"
+                          title={brand.policyKey ?? undefined}
+                        >
+                          {brand.name ? (
+                            <UntrustedText value={brand.name} maxLength={60} />
+                          ) : (
+                            <span className="font-mono">{brand.id}</span>
+                          )}{' '}
+                          <span className="text-muted-foreground">({brand.source})</span>
+                        </span>
+                      ))}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
       <EngineFacts engine={engine} />
@@ -264,7 +349,7 @@ function BecBlock({ engine, bec }: { engine: Engine; bec: Bec }) {
                   <ul className="grid gap-1">
                     {rule.evidence.map((evidence, index) => (
                       <li key={index}>
-                        <EvidenceItem evidence={evidence} />
+                        <EvidenceItem evidence={evidence} brands={bec.brands} />
                       </li>
                     ))}
                   </ul>
@@ -347,6 +432,11 @@ function UrlFindings({ urls }: { urls: readonly UrlResult[] }) {
                       <UntrustedText value={finding.targetDomain} mono maxLength={60} />
                     ) : null}{' '}
                     (score {formatNumber(finding.score)})
+                    {finding.brand ? (
+                      <span className="rounded border px-1 font-mono">
+                        {finding.brand.source} brand {finding.brand.id}
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>

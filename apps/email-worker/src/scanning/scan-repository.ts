@@ -831,6 +831,7 @@ export class ScanRepository implements ScanStore {
           ...(result.outboundObservations
             ? { outboundObservations: json(result.outboundObservations) }
             : {}),
+          ...(result.accountRisk ? { accountRisk: json(result.accountRisk) } : {}),
           durationMs: Math.max(0, Math.round(result.durationMs)),
         },
       ],
@@ -877,7 +878,7 @@ export class ScanRepository implements ScanStore {
             ? -1
             : 1,
       )
-      .slice(0, 51);
+      .slice(0, 52);
     for (const update of updates) {
       if (!/^[0-9a-f]{64}$/.test(update.keyHash)) throw new NonRetryableError('bec_history_key');
       const affected = await tx.$executeRaw`
@@ -897,8 +898,10 @@ export class ScanRepository implements ScanStore {
           updated_at = NOW(3)`;
       // MySQL: 1 = inserted, 2 = updated (0 = updated to identical values).
       this.hooks.becHistory?.(affected === 1 ? 'inserted' : 'updated');
-      if (update.scope === 'sender' && update.fingerprintHash !== null) {
-        await this.updateInfra(tx, scan.organizationId, update.keyHash, {
+      if (update.scope !== 'pair' && update.fingerprintHash !== null) {
+        // Sender rows: infrastructure fingerprints (B12); name rows (step ATP-7 G4): From-domain
+        // fingerprints. Same bound (≤ 8, oldest evicted) and row-lock discipline.
+        await this.updateInfra(tx, scan.organizationId, update.scope, update.keyHash, {
           fp: update.fingerprintHash,
           seenAt: update.receivedAt,
         });
@@ -906,10 +909,11 @@ export class ScanRepository implements ScanStore {
     }
   }
 
-  /** B12: the sender row's `infra` fingerprints, read and rewritten under its row lock. */
+  /** B12: the sender (or name) row's `infra` fingerprints, read and rewritten under its row lock. */
   private async updateInfra(
     tx: Prisma.TransactionClient,
     organizationId: bigint,
+    scope: 'sender' | 'name',
     keyHash: string,
     entry: { fp: string; seenAt: Date },
   ): Promise<void> {
@@ -917,14 +921,14 @@ export class ScanRepository implements ScanStore {
       Array<{ organization_id: bigint; scope: string; key_hash: string; infra: unknown }>
     >`
       SELECT organization_id, scope, key_hash, infra FROM bec_contact_history
-      WHERE organization_id = ${organizationId} AND scope = 'sender' AND key_hash = ${keyHash}
+      WHERE organization_id = ${organizationId} AND scope = ${scope} AND key_hash = ${keyHash}
       FOR UPDATE`;
     const row = found[0];
     if (
       !row ||
       found.length !== 1 ||
       BigInt(row.organization_id) !== organizationId ||
-      row.scope !== 'sender' ||
+      row.scope !== scope ||
       row.key_hash !== keyHash
     ) {
       // The upsert above created or updated this row in the same transaction.
@@ -933,7 +937,7 @@ export class ScanRepository implements ScanStore {
     const infra = mergeInfra(row.infra, entry);
     await tx.$executeRaw`
       UPDATE bec_contact_history SET infra = ${JSON.stringify(infra)}, updated_at = NOW(3)
-      WHERE organization_id = ${organizationId} AND scope = 'sender' AND key_hash = ${keyHash}`;
+      WHERE organization_id = ${organizationId} AND scope = ${scope} AND key_hash = ${keyHash}`;
   }
 
   /**

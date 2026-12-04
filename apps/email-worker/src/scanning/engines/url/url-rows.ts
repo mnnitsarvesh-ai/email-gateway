@@ -162,6 +162,8 @@ export function storedLookalike(result: LookalikeResult): Array<Record<string, u
     targetDomain: f.targetDomain,
     score: f.score,
     distance: f.distance,
+    // Step ATP-7 G1: the imitated platform or tenant brand of a brand finding.
+    ...(f.brand ? { brand: f.brand } : {}),
   }));
   if (result.mixedScript) {
     entries.push({ rule: 'L4', targetKind: null, targetDomain: null, score: 1, distance: null });

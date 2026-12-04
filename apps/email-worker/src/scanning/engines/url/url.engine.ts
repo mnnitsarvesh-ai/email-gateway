@@ -559,8 +559,11 @@ export class UrlEngine implements ScanEngineAdapter {
     if (qr?.incomplete) messageCodes['qr.decode_incomplete'] = 1;
 
     // 4. Static analysis per URL (U7, U9).
+    // Step ATP-7 G1: the organization's protected brands with domains are lookalike targets too
+    // (findings carry the brand reference); never part of the engine version or any cache key.
+    const tenantBrands = (await store.tenantBrands?.(ctx.organizationId)) ?? [];
     const protectedSet = new ProtectedSet({
-      brands: options.brands,
+      brands: tenantBrands.length > 0 ? [...options.brands, ...tenantBrands] : options.brands,
       tenantDomains,
       extraDomains: [...options.extraDomains, ...settings.lookalike.extraProtectedDomains],
     });

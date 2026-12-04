@@ -1,4 +1,11 @@
-import { normalizeDomainInput, registrableDomainOf } from '@email-gateway/url-security';
+import { domainToUnicode } from 'node:url';
+import {
+  brandRefOf,
+  normalizeDomainInput,
+  registrableDomainOf,
+  TENANT_BRAND_ID_PREFIX,
+  type Brand,
+} from '@email-gateway/url-security';
 import { parse as parseDomain } from 'tldts';
 import { computeAlignment, type Alignment } from '../identity/alignment';
 import { isFreemailDomain, normalizeExtraDomains } from '../identity/freemail';
@@ -26,6 +33,7 @@ import { LEXICON_CATEGORIES } from '../text/lexicon';
 import {
   BEC_CATEGORY_CAPS,
   BEC_CLEAN_CODE,
+  BEC_DOMAIN_AGE_UNAVAILABLE_CODE,
   BEC_ENGINE_CODES,
   BEC_MAX_EVIDENCE_PER_RULE,
   BEC_MAX_REASON_CODES,
@@ -43,9 +51,10 @@ import {
 } from './codes';
 import { buildFeatures } from './features';
 import { applySuppressions } from './suppression';
-import { applyTrust } from './trust';
+import { applyRelationships, applyTrust } from './trust';
 import type {
   BecEvaluationInput,
+  BrandRef,
   BecHeaders,
   BecRuleSettings,
   BecRulesResult,
@@ -60,10 +69,63 @@ import type {
 } from './types';
 
 /**
- * `evaluateBecRules` (B6): the deterministic verdict map `bec-map/1`. Pure apart from the
- * clock (`options.now`, default `new Date()`, used for expiry of trusted senders and
+ * `evaluateBecRules` (B6): the deterministic verdict map `bec-map/3` (the rules of `bec-map/1`
+ * plus step ATP-7: tenant brands in D2/L3/R3/K3, trusted relationships T3/T4, sender-domain age
+ * N1, name-scope history M1 and forged reply subjects Y1). Pure apart from the clock
+ * (`options.now`, default `new Date()`, used for expiry of trusted senders, relationships and
  * suppressions) and the text time budget (`options.deadline`).
  */
+
+/** Single-token tenant brand names need at least this many characters (G1 FP guard). */
+export const TENANT_BRAND_MIN_SINGLE_TOKEN = 4;
+
+/**
+ * G5: a reply/forward prefix (`Re:`, `FW:`, `Fwd[2]:`, `AW:`, `WG:`, `SV:`, `VS:`, `RV:`, `TR:`,
+ * `Antw:`), possibly repeated, at the start of the NFKC-normalized subject (case-insensitive).
+ */
+export const REPLY_SUBJECT_PREFIX =
+  /^\s*(?:(?:re|fwd?|aw|wg|sv|vs|rv|tr|antw)\s*(?:\[\d{1,4}\])?\s*:\s*)+/iu;
+
+export const hasReplyPrefix = (subject: string | null | undefined): boolean =>
+  typeof subject === 'string' && REPLY_SUBJECT_PREFIX.test(subject.normalize('NFKC'));
+
+/** Whether `needle` occurs as a contiguous run of `hay` (G1 tenant brand names). */
+function containsSequence(hay: readonly string[], needle: readonly string[]): boolean {
+  if (needle.length === 0 || needle.length > hay.length) return false;
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    if (needle.every((token, j) => hay[i + j] === token)) return true;
+  }
+  return false;
+}
+
+/** A tenant brand name usable for D2 (≥ 1 token; one token needs ≥ 4 characters). */
+const eligibleBrandName = (name: NormalizedName): boolean =>
+  name.tokens.length > 1 ||
+  (name.tokens.length === 1 && [...name.normalized].length >= TENANT_BRAND_MIN_SINGLE_TOKEN);
+
+/**
+ * The url-security `Brand` entries of the tenant brands with ≥ 1 valid domain (G1): id
+ * `tenant-<public id>`, label = the first domain's label (Unicode), source `tenant`.
+ */
+export function tenantBrandEntries(
+  brands: ReadonlyArray<{ publicId: string; domains: readonly string[] }>,
+): Brand[] {
+  const out: Brand[] = [];
+  for (const brand of brands) {
+    const domains = [...normalizeExtraDomains(brand.domains)];
+    const first = domains[0];
+    if (first === undefined) continue;
+    const ascii = first.slice(0, first.indexOf('.'));
+    if (ascii === '') continue;
+    out.push({
+      id: `${TENANT_BRAND_ID_PREFIX}${brand.publicId}`,
+      label: domainToUnicode(ascii) || ascii,
+      officialDomains: domains,
+      source: 'tenant',
+    });
+  }
+  return out;
+}
 
 export interface EvaluateOptions {
   now?: Date;
@@ -201,8 +263,14 @@ export function evaluateBecRules(
     domains: normalizeExtraDomains(profile.domains),
     knownSenders: new Set(profile.knownSenders.map((a) => a.toLowerCase())),
   }));
+  // G1: tenant protected brands (enabled rows, caller order = id), for D2 and as lookalike targets.
+  const tenantBrands = (input.tenant.protectedBrands ?? []).map((brand) => ({
+    brand,
+    names: [brand.name, ...brand.aliases].map(normalizeName).filter(eligibleBrandName),
+    domains: normalizeExtraDomains(brand.domains),
+  }));
   const protectedSet = new BecProtectedSet({
-    brands: data.brands,
+    brands: [...data.brands, ...tenantBrandEntries(input.tenant.protectedBrands ?? [])],
     tenantDomains: input.tenant.tenantDomains,
     vendorDomains: input.tenant.vendors.map((v) => ({ vendorId: v.publicId, domains: v.domains })),
     extraDomains: input.tenant.extraProtectedDomains,
@@ -394,8 +462,25 @@ export function evaluateBecRules(
         (tokens.has(label) || skeletons.has(label)) &&
         !(fromReg && brand.officialDomains.includes(fromReg))
       ) {
-        rules.fire('D2', fromEvidence());
+        rules.fire('D2', fromEvidence({ brand: brandRefOf(brand) }));
         break;
+      }
+    }
+    // G1: tenant brands (after the platform brands, by id): the normalized name or an alias as a
+    // contiguous token sequence of the display tokens or skeletons; never from one of the brand's
+    // domains or a tenant domain.
+    if (!rules.has('D2')) {
+      for (const { brand, names, domains } of tenantBrands) {
+        if (fromReg !== null && (domains.has(fromReg) || tenantRegs.has(fromReg))) continue;
+        const matched = names.some(
+          (name) =>
+            containsSequence(display.tokens, name.tokens) ||
+            containsSequence(display.skeletons, name.skeletons),
+        );
+        if (matched) {
+          rules.fire('D2', fromEvidence({ brand: { source: 'tenant', id: brand.publicId } }));
+          break;
+        }
       }
     }
     if (!rules.has('D2')) {
@@ -417,6 +502,18 @@ export function evaluateBecRules(
 
   const fromVendor = vendorOfDomain(fromReg);
   const fromFreemail = isFreemail(fromReg);
+
+  // N1 (G3): the From registrable domain is newly registered (the engine only looks up eligible
+  // domains; the guard repeats the tenant / vendor / free-mail exclusions).
+  if (
+    input.senderDomainAge === 'new' &&
+    fromReg !== null &&
+    !tenantRegs.has(fromReg) &&
+    fromVendor === null &&
+    !fromFreemail
+  ) {
+    rules.fire('N1', fromEvidence({ domainAge: { status: 'new' } }));
+  }
   for (const { mailbox } of replyLooks) {
     const replyReg = reg(mailbox.domain);
     if (
@@ -446,6 +543,7 @@ export function evaluateBecRules(
             targetDomain: finding.targetDomain,
             score: finding.score,
           },
+          brand: finding.brand ?? undefined,
         });
         break;
       }
@@ -484,6 +582,7 @@ export function evaluateBecRules(
       targetDomain: x.f.targetDomain,
       score: x.f.score,
     },
+    brand: x.f.brand ?? undefined,
   });
   for (const x of senderFindings) {
     if (x.f.attributedKind === 'tenant') rules.fire('L1', lookEvidence(x));
@@ -627,7 +726,11 @@ export function evaluateBecRules(
     const k2 = rows.filter((r) => r.reasonCodes.some(isCredential));
     if (k1.length === 0 && k2.length > 0) rules.fire('K2', seqs(k2));
     const k3 = rows.filter((r) => r.reasonCodes.some(isLookalikeCode));
-    if (k3.length > 0) rules.fire('K3', seqs(k3));
+    if (k3.length > 0) {
+      // G1: the first brand of the lookalike URLs' stored findings.
+      const brand: BrandRef | undefined = k3.flatMap((r) => r.brands ?? [])[0];
+      rules.fire('K3', { ...seqs(k3), brand });
+    }
     const k4 = rows.filter((r) => r.verdict === 'malicious');
     if (k1.length === 0 && k4.length > 0) rules.fire('K4', seqs(k4));
   }
@@ -672,12 +775,72 @@ export function evaluateBecRules(
       );
       if (!seen) rules.fire('H4', historyEvidence);
     }
+    // M1 (G4): a known display name (≥ min messages) from a From domain never seen with it, on
+    // first contact of the address, from outside the tenant.
+    const nameRow = snapshot.name ?? null;
+    const nameFp = snapshot.nameDomainFp ?? null;
+    if (
+      nameRow !== null &&
+      nameFp !== null &&
+      fromAddress !== null &&
+      firstContact &&
+      fromReg !== null &&
+      !tenantRegs.has(fromReg)
+    ) {
+      const nameIncludesThis =
+        nameRow.lastSeenAt.getTime() >= receivedAt.getTime() &&
+        nameRow.firstSeenAt.getTime() <= receivedAt.getTime();
+      const namePrior = Math.max(0, nameRow.messageCount - (nameIncludesThis ? 1 : 0));
+      const domainSeen = (nameRow.infra ?? []).some(
+        (entry) =>
+          entry.fp === nameFp && (entry.count > 1 || time(entry.lastSeenAt) < receivedAt.getTime()),
+      );
+      if (namePrior >= settings.historyMinMessages && !domainSeen) {
+        rules.fire(
+          'M1',
+          fromEvidence({
+            history: { firstContact: true, priorMessages: priorBucket(namePrior) },
+          }),
+        );
+      }
+    }
+  }
+
+  // Y1 (G5): a reply/forward subject without thread headers, from outside the tenant, with intent
+  // evidence or (history enabled) no sender row.
+  if (
+    !isReply &&
+    hasReplyPrefix(input.text.subject) &&
+    !(fromReg !== null && tenantRegs.has(fromReg))
+  ) {
+    const intent = [...rules.fired.values()].some((r) => INTENT_EVIDENCE_RULE_IDS.has(r.id));
+    // "No sender row" uses the H1/M1 first-contact rule: a row created by this same message
+    // (`firstSeenAt` ≥ receivedAt, e.g. on a later round after round 0 committed the history
+    // update) still counts as first contact, so the verdict is reproducible across rounds.
+    const historySender = typeof input.history === 'object' ? input.history.sender : undefined;
+    const noSenderRow =
+      historySender !== undefined &&
+      !(historySender !== null && historySender.firstSeenAt.getTime() < receivedAt.getTime());
+    if (intent || noSenderRow) {
+      rules.fire(
+        'Y1',
+        fromEvidence(noSenderRow ? { history: { firstContact: true, priorMessages: '0' } } : {}),
+      );
+    }
   }
 
   // ---- Trust (B7) and suppression (B11) ------------------------------------------------------------
   applyTrust(
     rules.fired,
     input.tenant.trustedSenders,
+    { fromAddress, fromReg, authenticated, now },
+    (id, evidence) => rules.fire(id, evidence),
+  );
+  // G2: trusted relationships (only when T1 did not fire).
+  applyRelationships(
+    rules.fired,
+    input.tenant.trustedRelationships ?? [],
+    input.envelope.recipients,
     { fromAddress, fromReg, authenticated, now },
     (id, evidence) => rules.fire(id, evidence),
   );
@@ -725,6 +888,8 @@ export function evaluateBecRules(
   else if (score >= settings.suspiciousScore) verdict = 'suspicious';
   else if (engineCodes.length > 0) verdict = 'unknown';
   else verdict = 'clean';
+  // G3: informational engine code (never E1, never a verdict change), after the E1 codes.
+  if (input.senderDomainAge === 'unavailable') engineCodes.push(BEC_DOMAIN_AGE_UNAVAILABLE_CODE);
 
   const ruleCodes = active
     .slice()
@@ -763,7 +928,7 @@ export function evaluateBecRules(
     firedRules: fired,
     identityEvidence,
     intentEvidence,
-    anyRuleFired: active.some((r) => r.id !== 'T1' && r.id !== 'S1'),
+    anyRuleFired: active.some((r) => r.id !== 'T1' && r.id !== 'T3' && r.id !== 'S1'),
     engineCodes,
     inputs: { auth: authState, url: urlState, text: text.state, history: historyState },
     identity,

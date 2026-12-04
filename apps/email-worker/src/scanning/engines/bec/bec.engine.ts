@@ -28,9 +28,13 @@ import {
   type HistoryUpdate,
   BEC_RULES_VERSION,
   campaignFingerprints,
+  evaluateOutboundBecRules,
+  senderDomainAgeTarget,
+  type SenderDomainAge,
 } from '@email-gateway/bec';
 import type { Logger } from '@email-gateway/logger';
 import {
+  type BecAccountRisk,
   type BecEffectiveSettings,
   normalizedEngineResultSchema,
   type UrlEffectiveSettings,
@@ -51,6 +55,7 @@ import type { PartPrefixSource, PartSource } from '../../parts/part-reader';
 import { parseComplete } from '../url/url-rows';
 import type { AiEntry, BecAiLayer } from './ai-layer';
 import type { BecMetrics } from './bec-metrics';
+import type { SenderDomainAgeChecker } from './sender-domain-age';
 import type { SenderIntel, SenderIntelOutcome } from './sender-intel';
 import {
   type BecBodyRef,
@@ -108,6 +113,11 @@ export interface BecEngineOptions {
    * checked, e.g. unit tests of the rule path). Its codes never change the deterministic verdict.
    */
   senderIntel?: SenderIntel | null;
+  /**
+   * Step ATP-7 G3: the sender-domain age (RDAP) check of inbound mail (null/absent = not checked:
+   * `BEC_SENDER_DOMAIN_AGE_ENABLED=false`, no `URL_RDAP_BASE_URL`, or unit tests).
+   */
+  senderDomainAge?: SenderDomainAgeChecker | null;
   /** Readiness details (versions and modes only). */
   readiness: Record<string, string>;
   metrics: BecMetrics;
@@ -177,7 +187,8 @@ function storedAssessment(entry: AiEntry, effect: string | null): Record<string,
  * 2. reads the stored text and HTML bodies (org prefix; full reads SHA-256-verified; a body
  *    above BEC_TEXT_MAX_BYTES read as a prefix and marked incomplete);
  * 3. reads the communication history when the tenant enabled it (B12);
- * 4. evaluates `bec-map/2` (`@email-gateway/bec`), runs the AI layer (B9/B10) and aggregates with
+ * 4. evaluates `bec-map/3` (`@email-gateway/bec`; step ATP-7: tenant brands, relationships, the
+ *    RDAP sender-domain age `senderDomainAge`, name-scope history), runs the AI layer (B9/B10) and aggregates with
  *    the invariant; for inbound mail it also checks the sender against threat intelligence (step
  *    ATP-4 A3: engine-level `bec.sender.ti_*` codes and `evidence.senderIntel`; a lookup failure is
  *    `bec.sender.ti_unavailable`, never an attempt failure, never a change of the verdict);
@@ -187,7 +198,10 @@ function storedAssessment(entry: AiEntry, effect: string | null): Record<string,
  *    `ato_detection` feature (and BEC_OUTBOUND_OBSERVATIONS_ENABLED) the stored subject and
  *    bodies are also observed (`bec_scan_results.outbound_observations`, step 8.4 D6): counts and
  *    booleans only, the verdict, codes, signals and score unchanged, and any failure of the
- *    observation is recorded as `unavailable`, never as an attempt failure.
+ *    observation is recorded as `unavailable`, never as an attempt failure. Step ATP-7 G6/G7: the
+ *    tenant's `outbound.mode = evaluate` produces a verdict from the O-rules over the observations
+ *    and the envelope sender's ATO account snapshot (`bec_scan_results.account_risk`, stored in
+ *    both modes for ATO-enabled organizations).
  *
  * Failure classes: MySQL/S3/network errors are thrown (transient); a wrong read, a part
  * integrity/unavailable/key problem, a missing parse row and the text time budget are attempt
@@ -353,12 +367,18 @@ export class BecEngine implements ScanEngineAdapter {
         : [];
       const pairs = await store.loadHistory(ctx.organizationId, 'pair', keys.pairs);
       const pairByKey = new Map(pairs.map((p) => [p.keyHash, p.row]));
+      // Step ATP-7 G4: the display-name row (eligible names of inbound mail only).
+      const name = keys.name
+        ? await store.loadHistory(ctx.organizationId, 'name', [keys.name])
+        : [];
       return {
         sender: sender[0]?.row ?? null,
         pairs: keys.pairs.map((k) => pairByKey.get(k) ?? null),
         fingerprintHash: fingerprint
           ? fingerprintHash(historyKey, ctx.organizationId, fingerprint)
           : null,
+        name: name[0]?.row ?? null,
+        nameDomainFp: keys.nameDomainFp,
       };
     } catch (error) {
       if (error instanceof InconsistentBecReadError) throw error;
@@ -428,6 +448,8 @@ export class BecEngine implements ScanEngineAdapter {
       vendors: tenantRecord.vendors,
       trustedSenders: tenantRecord.trustedSenders,
       suppressions: tenantRecord.suppressions,
+      protectedBrands: tenantRecord.protectedBrands,
+      trustedRelationships: tenantRecord.trustedRelationships,
       freemailExtraDomains: settings.freemailExtraDomains,
       extraProtectedDomains: [
         ...new Set([
@@ -479,13 +501,59 @@ export class BecEngine implements ScanEngineAdapter {
         null,
         false,
       );
-      // Step 8.4 D6: observations for ATO-enabled organizations (never changes the verdict).
+      // Step ATP-7 G6: `evaluate` produces a verdict from the O-rules; `observe` (the default)
+      // keeps today's `skipped` result unchanged.
+      const evaluate = settings.outbound?.mode === 'evaluate';
+      // Step 8.4 D6: observations for ATO-enabled organizations (never changes the verdict in
+      // observe mode); always computed in evaluate mode (the single shared outbound analysis).
       const observations =
-        options.outboundObservations === true && tenantRecord.atoDetection
+        evaluate || (options.outboundObservations === true && tenantRecord.atoDetection)
           ? await this.observeOutbound(scope, url, signal, ids)
           : null;
-      return this.result(ctx, rules, null, history, elapsed, ids, observations);
+      // Step ATP-7 G7: the envelope sender's ATO account snapshot (both modes).
+      const accountRisk = tenantRecord.atoEnabled ? await this.accountRisk(ctx) : null;
+      if (evaluate && observations !== null) {
+        const outbound = evaluateOutboundBecRules(observations, accountRisk, settings);
+        const evaluated: BecRulesResult = {
+          ...rules,
+          ...outbound,
+          inputs: {
+            ...rules.inputs,
+            text: observations.status === 'unavailable' ? 'absent' : observations.status,
+          },
+        };
+        return this.result(
+          ctx,
+          evaluated,
+          null,
+          history,
+          elapsed,
+          ids,
+          observations,
+          null,
+          null,
+          accountRisk,
+        );
+      }
+      return this.result(
+        ctx,
+        rules,
+        null,
+        history,
+        elapsed,
+        ids,
+        observations,
+        null,
+        null,
+        accountRisk,
+      );
     }
+
+    // Step ATP-7 G3: the sender-domain age check runs alongside the text reads (one lookup).
+    const domainAge = this.senderDomainAge(
+      senderDomainAgeTarget({ headers, envelope, auth, tenant }, data, now),
+      signal,
+    );
 
     // 3. Text parts (B8).
     const parse = await store.loadParse(scope);
@@ -533,6 +601,7 @@ export class BecEngine implements ScanEngineAdapter {
         },
         tenant,
         history,
+        senderDomainAge: await domainAge,
         // §2.0 invariant 1: headers past the stored or read cap were never examined.
         headersIncomplete:
           headerRead.truncated || parse.defects.includes('stored_headers_truncated'),
@@ -587,6 +656,40 @@ export class BecEngine implements ScanEngineAdapter {
       inboundEligible,
     );
     return this.result(ctx, rules, ai, updates, elapsed, ids, null, senderIntel, fingerprints);
+  }
+
+  /**
+   * Step ATP-7 G3: the age class of the eligible From registrable domain (`target`, null = not
+   * eligible), or `not_checked` without a checker. Never throws: a failure is `unavailable`.
+   */
+  private async senderDomainAge(
+    target: string | null,
+    signal: AbortSignal,
+  ): Promise<SenderDomainAge> {
+    const checker = this.options.senderDomainAge ?? null;
+    if (checker === null || target === null) {
+      this.options.metrics.domainAge('skipped');
+      return 'not_checked';
+    }
+    let age: SenderDomainAge;
+    try {
+      age = await checker.check(target, signal);
+    } catch {
+      age = 'unavailable';
+    }
+    this.options.metrics.domainAge(age === 'not_checked' ? 'skipped' : age);
+    return age;
+  }
+
+  /**
+   * Step ATP-7 G7: the envelope sender's account snapshot of an outbound/internal message of an
+   * ATO-enabled organization (point read, echo-checked by the store; a database error fails the
+   * attempt like every other read). Null when the envelope sender cannot be an account.
+   */
+  private async accountRisk(ctx: EngineScanContext): Promise<BecAccountRisk | null> {
+    const address = parseEnvelopeAddress(ctx.envelope.envelopeFrom)?.address?.toLowerCase();
+    if (!address) return null;
+    return this.options.store.loadAccountRisk(ctx.organizationId, address);
   }
 
   /**
@@ -733,6 +836,7 @@ export class BecEngine implements ScanEngineAdapter {
     observations: OutboundObservations | null = null,
     senderIntel: SenderIntelOutcome | null = null,
     fingerprints: { rows: BecFingerprintInput[]; evidence: BecFingerprintEvidence } | null = null,
+    accountRisk: BecAccountRisk | null = null,
   ): EngineScanOutcome {
     const { metrics, data } = this.options;
     const settings = ctx.settings as BecEffectiveSettings;
@@ -782,6 +886,7 @@ export class BecEngine implements ScanEngineAdapter {
       ...(observations !== null
         ? { outboundObservations: observations as unknown as Record<string, unknown> }
         : {}),
+      ...(accountRisk !== null ? { accountRisk } : {}),
     };
     if (observations !== null) metrics.outboundObservation(observations.status);
     const base = {

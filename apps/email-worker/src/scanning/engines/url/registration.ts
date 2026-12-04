@@ -311,6 +311,66 @@ export function createResolver(config: Readonly<WorkerConfig>): RestrictedResolv
   });
 }
 
+/**
+ * The guarded-fetcher construction of the url engine (U8): one SSRF guard, the restricted
+ * resolver, the test dial map, one concurrency limiter, the CA file and the egress proxy, all from
+ * the URL_FETCH_* / URL_EGRESS_* settings. Shared with the bec engine's sender-domain age check
+ * (step ATP-7 G3), so the SSRF/egress/proxy settings exist in one place only. Returns a factory
+ * of fetchers labelled by component for the `url_fetch_*` metrics.
+ */
+export function createGuardedFetcherFactory(
+  config: Readonly<WorkerConfig>,
+  deps: {
+    guard?: SsrfGuard;
+    resolver?: RestrictedResolver;
+    metrics: UrlMetrics;
+    /** Platform title entries of landing features (never tenant data: results are cached). */
+    titleBrands?: ReturnType<ProtectedSet['titleEntries']>;
+  },
+): (component: FetchComponent) => GuardedFetcher {
+  const guard = deps.guard ?? createGuard(config);
+  const resolver = deps.resolver ?? createResolver(config);
+  const { metrics } = deps;
+  const titleBrands =
+    deps.titleBrands ??
+    new ProtectedSet({
+      brands: loadBrands(config.URL_PROTECTED_BRANDS_FILE ?? null),
+      extraDomains: config.URL_PROTECTED_EXTRA_DOMAINS,
+    }).titleEntries();
+  const dialMap = parseDialMap(config.URL_FETCH_TEST_DIAL_MAP, {
+    nodeEnv: config.NODE_ENV,
+    appEnv: config.APP_ENV,
+  });
+  const limiter = new ConcurrencyLimiter(config.URL_FETCH_CONCURRENCY);
+  const ca = readCaFile(config.URL_FETCH_CA_FILE ?? null);
+  const proxy =
+    config.URL_FETCH_EGRESS_PROXY_URL && config.URL_EGRESS_PROXY_TOKEN
+      ? { url: config.URL_FETCH_EGRESS_PROXY_URL, token: config.URL_EGRESS_PROXY_TOKEN }
+      : null;
+  return (component: FetchComponent): GuardedFetcher =>
+    new GuardedFetcher({
+      guard,
+      resolver,
+      userAgent: config.URL_FETCH_USER_AGENT,
+      connectTimeoutMs: config.URL_FETCH_CONNECT_TIMEOUT_MS,
+      headerTimeoutMs: config.URL_FETCH_HEADER_TIMEOUT_MS,
+      totalTimeoutMs: config.URL_FETCH_TOTAL_TIMEOUT_MS,
+      maxHeaderBytes: config.URL_FETCH_MAX_HEADER_BYTES,
+      maxBodyBytes: config.URL_FETCH_MAX_BODY_BYTES,
+      maxHops: config.URL_FETCH_MAX_HOPS,
+      ca,
+      dialMap,
+      proxy,
+      limiter,
+      landing: (html, pageUrl) =>
+        extractLandingFeatures(html, pageUrl, titleBrands, config.URL_FETCH_MAX_BODY_BYTES),
+      hooks: {
+        onResult: (result) => metrics.fetch(component, result.status, result.durationMs / 1000),
+        onBlocked: (reason) => metrics.blocked(component, reason),
+      },
+    });
+}
+
 /** The authenticated URL cache (U6), or null when disabled or without Redis. */
 export function createUrlCache(
   config: Readonly<WorkerConfig>,
@@ -373,38 +433,7 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
   }).titleEntries();
   const guard = createGuard(config);
   const resolver = overrides.resolver ?? createResolver(config);
-  const dialMap = parseDialMap(config.URL_FETCH_TEST_DIAL_MAP, {
-    nodeEnv: config.NODE_ENV,
-    appEnv: config.APP_ENV,
-  });
-  const limiter = new ConcurrencyLimiter(config.URL_FETCH_CONCURRENCY);
-  const ca = readCaFile(config.URL_FETCH_CA_FILE ?? null);
-  const proxy =
-    config.URL_FETCH_EGRESS_PROXY_URL && config.URL_EGRESS_PROXY_TOKEN
-      ? { url: config.URL_FETCH_EGRESS_PROXY_URL, token: config.URL_EGRESS_PROXY_TOKEN }
-      : null;
-  const fetcherFor = (component: FetchComponent): GuardedFetcher =>
-    new GuardedFetcher({
-      guard,
-      resolver,
-      userAgent: config.URL_FETCH_USER_AGENT,
-      connectTimeoutMs: config.URL_FETCH_CONNECT_TIMEOUT_MS,
-      headerTimeoutMs: config.URL_FETCH_HEADER_TIMEOUT_MS,
-      totalTimeoutMs: config.URL_FETCH_TOTAL_TIMEOUT_MS,
-      maxHeaderBytes: config.URL_FETCH_MAX_HEADER_BYTES,
-      maxBodyBytes: config.URL_FETCH_MAX_BODY_BYTES,
-      maxHops: config.URL_FETCH_MAX_HOPS,
-      ca,
-      dialMap,
-      proxy,
-      limiter,
-      landing: (html, pageUrl) =>
-        extractLandingFeatures(html, pageUrl, titleBrands, config.URL_FETCH_MAX_BODY_BYTES),
-      hooks: {
-        onResult: (result) => metrics.fetch(component, result.status, result.durationMs / 1000),
-        onBlocked: (reason) => metrics.blocked(component, reason),
-      },
-    });
+  const fetcherFor = createGuardedFetcherFactory(config, { guard, resolver, metrics, titleBrands });
   // Threat intelligence (step ATP-1 TI9): the shared repository on the writer, the generation-
   // invalidated cache under TI_CACHE_HMAC_KEY, sightings; thresholds from TI_*_MIN_CONFIDENCE.
   const intel =
@@ -417,7 +446,12 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
       consumer: 'url',
       ...(overrides.now ? { now: overrides.now } : {}),
     });
-  const store = overrides.store ?? new PrismaUrlStore(deps.prisma, { intel: intel.feedQuery });
+  const store =
+    overrides.store ??
+    new PrismaUrlStore(deps.prisma, {
+      intel: intel.feedQuery,
+      maxProtectedBrands: config.BEC_MAX_PROTECTED_BRANDS,
+    });
   const feedErrors = new FeedErrorScope();
   const providers = createReputationProviders(
     {
@@ -535,7 +569,7 @@ export function createUrlEngine(deps: EngineDeps, overrides: UrlEngineOverrides 
             }
           : null,
       dns: () => dnsProbe(resolver),
-      mode: proxy ? 'proxy' : 'direct',
+      mode: config.URL_FETCH_EGRESS_PROXY_URL && config.URL_EGRESS_PROXY_TOKEN ? 'proxy' : 'direct',
     },
     metrics,
     intelMetrics: intel.metrics,

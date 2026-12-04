@@ -80,6 +80,10 @@ describe('bec engine config (step 4.4 §5, B2, B4, B10, B13, B16)', () => {
       BEC_MAX_EXECUTIVES: 500,
       BEC_MAX_VENDORS: 2_000,
       BEC_MAX_TRUSTED_SENDERS: 1_000,
+      BEC_MAX_PROTECTED_BRANDS: 50,
+      BEC_MAX_TRUSTED_RELATIONSHIPS: 1_000,
+      BEC_SENDER_DOMAIN_AGE_ENABLED: true,
+      BEC_SENDER_DOMAIN_AGE_TIMEOUT_MS: 2_000,
     });
     expect(config.BEC_LLM_API_KEY).toBeUndefined();
     expect(becPlatformFromConfig(config)).toEqual(BEC_PLATFORM_DEFAULTS);

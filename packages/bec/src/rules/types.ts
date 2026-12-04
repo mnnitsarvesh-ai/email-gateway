@@ -37,6 +37,17 @@ export interface BecUrlRow {
   reasonCodes: readonly string[];
   host?: string | null;
   registrableDomain?: string | null;
+  /**
+   * Step ATP-7 G1: the brands of the URL's stored lookalike findings (`url_scan_results.lookalike`
+   * entries with `targetKind = 'brand'` and a `brand`, ≤ 5), carried into K3 evidence.
+   */
+  brands?: readonly BrandRef[];
+}
+
+/** A platform brand id or a tenant protected brand's public id (step ATP-7 G1). */
+export interface BrandRef {
+  source: 'platform' | 'tenant';
+  id: string;
 }
 
 export type BecUrlInput =
@@ -73,6 +84,25 @@ export interface SuppressionRule {
   expiresAt: Date;
 }
 
+/** A tenant protected brand (step ATP-7 G1; the caller passes enabled rows only). */
+export interface TenantProtectedBrand {
+  publicId: string;
+  name: string;
+  aliases: readonly string[];
+  /** Official registrable domains (ASCII, lower case; may be empty). */
+  domains: readonly string[];
+}
+
+/** A tenant trusted relationship (step ATP-7 G2; expiry is re-checked). */
+export interface TrustedRelationship {
+  publicId: string;
+  senderKind: 'address' | 'domain';
+  senderValue: string;
+  /** Internal side (an address on a domain of the organization). */
+  recipientAddress: string;
+  expiresAt: Date;
+}
+
 /** Enabled / active / unexpired tenant data (the caller filters `enabled`; expiry is re-checked). */
 export interface BecTenantData {
   tenantDomains: readonly string[];
@@ -83,6 +113,10 @@ export interface BecTenantData {
   freemailExtraDomains: readonly string[];
   /** URL_PROTECTED_EXTRA_DOMAINS ∪ the url tenant settings' lookalike.extraProtectedDomains. */
   extraProtectedDomains: readonly string[];
+  /** Step ATP-7 G1 (absent = none). */
+  protectedBrands?: readonly TenantProtectedBrand[];
+  /** Step ATP-7 G2 (absent = none). */
+  trustedRelationships?: readonly TrustedRelationship[];
 }
 
 export interface HistoryInfraEntry {
@@ -106,6 +140,13 @@ export interface HistorySnapshot {
   pairs: ReadonlyArray<HistoryRow | null>;
   /** Fingerprint hash of this message's infrastructure (history/keys), null when unknown. */
   fingerprintHash: string | null;
+  /**
+   * Step ATP-7 G4: the `name` scope row of the normalized From display name (null: never seen or
+   * no eligible name). Absent on callers that predate the scope (treated as null).
+   */
+  name?: HistoryRow | null;
+  /** Fingerprint of the From registrable domain (`nameDomainFingerprint`), null when unknown. */
+  nameDomainFp?: string | null;
 }
 
 export type BecHistoryInput = HistorySnapshot | 'disabled' | 'error';
@@ -132,6 +173,12 @@ export interface BecEvaluationInput {
   tenant: BecTenantData;
   history: BecHistoryInput;
   /**
+   * Step ATP-7 G3: the age class of the From registrable domain from the RDAP lookup. The engine
+   * passes `new` only for an eligible domain (not tenant, vendor, free-mail or platform brand, no
+   * T1/T3). Absent = `not_checked`.
+   */
+  senderDomainAge?: SenderDomainAge;
+  /**
    * The stored header set is not the whole top-level header block (step 3.1
    * `stored_headers_truncated`, or more stored rows than the engine reads): a Reply-To, Sender
    * or Return-Path after the cap was never examined, so the verdict is never `clean` (E1
@@ -139,6 +186,15 @@ export interface BecEvaluationInput {
    */
   headersIncomplete?: boolean;
 }
+
+export const SENDER_DOMAIN_AGES = [
+  'new',
+  'established',
+  'not_found',
+  'unavailable',
+  'not_checked',
+] as const;
+export type SenderDomainAge = (typeof SENDER_DOMAIN_AGES)[number];
 
 export type InputState = {
   auth: 'available' | 'failed' | 'missing' | 'not_in_round';
@@ -174,6 +230,16 @@ export interface RuleEvidence {
   suppression?: { id: string };
   /** S1: the codes suppressed by tenant feedback (trust-neutralized rules carry `suppressed`). */
   suppressedCodes?: string[];
+  /** D2, L3, R3, K3 (step ATP-7 G1). */
+  brand?: BrandRef;
+  /** T3, T4 (G2): the first matching relationship and the number of covered recipients. */
+  relationship?: { id: string; recipients: number };
+  /** N1 (G3). */
+  domainAge?: { status: 'new' };
+  /** O1, O2 (G6/G7). */
+  account?: { riskLevel: 'low' | 'medium' | 'high' | 'critical'; riskScore: number };
+  /** O2 (G6): observed intent category names only. */
+  observations?: { categories: string[] };
 }
 
 export interface FiredRule {
@@ -181,7 +247,7 @@ export interface FiredRule {
   code: string;
   category: BecRuleCategory;
   severity: BecSeverity;
-  /** bec-map/1 weight (the effective weight is 0 when suppressed). */
+  /** Rule weight of the verdict map (the effective weight is 0 when suppressed). */
   weight: number;
   suppressed: null | 'trust' | 'feedback';
   evidence: RuleEvidence[];

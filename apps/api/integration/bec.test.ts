@@ -29,6 +29,16 @@
 // @covers post /api/v1/bec/trusted-senders
 // @covers post /api/v1/bec/vendors
 // @covers post /api/v1/messages/:messageId/scans/:scanId/bec-feedback
+// @covers get /api/v1/bec/protected-brands
+// @covers get /api/v1/bec/protected-brands/:id
+// @covers post /api/v1/bec/protected-brands
+// @covers patch /api/v1/bec/protected-brands/:id
+// @covers delete /api/v1/bec/protected-brands/:id
+// @covers get /api/v1/bec/trusted-relationships
+// @covers get /api/v1/bec/trusted-relationships/:id
+// @covers post /api/v1/bec/trusted-relationships
+// @covers patch /api/v1/bec/trusted-relationships/:id
+// @covers delete /api/v1/bec/trusted-relationships/:id
 // ---- end of route coverage ----
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PrismaReadService } from '@email-gateway/common';
@@ -233,6 +243,8 @@ beforeAll(async () => {
   ctx = await createIntegrationApp({
     BEC_MAX_EXECUTIVES: '2',
     BEC_MAX_TRUSTED_SENDERS: '2',
+    BEC_MAX_PROTECTED_BRANDS: '2',
+    BEC_MAX_TRUSTED_RELATIONSHIPS: '2',
     BEC_SUPPRESSIONS_MAX_PER_TENANT: '2',
   });
   fx = createFixtures(ctx);
@@ -488,6 +500,209 @@ describe('vendor profiles and trusted senders (B7, B18)', () => {
     await ctx.http.delete(`/api/v1/bec/trusted-senders/${id}`).set(headers(analystA)).expect(204);
     expect((await auditOf('bec_trusted_sender.deleted', id))?.metadata).toMatchObject({
       before: { kind: 'domain', value: 'partner.example', reason: 'Partner (renewed)', version: 2 },
+    });
+  });
+});
+
+describe('protected brands and trusted relationships (step ATP-7 G1, G2, G11)', () => {
+  const tenantDomain = `acme-${run}.example`;
+  beforeAll(async () => {
+    await ctx.prisma.domain.create({
+      data: { organizationId: orgA.id, name: tenantDomain, status: 'active' },
+    });
+    await ctx.prisma.domain.create({
+      data: { organizationId: orgB.id, name: `other-${run}.example`, status: 'active' },
+    });
+  });
+
+  it('protected brands: normalized, FP-guarded, unique, capped, CAS, audited, tenant-scoped', async () => {
+    const BASE = '/api/v1/bec/protected-brands';
+    const created = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({
+        name: ' Acme  Payroll ',
+        aliases: ['ACME PAYROLL', 'AcmePay'],
+        domains: ['WWW.AcmePayroll.example', 'acmepayroll.example'],
+      })
+      .expect(201);
+    expect(created.body).toMatchObject({
+      name: 'Acme  Payroll',
+      normalizedName: 'acme payroll',
+      aliases: ['AcmePay'],
+      domains: ['acmepayroll.example'],
+      enabled: true,
+      version: 1,
+    });
+    const id = created.body.id as string;
+    expect(created.body.policyKey).toBe(`tenant.${id.replace(/-/g, '')}`);
+    expect((await auditOf('bec_protected_brand.created', id))?.metadata).toMatchObject({
+      after: { name: 'Acme  Payroll', domains: ['acmepayroll.example'] },
+    });
+    const dup = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ name: 'acme payroll' })
+      .expect(409);
+    expect(dup.body).toMatchObject({ code: 'protected_brand_exists', id });
+    await ctx.http.post(BASE).set(headers(analystA)).send({ name: 'Abc' }).expect(400);
+    await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ name: 'Acme Ltd', domains: ['co.uk'] })
+      .expect(400);
+    const free = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ name: 'Acme Ltd', domains: ['acme-ltd.example', 'gmail.com'] })
+      .expect(422);
+    expect(free.body).toMatchObject({ code: 'brand_domain_freemail', index: 1 });
+    await ctx.http.post(BASE).set(headers(analystA)).send({ name: 'Second Brand' }).expect(201);
+    const capped = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ name: 'Third Brand' })
+      .expect(409);
+    expect(capped.body).toMatchObject({ code: 'bec_limit_reached', resource: 'protected_brands' });
+    // A read-only API key may read, not write.
+    await ctx.http.post(BASE).set(headers(readerKeyA)).send({ name: 'Key Brand' }).expect(403);
+    const conflict = await ctx.http
+      .patch(`${BASE}/${id}`)
+      .set(headers(analystA))
+      .send({ version: 7, enabled: false })
+      .expect(409);
+    expect(conflict.body).toMatchObject({ code: 'version_conflict', currentVersion: 1 });
+    const updated = await ctx.http
+      .patch(`${BASE}/${id}`)
+      .set(headers(analystA))
+      .send({ version: 1, enabled: false })
+      .expect(200);
+    expect(updated.body).toMatchObject({ enabled: false, version: 2 });
+    expect((await auditOf('bec_protected_brand.updated', id))?.metadata).toMatchObject({
+      before: { enabled: true, version: 1 },
+      after: { enabled: false, version: 2 },
+    });
+    await expect
+      .poll(
+        async () =>
+          (
+            (await ctx.http.get(`${BASE}/${id}`).set(headers(readerKeyA))).body as {
+              version?: number;
+            }
+          ).version,
+        POLL,
+      )
+      .toBe(2);
+    const disabled = await ctx.http
+      .get(`${BASE}?enabled=false`)
+      .set(headers(readerKeyA))
+      .expect(200);
+    expect((disabled.body.data as { id: string }[]).map((b) => b.id)).toEqual([id]);
+    // Another organization's id is a 404 on every route; its list never shows A's brands.
+    const foreign = await ctx.http.get(`${BASE}/${id}`).set(headers(adminB)).expect(404);
+    expect(foreign.body.code).toBe('bec_protected_brand_not_found');
+    await ctx.http
+      .patch(`${BASE}/${id}`)
+      .set(headers(adminB))
+      .send({ version: 2, enabled: true })
+      .expect(404);
+    await ctx.http.delete(`${BASE}/${id}`).set(headers(adminB)).expect(404);
+    expect((await ctx.http.get(BASE).set(headers(adminB)).expect(200)).body.data).toEqual([]);
+    await ctx.http.delete(`${BASE}/${id}?version=1`).set(headers(analystA)).expect(409);
+    await ctx.http.delete(`${BASE}/${id}?version=2`).set(headers(analystA)).expect(204);
+    expect((await auditOf('bec_protected_brand.deleted', id))?.metadata).toMatchObject({
+      before: { name: 'Acme  Payroll', version: 2 },
+    });
+    await ctx.http.get(`${BASE}/${randomUUID()}`).set(headers(analystA)).expect(404);
+  });
+
+  it('trusted relationships: tenant recipient, required expiry, unique, capped, audited', async () => {
+    const BASE = '/api/v1/bec/trusted-relationships';
+    const expiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const body = {
+      senderKind: 'domain',
+      senderValue: 'Partner.Example',
+      recipientAddress: `Finance@${tenantDomain.toUpperCase()}`,
+      reason: 'Payroll partner of finance',
+      expiresAt,
+    };
+    const created = await ctx.http.post(BASE).set(headers(analystA)).send(body).expect(201);
+    expect(created.body).toMatchObject({
+      senderKind: 'domain',
+      senderValue: 'partner.example',
+      recipientAddress: `finance@${tenantDomain}`,
+      expired: false,
+      version: 1,
+    });
+    const id = created.body.id as string;
+    expect((await auditOf('bec_trusted_relationship.created', id))?.metadata).toMatchObject({
+      after: { senderValue: 'partner.example', recipientAddress: `finance@${tenantDomain}` },
+    });
+    const dup = await ctx.http.post(BASE).set(headers(analystA)).send(body).expect(409);
+    expect(dup.body).toMatchObject({ code: 'trusted_relationship_exists', id });
+    // The recipient must be on an active domain of the caller's organization (not B's).
+    const foreignRecipient = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ ...body, recipientAddress: `finance@other-${run}.example` })
+      .expect(422);
+    expect(foreignRecipient.body.code).toBe('recipient_not_tenant');
+    const free = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ ...body, senderValue: 'gmail.com' })
+      .expect(422);
+    expect(free.body.code).toBe('trusted_domain_freemail');
+    const { expiresAt: _drop, ...noExpiry } = body;
+    await ctx.http.post(BASE).set(headers(analystA)).send(noExpiry).expect(400);
+    await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ ...body, expiresAt: new Date(Date.now() + 400 * 86_400_000).toISOString() })
+      .expect(400);
+    await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ ...body, senderKind: 'address', senderValue: 'ap@partner.example' })
+      .expect(201);
+    const capped = await ctx.http
+      .post(BASE)
+      .set(headers(analystA))
+      .send({ ...body, senderValue: 'third.example' })
+      .expect(409);
+    expect(capped.body.code).toBe('bec_limit_reached');
+    await ctx.http
+      .patch(`${BASE}/${id}`)
+      .set(headers(analystA))
+      .send({ version: 1, reason: 'Renewed' })
+      .expect(200);
+    await ctx.prisma.becTrustedRelationship.updateMany({
+      where: { organizationId: orgA.id, publicId: id },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+    await expect
+      .poll(
+        async () =>
+          (
+            (await ctx.http.get(`${BASE}/${id}`).set(headers(readerKeyA))).body as {
+              expired?: boolean;
+            }
+          ).expired,
+        POLL,
+      )
+      .toBe(true);
+    const listed = await ctx.http
+      .get(`${BASE}?senderKind=domain`)
+      .set(headers(readerKeyA))
+      .expect(200);
+    expect(listed.body.data).toEqual([expect.objectContaining({ id, expired: true })]);
+    const foreign = await ctx.http.get(`${BASE}/${id}`).set(headers(adminB)).expect(404);
+    expect(foreign.body.code).toBe('bec_trusted_relationship_not_found');
+    await ctx.http.delete(`${BASE}/${id}`).set(headers(adminB)).expect(404);
+    expect((await ctx.http.get(BASE).set(headers(adminB)).expect(200)).body.data).toEqual([]);
+    await ctx.http.delete(`${BASE}/${id}`).set(headers(analystA)).expect(204);
+    expect((await auditOf('bec_trusted_relationship.deleted', id))?.metadata).toMatchObject({
+      before: { reason: 'Renewed', version: 2 },
     });
   });
 });
@@ -942,6 +1157,36 @@ describe('history purge, bec settings and the organization purge (B12, B13, B18)
     expect(audit?.metadata).toMatchObject({
       after: { freemailExtraDomains: ['mail.corp-free.example'] },
     });
+    // Step ATP-7 G6/G10: outbound.mode (default observe; evaluate is an opt-in).
+    expect(res.body).toMatchObject({
+      bounds: { outbound: { mode: ['observe', 'evaluate'] } },
+      effective: { outbound: { mode: 'observe' } },
+    });
+    const invalidMode = await ctx.http
+      .put('/api/v1/scan-settings/bec')
+      .set(headers(adminA))
+      .send({ expectedVersion: 1, settings: { outbound: { mode: 'block' } } })
+      .expect(422);
+    expect(invalidMode.body.violations.map((v: { path: string }) => v.path)).toContain(
+      'outbound.mode',
+    );
+    const evaluate = await ctx.http
+      .put('/api/v1/scan-settings/bec')
+      .set(headers(adminA))
+      .send({
+        expectedVersion: 1,
+        settings: {
+          freemailExtraDomains: ['mail.corp-free.example'],
+          history: { enabled: true },
+          outbound: { mode: 'evaluate' },
+        },
+      })
+      .expect(200);
+    expect(evaluate.body).toMatchObject({
+      version: 2,
+      override: { outbound: { mode: 'evaluate' } },
+      effective: { outbound: { mode: 'evaluate' } },
+    });
   });
 
   it('deletes every BEC row of one organization in the purge order, leaving others', async () => {
@@ -985,6 +1230,28 @@ describe('history purge, bec settings and the organization purge (B12, B13, B18)
         reason: 'x',
       },
     });
+    // Step ATP-7 tables (ADR-0118).
+    await ctx.prisma.becTrustedRelationship.create({
+      data: {
+        ...base,
+        publicId: randomUUID(),
+        senderKind: 'domain',
+        senderValue: 'c-partner.example',
+        recipientAddress: 'finance@c.example',
+        reason: 'x',
+        expiresAt: new Date(now.getTime() + 86_400_000),
+      },
+    });
+    await ctx.prisma.tenantProtectedBrand.create({
+      data: {
+        ...base,
+        publicId: randomUUID(),
+        name: 'C Brand',
+        normalizedName: 'c brand',
+        aliases: [],
+        domains: ['c-brand.example'],
+      },
+    });
     const result = await ctx.prisma.becScanResult.findFirstOrThrow({ where: { scanId: scan } });
     const fb = await ctx.prisma.becFeedback.create({
       data: {
@@ -1019,6 +1286,8 @@ describe('history purge, bec settings and the organization purge (B12, B13, B18)
       bec_suppression_rules: 1,
       bec_feedback: 1,
       bec_trusted_senders: 1,
+      bec_trusted_relationships: 1,
+      tenant_protected_brands: 1,
       bec_vendor_profiles: 1,
       bec_executive_profiles: 1,
       bec_contact_history: 1,
@@ -1030,18 +1299,20 @@ describe('history purge, bec settings and the organization purge (B12, B13, B18)
         ctx.prisma.becSuppressionRule.count({ where }),
         ctx.prisma.becFeedback.count({ where }),
         ctx.prisma.becTrustedSender.count({ where }),
+        ctx.prisma.becTrustedRelationship.count({ where }),
+        ctx.prisma.tenantProtectedBrand.count({ where }),
         ctx.prisma.becVendorProfile.count({ where }),
         ctx.prisma.becExecutiveProfile.count({ where }),
         ctx.prisma.becContactHistory.count({ where }),
         ctx.prisma.becScanResult.count({ where }),
       ]),
-    ).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    ).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(await ctx.prisma.becContactHistory.count({ where: { organizationId: orgB.id } })).toBe(
       before,
     );
     // Re-running is a no-op (resumable).
     expect(
       Object.values(await ctx.get(BecTenantDataRepository).purgeOrganization(systemScope(orgC.id))),
-    ).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    ).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

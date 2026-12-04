@@ -648,6 +648,14 @@ export const POLICY_FIELDS = Object.freeze({
     aiDerived: true,
     description: 'The AI layer raised the BEC verdict (AI-derived).',
   }),
+  // Step ATP-7 G1 (ADR-0118): the brands the active BEC rules matched (D2, L3, R3, K3 evidence).
+  'brand.targets': field({
+    type: 'codes',
+    ops: ['contains_any', 'contains_all', 'exists'],
+    directions: ['inbound'],
+    description:
+      'Inbound only. Brand keys of the active (unsuppressed) BEC rule evidence: `platform.<brand id>` (dashes as `_`) and `tenant.<protected brand id without dashes>`; empty with a BEC row without brands; unknown without a BEC row.',
+  }),
   'scan.outcome': field({
     type: 'enum',
     ops: ENUM_OPS,

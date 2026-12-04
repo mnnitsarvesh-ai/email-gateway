@@ -424,6 +424,7 @@ function becDefinition(
             llmDailyCallLimit: { ...bounds.ai.llmDailyCallLimit },
             raiseConfidence: { ...bounds.ai.raiseConfidence },
           },
+          outbound: { mode: [...bounds.outbound.mode] },
         },
         override: override as Extract<EngineSettingsView, { engine: 'bec' }>['override'],
         effective: {
@@ -432,6 +433,7 @@ function becDefinition(
           freemailExtraDomains: [...effective.freemailExtraDomains],
           history: { ...effective.history },
           ai: { ...effective.ai },
+          outbound: { mode: effective.outbound.mode },
         },
         overrideApplied: override !== null && resolution.ok,
         violations: resolution.ok ? [] : resolution.violations,

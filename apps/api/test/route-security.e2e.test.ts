@@ -398,6 +398,17 @@ describe('route security (e2e, dependencies stubbed)', () => {
       'get /api/v1/bec/suppressions/:id': ['bec:read'],
       'delete /api/v1/bec/suppressions/:id': ['bec:manage'],
       'delete /api/v1/bec/history': ['bec:manage', { mfa: true }],
+      // Step ATP-7 G11.
+      'get /api/v1/bec/protected-brands': ['bec:read'],
+      'get /api/v1/bec/protected-brands/:id': ['bec:read'],
+      'post /api/v1/bec/protected-brands': ['bec:manage'],
+      'patch /api/v1/bec/protected-brands/:id': ['bec:manage'],
+      'delete /api/v1/bec/protected-brands/:id': ['bec:manage'],
+      'get /api/v1/bec/trusted-relationships': ['bec:read'],
+      'get /api/v1/bec/trusted-relationships/:id': ['bec:read'],
+      'post /api/v1/bec/trusted-relationships': ['bec:manage'],
+      'patch /api/v1/bec/trusted-relationships/:id': ['bec:manage'],
+      'delete /api/v1/bec/trusted-relationships/:id': ['bec:manage'],
     };
     const becRoutes = routes.filter(
       (r) => r.path.includes('/api/v1/bec/') || r.path.endsWith('/bec-feedback'),

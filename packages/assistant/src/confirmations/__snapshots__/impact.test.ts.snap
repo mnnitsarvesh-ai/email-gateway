@@ -2887,6 +2887,289 @@ exports[`impact templates (D5) > BecMessageFeedbackController_record_v1 1`] = `
 }
 `;
 
+exports[`impact templates (D5) > BecProtectedBrandsController_create_v1 1`] = `
+{
+  "action": "Adds the brand "Acme Pay" to BEC brand impersonation protection.",
+  "changes": [
+    {
+      "after": "Acme Pay",
+      "label": "Name",
+    },
+    {
+      "after": "AcmePay",
+      "label": "Aliases",
+    },
+    {
+      "after": "acmepay.example",
+      "label": "Official domains",
+    },
+    {
+      "after": "yes",
+      "label": "Enabled",
+    },
+  ],
+  "impact": [
+    "Display names that use this brand from other domains are flagged by BEC detection.",
+    "With official domains, lookalikes of those domains are flagged too.",
+  ],
+  "portalRoute": "/policies",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/bec/protected-brands",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Brand",
+      "value": "Acme Pay",
+    },
+  ],
+  "title": "Add protected brand",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "Mail from these domains is treated as the brand's own and never flagged for it.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > BecProtectedBrandsController_remove_v1 1`] = `
+{
+  "action": "Removes the brand "Acme Pay" from BEC brand impersonation protection.",
+  "changes": [
+    {
+      "after": "removed",
+      "before": "protected",
+      "label": "Brand",
+    },
+  ],
+  "impact": [
+    "Impersonation and lookalikes of this brand are no longer detected for it.",
+  ],
+  "portalRoute": "/policies",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/bec/protected-brands/0190f0f0-0000-7000-8000-0000000000c1?version=2",
+  },
+  "reversible": false,
+  "target": [
+    {
+      "label": "Brand",
+      "value": "Acme Pay",
+    },
+    {
+      "label": "Brand id",
+      "value": "0190f0f0-0000-7000-8000-0000000000c1",
+    },
+    {
+      "label": "Enabled",
+      "value": "yes",
+    },
+    {
+      "label": "Official domains",
+      "value": "acmepay.example",
+    },
+  ],
+  "title": "Remove protected brand",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "Deleting cannot be undone.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > BecProtectedBrandsController_update_v1 1`] = `
+{
+  "action": "Changes the protected brand "Acme Pay".",
+  "changes": [
+    {
+      "after": "no",
+      "before": "yes",
+      "label": "Enabled",
+    },
+  ],
+  "impact": [
+    "Impersonation of this brand is no longer detected.",
+  ],
+  "portalRoute": "/policies",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/v1/bec/protected-brands/0190f0f0-0000-7000-8000-0000000000c1",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Brand",
+      "value": "Acme Pay",
+    },
+    {
+      "label": "Brand id",
+      "value": "0190f0f0-0000-7000-8000-0000000000c1",
+    },
+    {
+      "label": "Enabled",
+      "value": "yes",
+    },
+    {
+      "label": "Official domains",
+      "value": "acmepay.example",
+    },
+  ],
+  "title": "Update protected brand",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "Impersonation of this brand is no longer detected.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > BecTrustedRelationshipsController_create_v1 1`] = `
+{
+  "action": "Trusts the domain "partner.example" for mail to "finance@corp.example".",
+  "changes": [
+    {
+      "after": "partner.example",
+      "label": "Sender",
+    },
+    {
+      "after": "finance@corp.example",
+      "label": "Recipient",
+    },
+    {
+      "after": "Payroll partner",
+      "label": "Reason",
+    },
+    {
+      "after": "2027-03-01T00:00:00.000Z",
+      "label": "Expires at",
+    },
+  ],
+  "impact": [
+    "Authenticated mail from this sender to only covered recipients skips the same BEC findings as a trusted sender.",
+  ],
+  "portalRoute": "/policies",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/bec/trusted-relationships",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Sender kind",
+      "value": "domain",
+    },
+    {
+      "label": "Sender",
+      "value": "partner.example",
+    },
+    {
+      "label": "Recipient",
+      "value": "finance@corp.example",
+    },
+  ],
+  "title": "Add BEC trusted relationship",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "A compromised sender is no longer flagged for this recipient when its mail authenticates.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > BecTrustedRelationshipsController_remove_v1 1`] = `
+{
+  "action": "Removes the trusted relationship of "partner.example" with "finance@corp.example".",
+  "changes": [
+    {
+      "after": "removed",
+      "before": "trusted",
+      "label": "Trusted relationship",
+    },
+  ],
+  "impact": [
+    "Mail from this sender to this recipient is checked by BEC detection again.",
+  ],
+  "portalRoute": "/policies",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/bec/trusted-relationships/0190f0f0-0000-7000-8000-0000000000c2?version=3",
+  },
+  "reversible": false,
+  "target": [
+    {
+      "label": "Sender",
+      "value": "partner.example",
+    },
+    {
+      "label": "Recipient",
+      "value": "finance@corp.example",
+    },
+    {
+      "label": "Trusted relationship id",
+      "value": "0190f0f0-0000-7000-8000-0000000000c2",
+    },
+    {
+      "label": "Reason",
+      "value": "Payroll partner",
+    },
+    {
+      "label": "Expires at",
+      "value": "2027-03-01T00:00:00.000Z",
+    },
+  ],
+  "title": "Remove BEC trusted relationship",
+  "version": "assistant-confirmation/1",
+  "warnings": [
+    "Removing cannot be undone; add the relationship again to restore it.",
+  ],
+}
+`;
+
+exports[`impact templates (D5) > BecTrustedRelationshipsController_update_v1 1`] = `
+{
+  "action": "Changes the trusted relationship of "partner.example" with "finance@corp.example".",
+  "changes": [
+    {
+      "after": "Renewed contract",
+      "before": "Payroll partner",
+      "label": "Reason",
+    },
+  ],
+  "impact": [
+    "The relationship keeps applying until it expires.",
+  ],
+  "portalRoute": "/policies",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/v1/bec/trusted-relationships/0190f0f0-0000-7000-8000-0000000000c2",
+  },
+  "reversible": true,
+  "target": [
+    {
+      "label": "Sender",
+      "value": "partner.example",
+    },
+    {
+      "label": "Recipient",
+      "value": "finance@corp.example",
+    },
+    {
+      "label": "Trusted relationship id",
+      "value": "0190f0f0-0000-7000-8000-0000000000c2",
+    },
+    {
+      "label": "Reason",
+      "value": "Payroll partner",
+    },
+    {
+      "label": "Expires at",
+      "value": "2027-03-01T00:00:00.000Z",
+    },
+  ],
+  "title": "Update BEC trusted relationship",
+  "version": "assistant-confirmation/1",
+  "warnings": [],
+}
+`;
+
 exports[`impact templates (D5) > BecTrustedSendersController_create_v1 1`] = `
 {
   "action": "Trusts the domain "partner.example" for BEC detection.",

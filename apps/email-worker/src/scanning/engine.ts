@@ -271,18 +271,25 @@ export interface BecResultInput {
    * otherwise. Never text, spans or addresses.
    */
   outboundObservations?: Record<string, unknown> | null;
+  /**
+   * Step ATP-7 G7: the envelope sender's `bec-account-risk/1` snapshot of an outbound or internal
+   * message of an ATO-enabled organization (`bec_scan_results.account_risk`); absent/null
+   * otherwise. A level, a score and two booleans only.
+   */
+  accountRisk?: Record<string, unknown> | null;
 }
 
 /** One `bec_contact_history` upsert (B12): keyed hashes and counts only. */
 export interface BecHistoryUpdateInput {
-  scope: 'sender' | 'pair';
+  /** `name` (step ATP-7 G4): the display-name row with From-domain fingerprints. */
+  scope: 'sender' | 'pair' | 'name';
   /** HMAC-SHA256 hex (64). */
   keyHash: string;
   inbound: 0 | 1;
   outbound: 0 | 1;
   /** The message's `received_at` (first/last seen). */
   receivedAt: Date;
-  /** Sender scope: the 16-hex fingerprint hash to add to `infra`, else null. */
+  /** Sender / name scope: the 16-hex fingerprint hash to add to `infra`, else null. */
   fingerprintHash: string | null;
 }
 

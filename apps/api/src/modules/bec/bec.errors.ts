@@ -10,11 +10,17 @@ export const BEC_EXECUTIVE_NOT_FOUND = 'bec_executive_not_found';
 export const BEC_VENDOR_NOT_FOUND = 'bec_vendor_not_found';
 export const BEC_TRUSTED_SENDER_NOT_FOUND = 'bec_trusted_sender_not_found';
 export const BEC_SUPPRESSION_NOT_FOUND = 'bec_suppression_not_found';
+export const BEC_PROTECTED_BRAND_NOT_FOUND = 'bec_protected_brand_not_found';
+export const BEC_TRUSTED_RELATIONSHIP_NOT_FOUND = 'bec_trusted_relationship_not_found';
 export const BEC_SCAN_NOT_FOUND = 'scan_not_found';
 export const BEC_RESULT_NOT_FOUND = 'bec_result_not_found';
 export const EXECUTIVE_EXISTS = 'executive_exists';
 export const VENDOR_EXISTS = 'vendor_exists';
 export const TRUSTED_SENDER_EXISTS = 'trusted_sender_exists';
+export const PROTECTED_BRAND_EXISTS = 'protected_brand_exists';
+export const TRUSTED_RELATIONSHIP_EXISTS = 'trusted_relationship_exists';
+export const BRAND_DOMAIN_FREEMAIL = 'brand_domain_freemail';
+export const RECIPIENT_NOT_TENANT = 'recipient_not_tenant';
 export const FEEDBACK_EXISTS = 'feedback_exists';
 export const BEC_VERSION_CONFLICT = 'version_conflict';
 export const BEC_LIMIT_REACHED = 'bec_limit_reached';
@@ -24,13 +30,21 @@ export const SUPPRESSION_NOT_ALLOWED = 'suppression_not_allowed';
 export const FEEDBACK_CODES_INVALID = 'feedback_codes_invalid';
 export const INCONSISTENT_READ = 'inconsistent_read';
 
-export type BecResource = 'executive' | 'vendor' | 'trusted_sender' | 'suppression';
+export type BecResource =
+  | 'executive'
+  | 'vendor'
+  | 'trusted_sender'
+  | 'suppression'
+  | 'protected_brand'
+  | 'trusted_relationship';
 
 const NOT_FOUND: Record<BecResource, [string, string]> = {
   executive: [BEC_EXECUTIVE_NOT_FOUND, 'Executive profile not found'],
   vendor: [BEC_VENDOR_NOT_FOUND, 'Vendor profile not found'],
   trusted_sender: [BEC_TRUSTED_SENDER_NOT_FOUND, 'Trusted sender not found'],
   suppression: [BEC_SUPPRESSION_NOT_FOUND, 'Suppression rule not found'],
+  protected_brand: [BEC_PROTECTED_BRAND_NOT_FOUND, 'Protected brand not found'],
+  trusted_relationship: [BEC_TRUSTED_RELATIONSHIP_NOT_FOUND, 'Trusted relationship not found'],
 };
 
 /** Unknown id or another organization's id: never confirms existence. */
@@ -48,17 +62,22 @@ export const becResultNotFound = (): CodedHttpException =>
     'The scan has no BEC result to give feedback on',
   );
 
-const EXISTS: Record<'executive' | 'vendor' | 'trusted_sender', [string, string]> = {
+type ExistsResource =
+  'executive' | 'vendor' | 'trusted_sender' | 'protected_brand' | 'trusted_relationship';
+
+const EXISTS: Record<ExistsResource, [string, string]> = {
   executive: [EXECUTIVE_EXISTS, 'An executive profile with this normalized name exists'],
   vendor: [VENDOR_EXISTS, 'A vendor profile with this normalized name exists'],
   trusted_sender: [TRUSTED_SENDER_EXISTS, 'This trusted sender exists'],
+  protected_brand: [PROTECTED_BRAND_EXISTS, 'A protected brand with this normalized name exists'],
+  trusted_relationship: [
+    TRUSTED_RELATIONSHIP_EXISTS,
+    'This trusted relationship (sender and recipient) exists',
+  ],
 };
 
 /** The unique key (normalized name, or kind + value) is taken; `id` when known. */
-export const becExists = (
-  resource: 'executive' | 'vendor' | 'trusted_sender',
-  id: string | null,
-): CodedHttpException =>
+export const becExists = (resource: ExistsResource, id: string | null): CodedHttpException =>
   new CodedHttpException(
     HttpStatus.CONFLICT,
     EXISTS[resource][0],
@@ -89,6 +108,23 @@ export const trustedDomainFreemail = (): CodedHttpException =>
     HttpStatus.UNPROCESSABLE_ENTITY,
     TRUSTED_DOMAIN_FREEMAIL,
     'A free-mail domain cannot be a trusted sender domain; trust the address instead',
+  );
+
+/** Step ATP-7 G1: a protected brand's official domain is a free-mail domain (`index`). */
+export const brandDomainFreemail = (index: number): CodedHttpException =>
+  new CodedHttpException(
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    BRAND_DOMAIN_FREEMAIL,
+    'A free-mail domain cannot be an official brand domain',
+    { index },
+  );
+
+/** Step ATP-7 G2: the recipient is not an address on an active domain of the organization. */
+export const recipientNotTenant = (): CodedHttpException =>
+  new CodedHttpException(
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    RECIPIENT_NOT_TENANT,
+    'The recipient must be an address on an active domain of the organization',
   );
 
 export const vendorDomainFreemail = (index: number): CodedHttpException =>

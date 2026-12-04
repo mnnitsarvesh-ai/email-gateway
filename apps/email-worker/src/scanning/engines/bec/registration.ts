@@ -27,6 +27,7 @@ import { BecMetrics } from './bec-metrics';
 import { type BecStore, PrismaBecStore } from './bec-store';
 import { BecEngine, type BecEngineLimits } from './bec.engine';
 import { type LlmBudgetCheck, RedisLlmBudget } from './llm-budget';
+import { createSenderDomainAge, type SenderDomainAgeChecker } from './sender-domain-age';
 import { SenderIntel } from './sender-intel';
 
 /**
@@ -136,6 +137,8 @@ export interface BecEngineOverrides {
   intel?: IntelLookup;
   /** Replaces the sender check (tests; `null` = not checked). */
   senderIntel?: SenderIntel | null;
+  /** Replaces the sender-domain age check (tests: an in-process fake RDAP; `null` = off). */
+  senderDomainAge?: SenderDomainAgeChecker | null;
 }
 
 /**
@@ -233,6 +236,8 @@ export function createBecEngine(deps: EngineDeps, overrides: BecEngineOverrides 
           vendors: config.BEC_MAX_VENDORS,
           trustedSenders: config.BEC_MAX_TRUSTED_SENDERS,
           suppressions: config.BEC_SUPPRESSIONS_MAX_PER_TENANT,
+          protectedBrands: config.BEC_MAX_PROTECTED_BRANDS,
+          trustedRelationships: config.BEC_MAX_TRUSTED_RELATIONSHIPS,
         },
         {
           ttlMs: config.BEC_TENANT_DATA_CACHE_TTL_MS,
@@ -259,6 +264,10 @@ export function createBecEngine(deps: EngineDeps, overrides: BecEngineOverrides 
       overrides.senderIntel !== undefined
         ? overrides.senderIntel
         : createSenderIntel(deps, overrides),
+    senderDomainAge:
+      overrides.senderDomainAge !== undefined
+        ? overrides.senderDomainAge
+        : createSenderDomainAge(deps),
     readiness: {
       localModel: local.active.modelVersion,
       localModelMode: config.BEC_LOCAL_MODEL_MODE,

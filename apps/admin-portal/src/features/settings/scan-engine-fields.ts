@@ -242,6 +242,12 @@ export function engineFields(view: EngineView): EngineField[] {
           label: 'Confidence to raise a verdict',
           field: dec(b.ai.raiseConfidence),
         },
+        {
+          path: 'outbound.mode',
+          label: 'Outbound mode',
+          help: 'Observe: outbound and internal mail is only observed (verdict skipped). Evaluate: compromised-account, financial-request and phishing-link rules produce a verdict.',
+          field: select(b.outbound.mode),
+        },
       ];
     }
     case 'dlp': {

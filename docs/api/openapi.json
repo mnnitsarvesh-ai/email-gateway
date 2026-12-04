@@ -29719,7 +29719,21 @@
                                               "enum": ["brand", "tenant", "extra"]
                                             },
                                             "targetDomain": { "nullable": true, "type": "string" },
-                                            "score": { "type": "number" }
+                                            "score": { "type": "number" },
+                                            "brand": {
+                                              "description": "Step ATP-7 G1: the platform brand id or tenant brand public id of a brand target",
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "source": {
+                                                  "type": "string",
+                                                  "enum": ["platform", "tenant"]
+                                                },
+                                                "id": { "type": "string" }
+                                              },
+                                              "required": ["source", "id"],
+                                              "additionalProperties": false
+                                            }
                                           },
                                           "required": [
                                             "rule",
@@ -30450,7 +30464,15 @@
                                               "H5",
                                               "T1",
                                               "T2",
-                                              "S1"
+                                              "S1",
+                                              "N1",
+                                              "M1",
+                                              "Y1",
+                                              "T3",
+                                              "T4",
+                                              "O1",
+                                              "O2",
+                                              "O3"
                                             ]
                                           },
                                           "code": {
@@ -30506,6 +30528,14 @@
                                               "bec.trusted_sender",
                                               "bec.trusted_sender_unauthenticated",
                                               "bec.feedback_suppressed",
+                                              "bec.sender.new_domain",
+                                              "bec.history.sender_domain_changed",
+                                              "bec.history.forged_reply_subject",
+                                              "bec.trusted_relationship",
+                                              "bec.trusted_relationship_unauthenticated",
+                                              "bec.outbound.account_at_risk",
+                                              "bec.outbound.compromised_financial_request",
+                                              "bec.outbound.phishing_link",
                                               "bec.not_inbound",
                                               "bec.input_unavailable.auth",
                                               "bec.input_unavailable.url",
@@ -30520,7 +30550,8 @@
                                               "bec.sender.ti_suspicious",
                                               "bec.sender.ti_low_confidence",
                                               "bec.sender.ti_unavailable",
-                                              "bec.sender.ti_tenant_indicator"
+                                              "bec.sender.ti_tenant_indicator",
+                                              "bec.sender.domain_age_unavailable"
                                             ]
                                           },
                                           "category": {
@@ -30810,7 +30841,7 @@
                                                 },
                                                 "suppressedCodes": {
                                                   "minItems": 1,
-                                                  "maxItems": 19,
+                                                  "maxItems": 22,
                                                   "type": "array",
                                                   "items": {
                                                     "type": "string",
@@ -30833,7 +30864,10 @@
                                                       "bec.history.first_contact",
                                                       "bec.history.reply_without_history",
                                                       "bec.history.new_infrastructure",
-                                                      "bec.history.first_contact_payment"
+                                                      "bec.history.first_contact_payment",
+                                                      "bec.sender.new_domain",
+                                                      "bec.history.sender_domain_changed",
+                                                      "bec.history.forged_reply_subject"
                                                     ]
                                                   }
                                                 },
@@ -30867,6 +30901,88 @@
                                                     "ifsc_account",
                                                     "amount"
                                                   ],
+                                                  "additionalProperties": false
+                                                },
+                                                "brand": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "source": {
+                                                      "type": "string",
+                                                      "enum": ["platform", "tenant"]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64
+                                                    }
+                                                  },
+                                                  "required": ["source", "id"],
+                                                  "additionalProperties": false
+                                                },
+                                                "relationship": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "id": {
+                                                      "type": "string",
+                                                      "format": "uuid",
+                                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                    },
+                                                    "recipients": {
+                                                      "type": "integer",
+                                                      "minimum": 1,
+                                                      "maximum": 1000
+                                                    }
+                                                  },
+                                                  "required": ["id", "recipients"],
+                                                  "additionalProperties": false
+                                                },
+                                                "domainAge": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "status": { "type": "string", "enum": ["new"] }
+                                                  },
+                                                  "required": ["status"],
+                                                  "additionalProperties": false
+                                                },
+                                                "account": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "riskLevel": {
+                                                      "type": "string",
+                                                      "enum": ["low", "medium", "high", "critical"]
+                                                    },
+                                                    "riskScore": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 100
+                                                    }
+                                                  },
+                                                  "required": ["riskLevel", "riskScore"],
+                                                  "additionalProperties": false
+                                                },
+                                                "observations": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "categories": {
+                                                      "maxItems": 9,
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "payment_request",
+                                                          "bank_change",
+                                                          "gift_card",
+                                                          "wire_transfer",
+                                                          "invoice_change",
+                                                          "payroll_change",
+                                                          "urgency",
+                                                          "secrecy",
+                                                          "credential_request"
+                                                        ]
+                                                      }
+                                                    }
+                                                  },
+                                                  "required": ["categories"],
                                                   "additionalProperties": false
                                                 }
                                               },
@@ -31389,6 +31505,66 @@
                                         "additionalProperties": false
                                       },
                                       "description": "Newest first"
+                                    },
+                                    "brands": {
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "source": {
+                                            "type": "string",
+                                            "enum": ["platform", "tenant"]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "description": "Platform brand id or the tenant brand public id"
+                                          },
+                                          "name": {
+                                            "nullable": true,
+                                            "description": "Brand name (tenant) or label (platform); null if unknown",
+                                            "type": "string"
+                                          },
+                                          "policyKey": {
+                                            "nullable": true,
+                                            "description": "The key of the brand in `brand.targets`",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": ["source", "id", "name", "policyKey"],
+                                        "additionalProperties": false
+                                      },
+                                      "description": "Step ATP-7 G1: the brands the rule evidence references (`evidence.brand`), with the organization’s brand name (tenant brands, resolved in the caller’s organization only) or the platform brand label; `name` is null for a brand deleted since the scan"
+                                    },
+                                    "accountRisk": {
+                                      "nullable": true,
+                                      "description": "Step ATP-7 G7: the ATO account-risk snapshot of the envelope sender (outbound/internal mail of organizations with ATO enabled); null otherwise",
+                                      "type": "object",
+                                      "properties": {
+                                        "version": {
+                                          "type": "string",
+                                          "enum": ["bec-account-risk/1"]
+                                        },
+                                        "accountKnown": { "type": "boolean" },
+                                        "riskScore": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 100
+                                        },
+                                        "riskLevel": {
+                                          "type": "string",
+                                          "enum": ["low", "medium", "high", "critical"]
+                                        },
+                                        "incidentActive": { "type": "boolean" }
+                                      },
+                                      "required": [
+                                        "version",
+                                        "accountKnown",
+                                        "riskScore",
+                                        "riskLevel",
+                                        "incidentActive"
+                                      ],
+                                      "additionalProperties": false
                                     }
                                   },
                                   "required": [
@@ -31405,7 +31581,9 @@
                                     "rules",
                                     "ai",
                                     "aiShadow",
-                                    "feedback"
+                                    "feedback",
+                                    "brands",
+                                    "accountRisk"
                                   ],
                                   "additionalProperties": false
                                 },
@@ -32431,6 +32609,7 @@
                                           "domain_listed",
                                           "domain_new",
                                           "sender_ti_suspicious",
+                                          "sender_new_domain",
                                           "url_known_phishing",
                                           "url_known_malware",
                                           "sender_ti_malicious",
@@ -32481,6 +32660,8 @@
                                           "bec_vendor_unauthenticated",
                                           "bec_exec_name",
                                           "bec_vendor_name",
+                                          "ato_account_risk_critical",
+                                          "ato_account_risk_high",
                                           "bec_vendor_unknown_sender",
                                           "bec_display_name_tricks",
                                           "bec_forged_return_path",
@@ -32496,10 +32677,13 @@
                                           "bec_secrecy",
                                           "bec_urgency",
                                           "bec_financial_identifiers",
+                                          "bec_outbound_compromised_request",
                                           "bec_first_contact_payment",
                                           "bec_reply_without_history",
                                           "bec_new_infrastructure",
                                           "bec_first_contact",
+                                          "bec_sender_domain_changed",
+                                          "bec_forged_reply",
                                           "dlp_action_quarantine",
                                           "dlp_action_require_approval",
                                           "dlp_severity_critical",
@@ -33073,7 +33257,10 @@
                                       "type": "string",
                                       "enum": ["risk-signals/1", "risk-signals/2"]
                                     },
-                                    "input": { "type": "string", "enum": ["risk-input/1"] },
+                                    "input": {
+                                      "type": "string",
+                                      "enum": ["risk-input/1", "risk-input/2"]
+                                    },
                                     "profile": {
                                       "type": "object",
                                       "properties": {
@@ -33611,6 +33798,7 @@
                                         "bec.rule_codes",
                                         "bec.verdict",
                                         "bec.ai_raised",
+                                        "brand.targets",
                                         "scan.outcome",
                                         "scan.verdict",
                                         "scan.reason_codes",
@@ -37426,6 +37614,20 @@
                                       "raiseConfidence"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  "outbound": {
+                                    "type": "object",
+                                    "properties": {
+                                      "mode": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "enum": ["observe", "evaluate"]
+                                        }
+                                      }
+                                    },
+                                    "required": ["mode"],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -37433,7 +37635,8 @@
                                   "maliciousScore",
                                   "freemailExtraDomains",
                                   "history",
-                                  "ai"
+                                  "ai",
+                                  "outbound"
                                 ],
                                 "additionalProperties": false,
                                 "description": "What an override may choose"
@@ -37491,6 +37694,14 @@
                                         "maximum": 9007199254740991
                                       },
                                       "raiseConfidence": { "type": "number" }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "outbound": {
+                                    "description": "Outbound/internal BEC mode (step ATP-7 G6): `observe` (default; verdict `skipped`, code `bec.not_inbound`) or `evaluate` (O1–O3 over the outbound observations and the ATO account-risk snapshot of the envelope sender)",
+                                    "type": "object",
+                                    "properties": {
+                                      "mode": { "type": "string", "enum": ["observe", "evaluate"] }
                                     },
                                     "additionalProperties": false
                                   }
@@ -37563,6 +37774,14 @@
                                       "maliciousBand"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  "outbound": {
+                                    "type": "object",
+                                    "properties": {
+                                      "mode": { "type": "string", "enum": ["observe", "evaluate"] }
+                                    },
+                                    "required": ["mode"],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -37570,7 +37789,8 @@
                                   "maliciousScore",
                                   "freemailExtraDomains",
                                   "history",
-                                  "ai"
+                                  "ai",
+                                  "outbound"
                                 ],
                                 "additionalProperties": false,
                                 "description": "What the BEC engine applies"
@@ -38539,7 +38759,7 @@
                   "settings": {
                     "type": "object",
                     "additionalProperties": {},
-                    "description": "The override, all keys optional (rspamd: spamScore, suspiciousScore, phishingVerdict, dmarcRejectVerdict, authFailureVerdict; attachment: deniedTypes, allowedTypes, deniedTypeVerdict, typeMismatchVerdict, encryptedArchiveVerdict, maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, allowContinue}, dynamicInspection, suspiciousTlds.{add, remove}; bec: suspiciousScore, maliciousScore, freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled (true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), fileTypes, maxSampleBytes, browserAnalysis); replaces the previous override. Unknown keys are refused (422)"
+                    "description": "The override, all keys optional (rspamd: spamScore, suspiciousScore, phishingVerdict, dmarcRejectVerdict, authFailureVerdict; attachment: deniedTypes, allowedTypes, deniedTypeVerdict, typeMismatchVerdict, encryptedArchiveVerdict, maxAttachmentBytes; url: allowedDomains, blockedDomains, scanTimeFetch, lookalike.extraProtectedDomains, rewrite.{enabled, directions, expiryDays, excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, allowContinue}, dynamicInspection, suspiciousTlds.{add, remove}; bec: suspiciousScore, maliciousScore, freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, llmDailyCallLimit, raiseConfidence}, outbound.mode; dlp: inboundEnabled, thresholds.<category>, disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled (true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), fileTypes, maxSampleBytes, browserAnalysis); replaces the previous override. Unknown keys are refused (422)"
                   }
                 },
                 "required": ["expectedVersion", "settings"],
@@ -40202,6 +40422,17 @@
                                 "raiseConfidence"
                               ],
                               "additionalProperties": false
+                            },
+                            "outbound": {
+                              "type": "object",
+                              "properties": {
+                                "mode": {
+                                  "type": "array",
+                                  "items": { "type": "string", "enum": ["observe", "evaluate"] }
+                                }
+                              },
+                              "required": ["mode"],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -40209,7 +40440,8 @@
                             "maliciousScore",
                             "freemailExtraDomains",
                             "history",
-                            "ai"
+                            "ai",
+                            "outbound"
                           ],
                           "additionalProperties": false,
                           "description": "What an override may choose"
@@ -40264,6 +40496,14 @@
                                   "maximum": 9007199254740991
                                 },
                                 "raiseConfidence": { "type": "number" }
+                              },
+                              "additionalProperties": false
+                            },
+                            "outbound": {
+                              "description": "Outbound/internal BEC mode (step ATP-7 G6): `observe` (default; verdict `skipped`, code `bec.not_inbound`) or `evaluate` (O1–O3 over the outbound observations and the ATO account-risk snapshot of the envelope sender)",
+                              "type": "object",
+                              "properties": {
+                                "mode": { "type": "string", "enum": ["observe", "evaluate"] }
                               },
                               "additionalProperties": false
                             }
@@ -40333,6 +40573,14 @@
                                 "maliciousBand"
                               ],
                               "additionalProperties": false
+                            },
+                            "outbound": {
+                              "type": "object",
+                              "properties": {
+                                "mode": { "type": "string", "enum": ["observe", "evaluate"] }
+                              },
+                              "required": ["mode"],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -40340,7 +40588,8 @@
                             "maliciousScore",
                             "freemailExtraDomains",
                             "history",
-                            "ai"
+                            "ai",
+                            "outbound"
                           ],
                           "additionalProperties": false,
                           "description": "What the BEC engine applies"
@@ -43075,6 +43324,17 @@
                                 "raiseConfidence"
                               ],
                               "additionalProperties": false
+                            },
+                            "outbound": {
+                              "type": "object",
+                              "properties": {
+                                "mode": {
+                                  "type": "array",
+                                  "items": { "type": "string", "enum": ["observe", "evaluate"] }
+                                }
+                              },
+                              "required": ["mode"],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -43082,7 +43342,8 @@
                             "maliciousScore",
                             "freemailExtraDomains",
                             "history",
-                            "ai"
+                            "ai",
+                            "outbound"
                           ],
                           "additionalProperties": false,
                           "description": "What an override may choose"
@@ -43137,6 +43398,14 @@
                                   "maximum": 9007199254740991
                                 },
                                 "raiseConfidence": { "type": "number" }
+                              },
+                              "additionalProperties": false
+                            },
+                            "outbound": {
+                              "description": "Outbound/internal BEC mode (step ATP-7 G6): `observe` (default; verdict `skipped`, code `bec.not_inbound`) or `evaluate` (O1–O3 over the outbound observations and the ATO account-risk snapshot of the envelope sender)",
+                              "type": "object",
+                              "properties": {
+                                "mode": { "type": "string", "enum": ["observe", "evaluate"] }
                               },
                               "additionalProperties": false
                             }
@@ -43206,6 +43475,14 @@
                                 "maliciousBand"
                               ],
                               "additionalProperties": false
+                            },
+                            "outbound": {
+                              "type": "object",
+                              "properties": {
+                                "mode": { "type": "string", "enum": ["observe", "evaluate"] }
+                              },
+                              "required": ["mode"],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -43213,7 +43490,8 @@
                             "maliciousScore",
                             "freemailExtraDomains",
                             "history",
-                            "ai"
+                            "ai",
+                            "outbound"
                           ],
                           "additionalProperties": false,
                           "description": "What the BEC engine applies"
@@ -50184,7 +50462,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "post": {
-        "description": "The display name (2–128 characters) is normalized (NFKC, invisible characters removed, case folded, punctuation removed) and must be unique in the organization (`409 executive_exists`); aliases (≤ 10) and known addresses (≤ 20, normalized, lower case) are optional. At most BEC_MAX_EXECUTIVES profiles (`409 bec_limit_reached`). Audited as `bec_executive.created`. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "The display name (2–128 characters) is normalized (NFKC, invisible characters removed, case folded, punctuation removed) and must be unique in the organization (`409 executive_exists`); aliases (≤ 10) and known addresses (≤ 20, normalized, lower case) are optional. At most BEC_MAX_EXECUTIVES profiles (`409 bec_limit_reached`). Audited as `bec_executive.created`. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecExecutivesController_create_v1",
         "parameters": [],
         "requestBody": {
@@ -50730,7 +51008,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "patch": {
-        "description": "Changes the given fields; `version` must be the current version (`409 version_conflict`). Audited as `bec_executive.updated` with the profile before and after. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Changes the given fields; `version` must be the current version (`409 version_conflict`). Audited as `bec_executive.updated` with the profile before and after. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecExecutivesController_update_v1",
         "parameters": [
           {
@@ -51056,7 +51334,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
       },
       "delete": {
-        "description": "Optionally only at `?version=`. Audited as `bec_executive.deleted` with the profile as it was. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Optionally only at `?version=`. Audited as `bec_executive.deleted` with the profile as it was. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecExecutivesController_remove_v1",
         "parameters": [
           {
@@ -51539,7 +51817,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "post": {
-        "description": "The name (2–128 characters) is normalized like a display name and must be unique in the organization (`409 vendor_exists`); 1–20 domains, normalized to ASCII registrable domains (public suffixes refused with 400, free-mail domains with `422 vendor_domain_freemail`); aliases (≤ 10), known sender addresses (≤ 50) and `paymentChangeSensitive` (default true) are optional. At most BEC_MAX_VENDORS profiles (`409 bec_limit_reached`). Audited as `bec_vendor.created`. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "The name (2–128 characters) is normalized like a display name and must be unique in the organization (`409 vendor_exists`); 1–20 domains, normalized to ASCII registrable domains (public suffixes refused with 400, free-mail domains with `422 vendor_domain_freemail`); aliases (≤ 10), known sender addresses (≤ 50) and `paymentChangeSensitive` (default true) are optional. At most BEC_MAX_VENDORS profiles (`409 bec_limit_reached`). Audited as `bec_vendor.created`. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecVendorsController_create_v1",
         "parameters": [],
         "requestBody": {
@@ -52115,7 +52393,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "patch": {
-        "description": "Changes the given fields; `version` must be the current version (`409 version_conflict`). Audited as `bec_vendor.updated` with the profile before and after. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Changes the given fields; `version` must be the current version (`409 version_conflict`). Audited as `bec_vendor.updated` with the profile before and after. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecVendorsController_update_v1",
         "parameters": [
           {
@@ -52474,7 +52752,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
       },
       "delete": {
-        "description": "Optionally only at `?version=`. Audited as `bec_vendor.deleted` with the profile as it was. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Optionally only at `?version=`. Audited as `bec_vendor.deleted` with the profile as it was. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecVendorsController_remove_v1",
         "parameters": [
           {
@@ -52957,7 +53235,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "post": {
-        "description": "An exact address (normalized, lower case) or a registrable domain (normalized to ASCII; subdomains and public suffixes refused with 400, free-mail domains with `422 trusted_domain_freemail`), a reason and an optional expiry (future, at most 365 days ahead). Trust applies only when the message authenticates as the From domain; it never neutralizes authentication, lookalike, executive impersonation or link findings. Unique per (kind, value) (`409 trusted_sender_exists`); at most BEC_MAX_TRUSTED_SENDERS (`409 bec_limit_reached`). Audited as `bec_trusted_sender.created`. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "An exact address (normalized, lower case) or a registrable domain (normalized to ASCII; subdomains and public suffixes refused with 400, free-mail domains with `422 trusted_domain_freemail`), a reason and an optional expiry (future, at most 365 days ahead). Trust applies only when the message authenticates as the From domain; it never neutralizes authentication, lookalike, executive impersonation or link findings. Unique per (kind, value) (`409 trusted_sender_exists`); at most BEC_MAX_TRUSTED_SENDERS (`409 bec_limit_reached`). Audited as `bec_trusted_sender.created`. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecTrustedSendersController_create_v1",
         "parameters": [],
         "requestBody": {
@@ -53551,7 +53829,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "patch": {
-        "description": "`version` must be the current version (`409 version_conflict`). Audited as `bec_trusted_sender.updated` with the entry before and after. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "`version` must be the current version (`409 version_conflict`). Audited as `bec_trusted_sender.updated` with the entry before and after. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecTrustedSendersController_update_v1",
         "parameters": [
           {
@@ -53862,7 +54140,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
       },
       "delete": {
-        "description": "Optionally only at `?version=`. Audited as `bec_trusted_sender.deleted` with the entry as it was. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Optionally only at `?version=`. Audited as `bec_trusted_sender.deleted` with the entry as it was. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecTrustedSendersController_remove_v1",
         "parameters": [
           {
@@ -54093,6 +54371,2847 @@
         },
         "security": [{ "access-token": [] }, { "api-key": [] }],
         "summary": "Remove a trusted sender",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
+      }
+    },
+    "/api/v1/bec/protected-brands": {
+      "get": {
+        "description": "Newest first, cursor-paginated, optionally only enabled or disabled brands. Each brand carries its `policyKey` for the policy field `brand.targets`. From the read replica.",
+        "operationId": "BecProtectedBrandsController_list_v1",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": { "default": 25, "type": "integer", "minimum": 1, "maximum": 100 }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          {
+            "name": "enabled",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "Only enabled (`true`) or disabled (`false`) profiles",
+              "type": "string",
+              "enum": ["true", "false"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "name": { "type": "string" },
+                          "normalizedName": {
+                            "type": "string",
+                            "description": "The normalization the uniqueness check uses"
+                          },
+                          "aliases": { "type": "array", "items": { "type": "string" } },
+                          "domains": { "type": "array", "items": { "type": "string" } },
+                          "enabled": { "type": "boolean" },
+                          "policyKey": {
+                            "type": "string",
+                            "description": "The key of this brand in the policy field `brand.targets` (`tenant.<id>`)"
+                          },
+                          "updatedByUserId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                          "createdByUserId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "normalizedName",
+                          "aliases",
+                          "domains",
+                          "enabled",
+                          "policyKey",
+                          "updatedByUserId",
+                          "version",
+                          "createdByUserId",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "Newest first"
+                    },
+                    "nextCursor": { "nullable": true, "type": "string" }
+                  },
+                  "required": ["data", "nextCursor"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable (service_unavailable or a specific code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "List the protected brands",
+        "tags": ["bec"],
+        "x-eg-cursor": "v0",
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
+      },
+      "post": {
+        "description": "A brand name with up to 10 aliases (every name keeps ≥ 1 word after normalization; a one-word name needs ≥ 4 characters, else 400) and 0–20 official registrable domains (public suffixes refused with 400, free-mail domains with `422 brand_domain_freemail`). A display name containing the brand name or an alias from a domain that is neither an official brand domain nor a tenant domain fires `bec.display_name.brand_impersonation`. Unique per normalized name (`409 protected_brand_exists`); at most BEC_MAX_PROTECTED_BRANDS (`409 bec_limit_reached`). Audited as `bec_protected_brand.created`. Brands with official domains are also lookalike targets of the url engine (per-organization in-process cache with the active-domain TTL); click-time recheck and landing-page title matching use the platform brands only. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "operationId": "BecProtectedBrandsController_create_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 128,
+                    "description": "Brand name; unique per organization after normalization"
+                  },
+                  "aliases": {
+                    "default": [],
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 2, "maxLength": 128 },
+                    "description": "Other names of the brand (≤ 10, 2–128 characters); every name must keep ≥ 1 word after normalization and a one-word name ≥ 4 characters"
+                  },
+                  "domains": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 253 },
+                    "description": "The brand’s official domains (0–20; normalized to ASCII registrable domains; public suffixes, IP literals and single labels refused with 400, free-mail domains with `422 brand_domain_freemail`). Mail from these domains never fires the brand display-name rule; with ≥ 1 domain the brand is also a lookalike target"
+                  },
+                  "enabled": { "default": true, "type": "boolean" }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "name": { "type": "string" },
+                    "normalizedName": {
+                      "type": "string",
+                      "description": "The normalization the uniqueness check uses"
+                    },
+                    "aliases": { "type": "array", "items": { "type": "string" } },
+                    "domains": { "type": "array", "items": { "type": "string" } },
+                    "enabled": { "type": "boolean" },
+                    "policyKey": {
+                      "type": "string",
+                      "description": "The key of this brand in the policy field `brand.targets` (`tenant.<id>`)"
+                    },
+                    "updatedByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                    "createdByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "normalizedName",
+                    "aliases",
+                    "domains",
+                    "enabled",
+                    "policyKey",
+                    "updatedByUserId",
+                    "version",
+                    "createdByUserId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "`protected_brand_exists` (the normalized key exists; `id` when known), `version_conflict` (`currentVersion`) or `bec_limit_reached` (`resource`, `limit`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["protected_brand_exists", "version_conflict", "bec_limit_reached"]
+                    },
+                    "message": { "type": "string" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "currentVersion": { "type": "integer", "minimum": 1 },
+                    "resource": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "422": {
+            "description": "An official brand domain is a free-mail domain (`index`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [422] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["brand_domain_freemail"] },
+                    "message": { "type": "string" },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read twice; retry the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["inconsistent_read"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Add a protected brand",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
+      }
+    },
+    "/api/v1/bec/protected-brands/{id}": {
+      "get": {
+        "description": "Another organization’s id is a 404. From the read replica.",
+        "operationId": "BecProtectedBrandsController_get_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Protected brand public id",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "name": { "type": "string" },
+                    "normalizedName": {
+                      "type": "string",
+                      "description": "The normalization the uniqueness check uses"
+                    },
+                    "aliases": { "type": "array", "items": { "type": "string" } },
+                    "domains": { "type": "array", "items": { "type": "string" } },
+                    "enabled": { "type": "boolean" },
+                    "policyKey": {
+                      "type": "string",
+                      "description": "The key of this brand in the policy field `brand.targets` (`tenant.<id>`)"
+                    },
+                    "updatedByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                    "createdByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "normalizedName",
+                    "aliases",
+                    "domains",
+                    "enabled",
+                    "policyKey",
+                    "updatedByUserId",
+                    "version",
+                    "createdByUserId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "id": "0190f0f0-0000-7000-8000-0000000000b4",
+                    "name": "Example Payments",
+                    "normalizedName": "example payments",
+                    "aliases": ["ExPay"],
+                    "domains": ["example-payments.example"],
+                    "enabled": true,
+                    "policyKey": "tenant.0190f0f00000700080000000000000b4",
+                    "updatedByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+                    "version": 1,
+                    "createdByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+                    "createdAt": "2026-12-04T09:30:00.000Z",
+                    "updatedAt": "2026-12-04T09:30:00.000Z"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Protected brand not found (also for another organization’s id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["bec_protected_brand_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable (service_unavailable or a specific code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Get a protected brand",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
+      },
+      "patch": {
+        "description": "Fields given replace the stored ones; `version` must be the current version (`409 version_conflict`). Audited as `bec_protected_brand.updated` with the brand before and after. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "operationId": "BecProtectedBrandsController_update_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Protected brand public id",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295,
+                    "description": "The `version` the caller saw (409 version_conflict otherwise)"
+                  },
+                  "name": { "type": "string", "minLength": 2, "maxLength": 128 },
+                  "aliases": {
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 2, "maxLength": 128 },
+                    "description": "Other names of the brand (≤ 10, 2–128 characters); every name must keep ≥ 1 word after normalization and a one-word name ≥ 4 characters"
+                  },
+                  "domains": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 253 },
+                    "description": "The brand’s official domains (0–20; normalized to ASCII registrable domains; public suffixes, IP literals and single labels refused with 400, free-mail domains with `422 brand_domain_freemail`). Mail from these domains never fires the brand display-name rule; with ≥ 1 domain the brand is also a lookalike target"
+                  },
+                  "enabled": { "type": "boolean" }
+                },
+                "required": ["version"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "name": { "type": "string" },
+                    "normalizedName": {
+                      "type": "string",
+                      "description": "The normalization the uniqueness check uses"
+                    },
+                    "aliases": { "type": "array", "items": { "type": "string" } },
+                    "domains": { "type": "array", "items": { "type": "string" } },
+                    "enabled": { "type": "boolean" },
+                    "policyKey": {
+                      "type": "string",
+                      "description": "The key of this brand in the policy field `brand.targets` (`tenant.<id>`)"
+                    },
+                    "updatedByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                    "createdByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "normalizedName",
+                    "aliases",
+                    "domains",
+                    "enabled",
+                    "policyKey",
+                    "updatedByUserId",
+                    "version",
+                    "createdByUserId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Protected brand not found (also for another organization’s id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["bec_protected_brand_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "`protected_brand_exists` (the normalized key exists; `id` when known), `version_conflict` (`currentVersion`) or `bec_limit_reached` (`resource`, `limit`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["protected_brand_exists", "version_conflict", "bec_limit_reached"]
+                    },
+                    "message": { "type": "string" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "currentVersion": { "type": "integer", "minimum": 1 },
+                    "resource": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "422": {
+            "description": "An official brand domain is a free-mail domain (`index`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [422] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["brand_domain_freemail"] },
+                    "message": { "type": "string" },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read twice; retry the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["inconsistent_read"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Update a protected brand",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
+      },
+      "delete": {
+        "description": "Optionally only at `?version=`. Audited as `bec_protected_brand.deleted` with the brand as it was. Stored scan evidence keeps the brand id. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "operationId": "BecProtectedBrandsController_remove_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Protected brand public id",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "version",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "When given, the delete applies only to this version (409 version_conflict)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Protected brand not found (also for another organization’s id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["bec_protected_brand_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "`protected_brand_exists` (the normalized key exists; `id` when known), `version_conflict` (`currentVersion`) or `bec_limit_reached` (`resource`, `limit`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["protected_brand_exists", "version_conflict", "bec_limit_reached"]
+                    },
+                    "message": { "type": "string" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "currentVersion": { "type": "integer", "minimum": 1 },
+                    "resource": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read twice; retry the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["inconsistent_read"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Remove a protected brand",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
+      }
+    },
+    "/api/v1/bec/trusted-relationships": {
+      "get": {
+        "description": "Newest first, cursor-paginated, optionally one `senderKind`; expired entries are listed with `expired: true` (no longer applied). From the read replica.",
+        "operationId": "BecTrustedRelationshipsController_list_v1",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": { "default": 25, "type": "integer", "minimum": 1, "maximum": 100 }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          {
+            "name": "senderKind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "Only entries of this sender kind",
+              "type": "string",
+              "enum": ["address", "domain"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "senderKind": { "type": "string", "enum": ["address", "domain"] },
+                          "senderValue": {
+                            "type": "string",
+                            "description": "Normalized address or ASCII registrable domain"
+                          },
+                          "recipientAddress": {
+                            "type": "string",
+                            "description": "Normalized internal recipient address"
+                          },
+                          "reason": { "type": "string" },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "expired": {
+                            "type": "boolean",
+                            "description": "True once expiresAt has passed (no longer applied)"
+                          },
+                          "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                          "createdByUserId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "senderKind",
+                          "senderValue",
+                          "recipientAddress",
+                          "reason",
+                          "expiresAt",
+                          "expired",
+                          "version",
+                          "createdByUserId",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "Newest first"
+                    },
+                    "nextCursor": { "nullable": true, "type": "string" }
+                  },
+                  "required": ["data", "nextCursor"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable (service_unavailable or a specific code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "List the trusted relationships",
+        "tags": ["bec"],
+        "x-eg-cursor": "v0",
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
+      },
+      "post": {
+        "description": "An external sender (exact address, or registrable domain; free-mail domains refused with `422 trusted_domain_freemail`) and one internal recipient address on an active domain of the organization (`422 recipient_not_tenant`), a reason and a required expiry (future, at most 365 days ahead). A message applies the relationship only when every envelope recipient has one with its From sender: authenticated as From it neutralizes the same findings as a trusted sender (`bec.trusted_relationship`), unauthenticated it adds `bec.trusted_relationship_unauthenticated`. Unique per (sender, recipient) (`409 trusted_relationship_exists`); at most BEC_MAX_TRUSTED_RELATIONSHIPS (`409 bec_limit_reached`). Audited as `bec_trusted_relationship.created`. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "operationId": "BecTrustedRelationshipsController_create_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "senderKind": {
+                    "type": "string",
+                    "enum": ["address", "domain"],
+                    "description": "`address` (the exact From address) or `domain` (the From registrable domain)"
+                  },
+                  "senderValue": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 320,
+                    "description": "The external address, or its registrable domain (a free-mail domain is refused with `trusted_domain_freemail`)"
+                  },
+                  "recipientAddress": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 320,
+                    "description": "The internal recipient: an address on an active domain of the organization (`422 recipient_not_tenant` otherwise)"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "Why the relationship is trusted (audited)"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "description": "Required: the relationship ends at this instant (≤ 365 days ahead)"
+                  }
+                },
+                "required": [
+                  "senderKind",
+                  "senderValue",
+                  "recipientAddress",
+                  "reason",
+                  "expiresAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "senderKind": { "type": "string", "enum": ["address", "domain"] },
+                    "senderValue": {
+                      "type": "string",
+                      "description": "Normalized address or ASCII registrable domain"
+                    },
+                    "recipientAddress": {
+                      "type": "string",
+                      "description": "Normalized internal recipient address"
+                    },
+                    "reason": { "type": "string" },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "True once expiresAt has passed (no longer applied)"
+                    },
+                    "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                    "createdByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "senderKind",
+                    "senderValue",
+                    "recipientAddress",
+                    "reason",
+                    "expiresAt",
+                    "expired",
+                    "version",
+                    "createdByUserId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "`trusted_relationship_exists` (the normalized key exists; `id` when known), `version_conflict` (`currentVersion`) or `bec_limit_reached` (`resource`, `limit`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "trusted_relationship_exists",
+                        "version_conflict",
+                        "bec_limit_reached"
+                      ]
+                    },
+                    "message": { "type": "string" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "currentVersion": { "type": "integer", "minimum": 1 },
+                    "resource": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "422": {
+            "description": "`trusted_domain_freemail` (the sender domain is a free-mail domain) or `recipient_not_tenant` (the recipient is not on an active domain of the organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [422] },
+                    "error": { "type": "string" },
+                    "code": {
+                      "type": "string",
+                      "enum": ["trusted_domain_freemail", "recipient_not_tenant"]
+                    },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read twice; retry the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["inconsistent_read"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Add a trusted relationship",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
+      }
+    },
+    "/api/v1/bec/trusted-relationships/{id}": {
+      "get": {
+        "description": "An expired entry is returned with `expired: true`. Another organization’s id is a 404. From the read replica.",
+        "operationId": "BecTrustedRelationshipsController_get_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Trusted relationship public id",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "senderKind": { "type": "string", "enum": ["address", "domain"] },
+                    "senderValue": {
+                      "type": "string",
+                      "description": "Normalized address or ASCII registrable domain"
+                    },
+                    "recipientAddress": {
+                      "type": "string",
+                      "description": "Normalized internal recipient address"
+                    },
+                    "reason": { "type": "string" },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "True once expiresAt has passed (no longer applied)"
+                    },
+                    "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                    "createdByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "senderKind",
+                    "senderValue",
+                    "recipientAddress",
+                    "reason",
+                    "expiresAt",
+                    "expired",
+                    "version",
+                    "createdByUserId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false,
+                  "example": {
+                    "id": "0190f0f0-0000-7000-8000-0000000000b5",
+                    "senderKind": "domain",
+                    "senderValue": "partner.example",
+                    "recipientAddress": "finance@customer.example",
+                    "reason": "Payroll partner of the finance team",
+                    "expiresAt": "2027-03-01T00:00:00.000Z",
+                    "expired": false,
+                    "version": 1,
+                    "createdByUserId": "0190f0f0-0000-7000-8000-0000000000a1",
+                    "createdAt": "2026-12-04T09:30:00.000Z",
+                    "updatedAt": "2026-12-04T09:30:00.000Z"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Trusted relationship not found (also for another organization’s id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["bec_trusted_relationship_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "A dependency is unavailable (service_unavailable or a specific code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Get a trusted relationship",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
+      },
+      "patch": {
+        "description": "`version` must be the current version (`409 version_conflict`). Audited as `bec_trusted_relationship.updated` with the entry before and after. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "operationId": "BecTrustedRelationshipsController_update_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Trusted relationship public id",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295,
+                    "description": "The `version` the caller saw (409 version_conflict otherwise)"
+                  },
+                  "reason": { "type": "string", "minLength": 1, "maxLength": 512 },
+                  "expiresAt": {
+                    "description": "A new expiry (future, ≤ 365 days ahead)",
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  }
+                },
+                "required": ["version"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "senderKind": { "type": "string", "enum": ["address", "domain"] },
+                    "senderValue": {
+                      "type": "string",
+                      "description": "Normalized address or ASCII registrable domain"
+                    },
+                    "recipientAddress": {
+                      "type": "string",
+                      "description": "Normalized internal recipient address"
+                    },
+                    "reason": { "type": "string" },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "expired": {
+                      "type": "boolean",
+                      "description": "True once expiresAt has passed (no longer applied)"
+                    },
+                    "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                    "createdByUserId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "senderKind",
+                    "senderValue",
+                    "recipientAddress",
+                    "reason",
+                    "expiresAt",
+                    "expired",
+                    "version",
+                    "createdByUserId",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Trusted relationship not found (also for another organization’s id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["bec_trusted_relationship_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "`version` is not the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["version_conflict"] },
+                    "message": { "type": "string" },
+                    "currentVersion": { "type": "integer", "minimum": 1 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read twice; retry the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["inconsistent_read"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Update a trusted relationship’s reason or expiry",
+        "tags": ["bec"],
+        "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
+      },
+      "delete": {
+        "description": "Optionally only at `?version=`. Audited as `bec_trusted_relationship.deleted` with the entry as it was. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "operationId": "BecTrustedRelationshipsController_remove_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Trusted relationship public id",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "version",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "description": "When given, the delete applies only to this version (409 version_conflict)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed",
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "400": {
+            "description": "Validation failed (`message` lists `\"<path>: <issue>\"`) or the token is invalid/expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (permission, MFA, enrollment restriction)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer" },
+                    "error": { "type": "string" },
+                    "message": {
+                      "oneOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                      ]
+                    },
+                    "correlationId": { "type": "string" }
+                  },
+                  "required": ["statusCode", "error", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "404": {
+            "description": "Trusted relationship not found (also for another organization’s id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [404] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["bec_trusted_relationship_not_found"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "409": {
+            "description": "`version` is not the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [409] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["version_conflict"] },
+                    "message": { "type": "string" },
+                    "currentVersion": { "type": "integer", "minimum": 1 },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate_limited, with scope and Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RateLimitedErrorBody" }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" },
+              "Retry-After": { "$ref": "#/components/headers/Retry-After" }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (internal_error; no details are disclosed)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          },
+          "503": {
+            "description": "The database returned an inconsistent read twice; retry the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statusCode": { "type": "integer", "enum": [503] },
+                    "error": { "type": "string" },
+                    "code": { "type": "string", "enum": ["inconsistent_read"] },
+                    "message": { "type": "string" },
+                    "correlationId": { "type": "string" },
+                    "requestId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["statusCode", "error", "code", "message"]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": { "$ref": "#/components/headers/X-Request-Id" },
+              "X-Correlation-Id": { "$ref": "#/components/headers/X-Correlation-Id" },
+              "RateLimit-Limit": { "$ref": "#/components/headers/RateLimit-Limit" },
+              "RateLimit-Remaining": { "$ref": "#/components/headers/RateLimit-Remaining" },
+              "RateLimit-Reset": { "$ref": "#/components/headers/RateLimit-Reset" }
+            }
+          }
+        },
+        "security": [{ "access-token": [] }, { "api-key": [] }],
+        "summary": "Remove a trusted relationship",
         "tags": ["bec"],
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:manage"] }
       }
@@ -55178,7 +58297,7 @@
         "x-eg-permissions": { "mode": "all", "permissions": ["bec:read"] }
       },
       "delete": {
-        "description": "Audited as `bec_suppression.deleted` with the rule as it was. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Audited as `bec_suppression.deleted` with the rule as it was. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecFeedbackController_deleteSuppression_v1",
         "parameters": [
           {
@@ -55548,7 +58667,7 @@
     },
     "/api/v1/messages/{messageId}/scans/{scanId}/bec-feedback": {
       "post": {
-        "description": "Against the `bec` result of one scan round of a message of the caller’s organization. `reasonCodes` lists disputed codes (for a false positive, codes of the result); `note` (≤ 500 characters, never exported) must not contain message content. A false positive may `suppress` suppressible codes of the result for the scanned message’s From `address` or registrable `domain` (never a free-mail domain) for 1–90 days; an existing rule for the same code and sender is renewed. At most BEC_SUPPRESSIONS_MAX_PER_TENANT active rules. False negatives are recorded only. One feedback per scan, user and kind (`409 feedback_exists`). User sessions only. Audited as `bec_feedback.recorded`. The BEC engine caches the organization’s profiles, trusted senders and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
+        "description": "Against the `bec` result of one scan round of a message of the caller’s organization. `reasonCodes` lists disputed codes (for a false positive, codes of the result); `note` (≤ 500 characters, never exported) must not contain message content. A false positive may `suppress` suppressible codes of the result for the scanned message’s From `address` or registrable `domain` (never a free-mail domain) for 1–90 days; an existing rule for the same code and sender is renewed. At most BEC_SUPPRESSIONS_MAX_PER_TENANT active rules. False negatives are recorded only. One feedback per scan, user and kind (`409 feedback_exists`). User sessions only. Audited as `bec_feedback.recorded`. The BEC engine caches the organization’s profiles, trusted senders, protected brands, trusted relationships and suppressions for up to BEC_TENANT_DATA_CACHE_TTL_MS (default 30 seconds): a change applies to messages scanned after that.",
         "operationId": "BecMessageFeedbackController_record_v1",
         "parameters": [
           {
@@ -55635,6 +58754,14 @@
                         "bec.trusted_sender",
                         "bec.trusted_sender_unauthenticated",
                         "bec.feedback_suppressed",
+                        "bec.sender.new_domain",
+                        "bec.history.sender_domain_changed",
+                        "bec.history.forged_reply_subject",
+                        "bec.trusted_relationship",
+                        "bec.trusted_relationship_unauthenticated",
+                        "bec.outbound.account_at_risk",
+                        "bec.outbound.compromised_financial_request",
+                        "bec.outbound.phishing_link",
                         "bec.not_inbound",
                         "bec.input_unavailable.auth",
                         "bec.input_unavailable.url",
@@ -55649,7 +58776,8 @@
                         "bec.sender.ti_suspicious",
                         "bec.sender.ti_low_confidence",
                         "bec.sender.ti_unavailable",
-                        "bec.sender.ti_tenant_indicator"
+                        "bec.sender.ti_tenant_indicator",
+                        "bec.sender.domain_age_unavailable"
                       ]
                     }
                   },
@@ -55665,7 +58793,7 @@
                     "properties": {
                       "codes": {
                         "minItems": 1,
-                        "maxItems": 19,
+                        "maxItems": 22,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -55688,7 +58816,10 @@
                             "bec.history.first_contact",
                             "bec.history.reply_without_history",
                             "bec.history.new_infrastructure",
-                            "bec.history.first_contact_payment"
+                            "bec.history.first_contact_payment",
+                            "bec.sender.new_domain",
+                            "bec.history.sender_domain_changed",
+                            "bec.history.forged_reply_subject"
                           ]
                         },
                         "description": "Suppressible codes of the result to suppress for this sender"
@@ -76003,6 +79134,7 @@
                                   "domain_listed",
                                   "domain_new",
                                   "sender_ti_suspicious",
+                                  "sender_new_domain",
                                   "url_known_phishing",
                                   "url_known_malware",
                                   "sender_ti_malicious",
@@ -76053,6 +79185,8 @@
                                   "bec_vendor_unauthenticated",
                                   "bec_exec_name",
                                   "bec_vendor_name",
+                                  "ato_account_risk_critical",
+                                  "ato_account_risk_high",
                                   "bec_vendor_unknown_sender",
                                   "bec_display_name_tricks",
                                   "bec_forged_return_path",
@@ -76068,10 +79202,13 @@
                                   "bec_secrecy",
                                   "bec_urgency",
                                   "bec_financial_identifiers",
+                                  "bec_outbound_compromised_request",
                                   "bec_first_contact_payment",
                                   "bec_reply_without_history",
                                   "bec_new_infrastructure",
                                   "bec_first_contact",
+                                  "bec_sender_domain_changed",
+                                  "bec_forged_reply",
                                   "dlp_action_quarantine",
                                   "dlp_action_require_approval",
                                   "dlp_severity_critical",
@@ -76571,7 +79708,7 @@
                               "type": "string",
                               "enum": ["risk-signals/1", "risk-signals/2"]
                             },
-                            "input": { "type": "string", "enum": ["risk-input/1"] },
+                            "input": { "type": "string", "enum": ["risk-input/1", "risk-input/2"] },
                             "profile": {
                               "type": "object",
                               "properties": {
@@ -78205,6 +81342,15 @@
                           "trustedCode": {
                             "type": "string",
                             "enum": ["authenticated", "unauthenticated", "none"]
+                          },
+                          "brandTargets": {
+                            "maxItems": 32,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$"
+                            }
                           }
                         },
                         "required": ["deterministicVerdict"],
@@ -78772,6 +81918,7 @@
                                   "bec.rule_codes",
                                   "bec.verdict",
                                   "bec.ai_raised",
+                                  "brand.targets",
                                   "scan.outcome",
                                   "scan.verdict",
                                   "scan.reason_codes",
@@ -87684,6 +90831,7 @@
                                     "bec.rule_codes",
                                     "bec.verdict",
                                     "bec.ai_raised",
+                                    "brand.targets",
                                     "scan.outcome",
                                     "scan.verdict",
                                     "scan.reason_codes",
@@ -88811,6 +91959,7 @@
                                   "bec.rule_codes",
                                   "bec.verdict",
                                   "bec.ai_raised",
+                                  "brand.targets",
                                   "scan.outcome",
                                   "scan.verdict",
                                   "scan.reason_codes",
@@ -89639,6 +92788,7 @@
                                   "bec.rule_codes",
                                   "bec.verdict",
                                   "bec.ai_raised",
+                                  "brand.targets",
                                   "scan.outcome",
                                   "scan.verdict",
                                   "scan.reason_codes",

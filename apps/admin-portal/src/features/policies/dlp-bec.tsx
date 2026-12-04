@@ -15,6 +15,7 @@ import { formatNumber, humanize } from '@/lib/format';
 import { CodeList } from '@/features/messages/controls';
 import { messageHref } from '@/features/messages/links';
 import { BEC_CACHE_NOTE, ExecutivesSection, VendorsSection } from './dlp-bec/bec-profiles';
+import { ProtectedBrandsSection, TrustedRelationshipsSection } from './dlp-bec/bec-brands';
 import { SuppressionsSection, TrustedSendersSection } from './dlp-bec/bec-senders';
 import { DlpComplianceSection } from './dlp-bec/dlp-compliance';
 import { DlpDictionariesSection } from './dlp-bec/dlp-dictionaries';
@@ -270,11 +271,21 @@ function feedbackColumns(canMessages: boolean): DataTableColumn<BecFeedback>[] {
   ];
 }
 
-const BEC_SECTIONS = ['executives', 'vendors', 'trusted', 'feedback', 'suppressions'] as const;
+const BEC_SECTIONS = [
+  'executives',
+  'vendors',
+  'brands',
+  'trusted',
+  'relationships',
+  'feedback',
+  'suppressions',
+] as const;
 const BEC_LABELS: Record<(typeof BEC_SECTIONS)[number], string> = {
   executives: 'Executives',
   vendors: 'Vendors',
+  brands: 'Protected brands',
   trusted: 'Trusted senders',
+  relationships: 'Trusted relationships',
   feedback: 'Feedback',
   suppressions: 'Suppressions',
 };
@@ -299,8 +310,12 @@ export function BecTab() {
               return <ExecutivesSection />;
             case 'vendors':
               return <VendorsSection />;
+            case 'brands':
+              return <ProtectedBrandsSection />;
             case 'trusted':
               return <TrustedSendersSection />;
+            case 'relationships':
+              return <TrustedRelationshipsSection />;
             case 'feedback':
               return (
                 <ListTable

@@ -77,6 +77,7 @@ export function roundRowsOf(
           deterministicVerdict: rows.bec.deterministicVerdict,
           verdict: rows.bec.verdict,
           rules: rows.bec.rules,
+          accountRisk: rows.bec.accountRisk,
         }
       : null,
     dlp: rows.dlp

@@ -1607,6 +1607,60 @@ Object.assign(ARGS, {
   ThreatIntelIndicatorsController_remove_v1: { id: '61234' },
 });
 
+// Step ATP-7 G11: protected brands and trusted relationships (synthetic values only).
+const BRAND = '0190f0f0-0000-7000-8000-0000000000c1';
+const RELATIONSHIP = '0190f0f0-0000-7000-8000-0000000000c2';
+Object.assign(READS, {
+  bec_protected_brands_get: {
+    id: BRAND,
+    name: 'Acme Pay',
+    normalizedName: 'acme pay',
+    aliases: ['AcmePay'],
+    domains: ['acmepay.example'],
+    enabled: true,
+    policyKey: 'tenant.0190f0f00000700080000000000000c1',
+    updatedByUserId: null,
+    createdByUserId: null,
+    createdAt: '2026-12-04T09:30:00.000Z',
+    updatedAt: '2026-12-04T09:30:00.000Z',
+    version: 2,
+  },
+  bec_trusted_relationships_get: {
+    id: RELATIONSHIP,
+    senderKind: 'domain',
+    senderValue: 'partner.example',
+    recipientAddress: 'finance@corp.example',
+    reason: 'Payroll partner',
+    expiresAt: '2027-03-01T00:00:00.000Z',
+    expired: false,
+    createdByUserId: null,
+    createdAt: '2026-12-04T09:30:00.000Z',
+    updatedAt: '2026-12-04T09:30:00.000Z',
+    version: 3,
+  },
+});
+Object.assign(ARGS, {
+  BecProtectedBrandsController_create_v1: {
+    body: { name: 'Acme Pay', aliases: ['AcmePay'], domains: ['acmepay.example'] },
+  },
+  BecProtectedBrandsController_update_v1: { id: BRAND, body: { enabled: false } },
+  BecProtectedBrandsController_remove_v1: { id: BRAND },
+  BecTrustedRelationshipsController_create_v1: {
+    body: {
+      senderKind: 'domain',
+      senderValue: 'partner.example',
+      recipientAddress: 'finance@corp.example',
+      reason: 'Payroll partner',
+      expiresAt: '2027-03-01T00:00:00.000Z',
+    },
+  },
+  BecTrustedRelationshipsController_update_v1: {
+    id: RELATIONSHIP,
+    body: { reason: 'Renewed contract' },
+  },
+  BecTrustedRelationshipsController_remove_v1: { id: RELATIONSHIP },
+});
+
 const toolOf = (operationId: string) => findOperation(operationId) as OperationTool;
 
 /** What the executor does (D1): snapshot, CAS injection, items; then the summary. */
@@ -1656,7 +1710,7 @@ describe('impact templates (D5)', () => {
       CONFIRMATION_SPECS.map((s) => s.operationId).sort(),
     );
     expect(Object.keys(ARGS).sort()).toEqual(Object.keys(IMPACT_TEMPLATES).sort());
-    expect(Object.keys(IMPACT_TEMPLATES)).toHaveLength(184);
+    expect(Object.keys(IMPACT_TEMPLATES)).toHaveLength(190);
     expect(hasImpactTemplate('LegalHoldsController_release_v1')).toBe(false);
   });
 

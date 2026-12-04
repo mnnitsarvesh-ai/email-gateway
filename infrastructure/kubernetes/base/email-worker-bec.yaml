@@ -23,7 +23,13 @@
 #     BEC_LLM_MAX_OUTPUT_TOKENS, BEC_LLM_MAX_EXCERPT_CHARS, BEC_LLM_MIN_SCORE,
 #     BEC_LLM_CONCURRENCY, BEC_LLM_MAX_CALLS_PER_MINUTE, BEC_LLM_BREAKER_*,
 #     BEC_HISTORY_MIN_MESSAGES, BEC_HISTORY_MAX_RECIPIENTS, BEC_HISTORY_SWEEP_INTERVAL_MS,
-#     BEC_TENANT_DATA_CACHE_TTL_MS, BEC_OUTBOUND_OBSERVATIONS_ENABLED (step 8.4 D6).
+#     BEC_TENANT_DATA_CACHE_TTL_MS, BEC_OUTBOUND_OBSERVATIONS_ENABLED (step 8.4 D6),
+#     BEC_SENDER_DOMAIN_AGE_ENABLED, BEC_SENDER_DOMAIN_AGE_TIMEOUT_MS (step ATP-7 G3; the check
+#     also needs URL_RDAP_BASE_URL, empty in the base config = not checked; when an overlay sets
+#     it, this replica fetches RDAP through the shared guarded fetcher, so it then needs the
+#     URL egress settings, the egress proxy token and an egress network policy like the url
+#     replica, and uses the URL cache only when URL_CACHE_HMAC_KEY is mounted here too).
+#     BEC_MAX_PROTECTED_BRANDS and BEC_MAX_TRUSTED_RELATIONSHIPS come from config.yaml.
 #   Secrets (External Secrets): BEC_CONTEXT_HMAC_KEY (file) from email-gateway-bec-context-key
 #     (key `hmac-key`, >= 32 random bytes; rotating it restarts history, docs/runbooks/
 #     bec-detection.md); BEC_LLM_API_KEY (optional env, key `api-key`) from email-gateway-bec-llm —
@@ -139,6 +145,9 @@ spec:
             - { name: BEC_TENANT_DATA_CACHE_TTL_MS, value: '30000' }
             # Step 8.4 D6: outbound observations for organizations with ato_detection.
             - { name: BEC_OUTBOUND_OBSERVATIONS_ENABLED, value: 'true' }
+            # Step ATP-7 G3: sender-domain age (needs URL_RDAP_BASE_URL; see the header).
+            - { name: BEC_SENDER_DOMAIN_AGE_ENABLED, value: 'true' }
+            - { name: BEC_SENDER_DOMAIN_AGE_TIMEOUT_MS, value: '2000' }
             # Secrets are mounted as files by External Secrets and read via the <KEY>_FILE convention.
             - { name: DATABASE_URL_FILE, value: /var/run/secrets/gateway/database-url }
             - {

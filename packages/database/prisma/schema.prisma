@@ -628,6 +628,8 @@ enum BecSuppressionScope {
 enum BecContactScope {
   sender
   pair
+  /// Step ATP-7 G4: the normalized From display name (infra = From-domain fingerprints).
+  name
 }
 
 /// Verdict of a `dlp` engine result (step 4.5 D10; DLP_VERDICTS of security-contracts). `skipped`
@@ -1825,6 +1827,8 @@ model Organization {
   becExecutiveProfiles     BecExecutiveProfile[]
   becVendorProfiles        BecVendorProfile[]
   becTrustedSenders        BecTrustedSender[]
+  tenantProtectedBrands    TenantProtectedBrand[]
+  becTrustedRelationships  BecTrustedRelationship[]
   becFeedback              BecFeedback[]
   becSuppressionRules      BecSuppressionRule[]
   becContactHistory        BecContactHistory[]
@@ -2044,6 +2048,9 @@ model User {
   createdBecVendors            BecVendorProfile[]          @relation("BecVendorCreatedBy")
   updatedBecVendors            BecVendorProfile[]          @relation("BecVendorUpdatedBy")
   createdBecTrustedSenders     BecTrustedSender[]          @relation("BecTrustedSenderCreatedBy")
+  createdTenantProtectedBrands TenantProtectedBrand[]      @relation("TenantProtectedBrandCreatedBy")
+  updatedTenantProtectedBrands TenantProtectedBrand[]      @relation("TenantProtectedBrandUpdatedBy")
+  createdBecTrustedRelations   BecTrustedRelationship[]    @relation("BecTrustedRelationshipCreatedBy")
   createdBecFeedback           BecFeedback[]               @relation("BecFeedbackCreatedBy")
   createdBecSuppressions       BecSuppressionRule[]        @relation("BecSuppressionCreatedBy")
   createdDlpPolicies           DlpPolicy[]                 @relation("DlpPolicyCreatedBy")
@@ -3710,6 +3717,11 @@ model BecScanResult {
   /// 'unavailable', reason, categories, financialIdentifiers, links }` (counts and booleans only,
   /// no spans, no text). The verdict stays `skipped` (`bec.not_inbound`); NULL otherwise.
   outboundObservations Json?      @map("outbound_observations")
+  /// Step ATP-7 G7 (ADR-0118): the envelope sender's ATO account snapshot of outbound/internal
+  /// mail of organizations with ATO enabled: `{ version: 'bec-account-risk/1', accountKnown,
+  /// riskScore, riskLevel, incidentActive }`; read by both risk readers (`risk-input/2`). NULL
+  /// otherwise.
+  accountRisk          Json?      @map("account_risk")
 
   @@id([id, receivedAt])
   @@unique([scanId, receivedAt])
@@ -3806,6 +3818,71 @@ model BecTrustedSender {
   @@unique([organizationId, kind, value])
   @@index([organizationId, expiresAt])
   @@map("bec_trusted_senders")
+}
+
+/// A tenant protected brand (step ATP-7 G1, ADR-0118): display-name impersonation (D2) and, with
+/// ≥ 1 domain, a lookalike target of the BEC and url engines. `normalized_name` is the B5
+/// normalization of `name` (unique per tenant). At most BEC_MAX_PROTECTED_BRANDS (50) per
+/// organization. Tenant configuration only (never message content). Deleted explicitly by
+/// organization deletion (no cascade).
+model TenantProtectedBrand {
+  id              BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  /// UUIDv7; the only id the API exposes.
+  publicId        String   @unique @map("public_id") @db.Char(36)
+  organizationId  BigInt   @map("organization_id") @db.UnsignedBigInt
+  name            String   @db.VarChar(128)
+  normalizedName  String   @map("normalized_name") @db.VarChar(160)
+  /// JSON array (≤ 10) of alias names.
+  aliases         Json
+  /// JSON array (0–20) of official ASCII registrable domains (never a public suffix, an IP
+  /// literal, a single label or a free-mail domain).
+  domains         Json
+  enabled         Boolean  @default(true)
+  version         Int      @default(1) @db.UnsignedInt
+  createdByUserId BigInt?  @map("created_by_user_id") @db.UnsignedBigInt
+  updatedByUserId BigInt?  @map("updated_by_user_id") @db.UnsignedBigInt
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation("TenantProtectedBrandCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedBy    User?        @relation("TenantProtectedBrandUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, normalizedName])
+  @@index([organizationId, enabled, id])
+  @@map("tenant_protected_brands")
+}
+
+/// A tenant trusted relationship (step ATP-7 G2, ADR-0118): an external sender (exact address or
+/// registrable domain) and one internal recipient address of the organization. Applies (T3) only
+/// when every envelope recipient is covered and the message authenticates as From; expiry is
+/// mandatory (≤ 365 days, validated by the api). At most BEC_MAX_TRUSTED_RELATIONSHIPS (1 000)
+/// per organization. Expired rows stay listed until deleted. Deleted explicitly by organization
+/// deletion (no cascade).
+model BecTrustedRelationship {
+  id               BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  /// UUIDv7; the only id the API exposes.
+  publicId         String               @unique @map("public_id") @db.Char(36)
+  organizationId   BigInt               @map("organization_id") @db.UnsignedBigInt
+  senderKind       BecTrustedSenderKind @map("sender_kind")
+  /// Normalized lower-case address or ASCII registrable domain (never a free-mail domain).
+  senderValue      String               @map("sender_value") @db.VarChar(320)
+  /// Normalized lower-case address on an active domain of the organization.
+  recipientAddress String               @map("recipient_address") @db.VarChar(320)
+  reason           String               @db.VarChar(512)
+  expiresAt        DateTime             @map("expires_at") @db.DateTime(3)
+  version          Int                  @default(1) @db.UnsignedInt
+  createdByUserId  BigInt?              @map("created_by_user_id") @db.UnsignedBigInt
+  createdAt        DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation("BecTrustedRelationshipCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  /// 8 + 1 + 2 × 320 × 4 = 2 569 bytes ≤ 3 072 (utf8mb4, DYNAMIC): no prefix index needed.
+  @@unique([organizationId, senderKind, senderValue, recipientAddress])
+  @@index([organizationId, expiresAt])
+  @@map("bec_trusted_relationships")
 }
 
 /// An analyst's false-positive / false-negative feedback on a `bec` result (step 4.4 B11).

@@ -107,6 +107,16 @@ export function becConfigShape() {
     BEC_MAX_EXECUTIVES: positiveInt.max(10_000).default(500),
     BEC_MAX_VENDORS: positiveInt.max(50_000).default(2_000),
     BEC_MAX_TRUSTED_SENDERS: positiveInt.max(50_000).default(1_000),
+    // Step ATP-7 G1/G2 (ADR-0118): tenant protected brands and trusted relationships per
+    // organization (the api enforces the same limits on create).
+    BEC_MAX_PROTECTED_BRANDS: positiveInt.max(500).default(50),
+    BEC_MAX_TRUSTED_RELATIONSHIPS: positiveInt.max(10_000).default(1_000),
+
+    // Sender-domain age (step ATP-7 G3): one RDAP lookup of the From registrable domain of an
+    // inbound message through the url engine's guarded fetcher and cache; also needs a non-empty
+    // URL_RDAP_BASE_URL. A failure is `bec.sender.domain_age_unavailable`, never a verdict change.
+    BEC_SENDER_DOMAIN_AGE_ENABLED: flag.default(true),
+    BEC_SENDER_DOMAIN_AGE_TIMEOUT_MS: int.min(100).max(10_000).default(2_000),
 
     // Outbound observations for account takeover detection (step 8.4 D6): outbound and internal
     // mail of organizations with the `ato_detection` feature; the verdict stays `skipped`.

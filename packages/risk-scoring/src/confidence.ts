@@ -65,6 +65,7 @@ export const RISK_SIGNAL_CONFIDENCE: Readonly<Record<string, RiskConfidence>> = 
   domain_feed_suspicious: M,
   domain_listed: M,
   domain_new: M,
+  sender_new_domain: M,
   sender_ti_suspicious: M,
   // url_threat
   url_known_phishing: H,
@@ -125,6 +126,9 @@ export const RISK_SIGNAL_CONFIDENCE: Readonly<Record<string, RiskConfidence>> = 
   bec_vendor_unauthenticated: M,
   bec_exec_name: M,
   bec_vendor_name: M,
+  // Step ATP-7 G7: the ATO account snapshot (exact stored score levels).
+  ato_account_risk_critical: H,
+  ato_account_risk_high: H,
   bec_vendor_unknown_sender: M,
   bec_display_name_tricks: M,
   bec_forged_return_path: M,
@@ -137,6 +141,7 @@ export const RISK_SIGNAL_CONFIDENCE: Readonly<Record<string, RiskConfidence>> = 
   bec_credential_request: M,
   bec_wire_or_invoice: M,
   bec_payment_request: M,
+  bec_outbound_compromised_request: M,
   bec_secrecy: M,
   bec_urgency: M,
   bec_financial_identifiers: M,
@@ -144,6 +149,8 @@ export const RISK_SIGNAL_CONFIDENCE: Readonly<Record<string, RiskConfidence>> = 
   bec_reply_without_history: M,
   bec_new_infrastructure: M,
   bec_first_contact: M,
+  bec_sender_domain_changed: M,
+  bec_forged_reply: M,
   // dlp: the tenant's DLP decision and the detectors' severities (deterministic matches)
   dlp_action_quarantine: H,
   dlp_action_require_approval: H,

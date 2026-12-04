@@ -592,6 +592,10 @@ const becConfigShape = {
   BEC_MAX_VENDORS: int(1, 100_000).default(2000),
   /** Trusted senders per organization (B18). */
   BEC_MAX_TRUSTED_SENDERS: int(1, 100_000).default(1000),
+  /** Protected brands per organization (step ATP-7 G1; same bounds as the email-worker). */
+  BEC_MAX_PROTECTED_BRANDS: int(1, 500).default(50),
+  /** Trusted relationships per organization (step ATP-7 G2; same bounds as the email-worker). */
+  BEC_MAX_TRUSTED_RELATIONSHIPS: int(1, 10_000).default(1000),
   /** Active (unexpired) feedback suppression rules per organization (B11). */
   BEC_SUPPRESSIONS_MAX_PER_TENANT: int(1, 100_000).default(200),
 };

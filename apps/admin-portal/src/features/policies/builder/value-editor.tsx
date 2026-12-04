@@ -813,6 +813,7 @@ function ListValue(props: ValueEditorProps) {
       />
     );
   }
+  if (field.name === BRAND_TARGETS_FIELD) return <BrandTargetsInput {...props} />;
   const noun =
     kind === 'domain'
       ? 'domain'
@@ -835,5 +836,46 @@ function ListValue(props: ValueEditorProps) {
       suggestions={kind === 'code' ? field.suggestions : null}
       split={SPLIT_KINDS.includes(kind ?? '') || SPLIT_TYPES.includes(field.type)}
     />
+  );
+}
+
+/** Step ATP-7 G12: the policy field whose values are brand keys. */
+export const BRAND_TARGETS_FIELD = 'brand.targets';
+
+/**
+ * `brand.targets`: the organization's protected brands as suggestions (name → `tenant.<id>` key)
+ * plus free entry of any key (`platform.<id>` of a platform brand, or a brand not listed).
+ */
+function BrandTargetsInput(props: ValueEditorProps) {
+  const { field, operator, value, onChange, labelledBy, describedBy } = props;
+  const { directory } = useBuilderContext();
+  const brands = directory?.brands ?? [];
+  const labels = new Map(brands.map((b) => [b.id, b.label] as const));
+  const suggestions = [...new Set([...brands.map((b) => b.id), ...(field.suggestions ?? [])])];
+  return (
+    <div className="grid min-w-0 gap-1">
+      <ChipsInput
+        labelledBy={labelledBy}
+        describedBy={describedBy}
+        items={asList(value)}
+        onChange={onChange}
+        noun="brand key"
+        maxItems={operator.maxItems}
+        maxItemLength={operator.maxItemLength}
+        suggestions={suggestions}
+        suggestionLabels={labels}
+        renderItem={(item) =>
+          typeof item === 'string' && labels.has(item)
+            ? `${labels.get(item)} (${item})`
+            : String(item)
+        }
+        split
+      />
+      <p className="text-xs text-muted-foreground">
+        {brands.length > 0
+          ? 'Choose a protected brand or enter a key: tenant.<id> (Policies → BEC → Protected brands) or platform.<brand>.'
+          : 'Enter a brand key: tenant.<id> (Policies → BEC → Protected brands) or platform.<brand>.'}
+      </p>
+    </div>
   );
 }

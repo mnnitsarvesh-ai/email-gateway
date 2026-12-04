@@ -12,6 +12,7 @@ import {
 import { currentDefinition, EditorHarness, modelOf, ruleOf } from './test-support/harness';
 import type { BuilderDirectory } from './context';
 import type { BuilderCatalog } from './catalog';
+import { REAL_BUILDER_CATALOG } from '../test-data';
 
 const ROW = 'Condition 1 of 1 in all of the following (AND), level 1';
 
@@ -314,5 +315,26 @@ describe('field-driven value inputs (design §4.7)', () => {
     expect(within(row).getByText('{"x":1}')).toBeInTheDocument();
     expect(within(row).getByText(/does not support the operator future_op/)).toBeInTheDocument();
     expect(leafNow()).toEqual({ field: 'auth.spf', op: 'future_op', value: { x: 1 } });
+  });
+
+  it('brand.targets (step ATP-7 G12): the organization brands as suggestions plus free key entry', async () => {
+    const KEY = 'tenant.0190f0f00000700080000000000000c1';
+    const { user, row } = setup(
+      { field: 'brand.targets', op: 'contains_any', value: [] },
+      {
+        catalog: REAL_BUILDER_CATALOG,
+        directory: { brands: [{ id: KEY, label: 'Acme Pay' }] },
+      },
+    );
+    const input = within(row).getByRole('combobox', { name: 'Add brand key' });
+    const list = document.getElementById(input.getAttribute('list') ?? '');
+    const options = [...(list?.querySelectorAll('option') ?? [])];
+    expect(options.map((o) => o.getAttribute('value'))).toContain(KEY);
+    expect(options.find((o) => o.getAttribute('value') === KEY)?.getAttribute('label')).toBe(
+      'Acme Pay',
+    );
+    await user.type(input, `${KEY}{Enter}platform.microsoft{Enter}`);
+    expect(leafNow().value).toEqual([KEY, 'platform.microsoft']);
+    expect(within(row).getByText(`Acme Pay (${KEY})`)).toBeInTheDocument();
   });
 });

@@ -804,6 +804,18 @@ const trustedSenderTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
   ...target('Reason', ctx.snap.reason),
   ...target('Expires at', expiryText(ctx.snap.expiresAt)),
 ];
+const brandTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
+  ...namedTarget('Brand', ctx, ctx.snap.name),
+  ...target('Enabled', yesNo(ctx.snap.enabled)),
+  ...target('Official domains', snapList(ctx.snap.domains)),
+];
+const relationshipTarget = (ctx: TemplateContext): ConfirmationTarget[] => [
+  ...target('Sender', ctx.snap.senderValue),
+  ...target('Recipient', ctx.snap.recipientAddress),
+  ...target('Trusted relationship id', ctx.args.id),
+  ...target('Reason', ctx.snap.reason),
+  ...target('Expires at', expiryText(ctx.snap.expiresAt)),
+];
 
 // --- DLP ---
 const DLP_SCOPE_WORDS: Readonly<Record<string, string>> = {
@@ -1486,6 +1498,93 @@ const AI4_TEMPLATES: Readonly<Record<string, Template>> = {
     changes: change('Trusted sender', 'trusted', 'removed'),
     impact: ['Mail from this sender is checked by BEC detection again.'],
     warnings: [UNDO_REMOVE('sender')],
+    reversible: false,
+  }),
+  // Step ATP-7 G11.
+  BecProtectedBrandsController_create_v1: (ctx) => ({
+    title: 'Add protected brand',
+    action: `Adds the brand ${quoted(ctx.body.name, '(unnamed)')} to BEC brand impersonation protection.`,
+    target: target('Brand', ctx.body.name),
+    changes: [
+      ...change('Name', undefined, ctx.body.name),
+      ...change('Aliases', undefined, argList(ctx.body.aliases)),
+      ...change('Official domains', undefined, argList(ctx.body.domains)),
+      ...change('Enabled', undefined, yesNo(ctx.body.enabled ?? true)),
+    ],
+    impact: [
+      'Display names that use this brand from other domains are flagged by BEC detection.',
+      'With official domains, lookalikes of those domains are flagged too.',
+    ],
+    reversible: true,
+  }),
+  BecProtectedBrandsController_update_v1: (ctx) => ({
+    title: 'Update protected brand',
+    action: `Changes the protected brand ${quoted(ctx.snap.name, 'shown')}.`,
+    target: brandTarget(ctx),
+    changes: [
+      ...change('Name', ctx.snap.name, ctx.body.name),
+      ...change('Aliases', snapList(ctx.snap.aliases), argList(ctx.body.aliases)),
+      ...change('Official domains', snapList(ctx.snap.domains), argList(ctx.body.domains)),
+      ...change('Enabled', yesNo(ctx.snap.enabled), yesNo(ctx.body.enabled)),
+    ],
+    impact: [
+      ctx.body.enabled === false
+        ? 'Impersonation of this brand is no longer detected.'
+        : 'BEC and URL detection use the changed brand for new mail.',
+    ],
+    reversible: true,
+  }),
+  BecProtectedBrandsController_remove_v1: (ctx) => ({
+    title: 'Remove protected brand',
+    action: `Removes the brand ${quoted(ctx.snap.name, 'shown')} from BEC brand impersonation protection.`,
+    target: brandTarget(ctx),
+    changes: change('Brand', 'protected', 'removed'),
+    impact: ['Impersonation and lookalikes of this brand are no longer detected for it.'],
+    warnings: [UNDO_DELETE],
+    reversible: false,
+  }),
+  BecTrustedRelationshipsController_create_v1: (ctx) => ({
+    title: 'Add BEC trusted relationship',
+    action: `Trusts the ${text(ctx.body.senderKind) ?? 'sender'} ${quoted(ctx.body.senderValue, '?')} for mail to ${quoted(ctx.body.recipientAddress, '?')}.`,
+    target: [
+      ...target('Sender kind', ctx.body.senderKind),
+      ...target('Sender', ctx.body.senderValue),
+      ...target('Recipient', ctx.body.recipientAddress),
+    ],
+    changes: [
+      ...change('Sender', undefined, ctx.body.senderValue),
+      ...change('Recipient', undefined, ctx.body.recipientAddress),
+      ...change('Reason', undefined, ctx.body.reason),
+      ...change('Expires at', undefined, expiryText(ctx.body.expiresAt)),
+    ],
+    impact: [
+      'Authenticated mail from this sender to only covered recipients skips the same BEC findings as a trusted sender.',
+    ],
+    warnings: [
+      'A compromised sender is no longer flagged for this recipient when its mail authenticates.',
+    ],
+    reversible: true,
+  }),
+  BecTrustedRelationshipsController_update_v1: (ctx) => ({
+    title: 'Update BEC trusted relationship',
+    action: `Changes the trusted relationship of ${quoted(ctx.snap.senderValue, 'shown')} with ${quoted(ctx.snap.recipientAddress, 'shown')}.`,
+    target: relationshipTarget(ctx),
+    changes: [
+      ...change('Reason', ctx.snap.reason, ctx.body.reason),
+      ...(ctx.body.expiresAt !== undefined
+        ? change('Expires at', expiryText(ctx.snap.expiresAt), expiryText(ctx.body.expiresAt))
+        : []),
+    ],
+    impact: ['The relationship keeps applying until it expires.'],
+    reversible: true,
+  }),
+  BecTrustedRelationshipsController_remove_v1: (ctx) => ({
+    title: 'Remove BEC trusted relationship',
+    action: `Removes the trusted relationship of ${quoted(ctx.snap.senderValue, 'shown')} with ${quoted(ctx.snap.recipientAddress, 'shown')}.`,
+    target: relationshipTarget(ctx),
+    changes: change('Trusted relationship', 'trusted', 'removed'),
+    impact: ['Mail from this sender to this recipient is checked by BEC detection again.'],
+    warnings: [UNDO_REMOVE('relationship')],
     reversible: false,
   }),
   BecVendorsController_create_v1: (ctx) => ({

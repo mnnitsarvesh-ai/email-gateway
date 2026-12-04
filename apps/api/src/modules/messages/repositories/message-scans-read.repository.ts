@@ -137,6 +137,9 @@ export interface BecFeedbackRefRow {
 /** Most feedback references one page reads: ≤ 20 rounds × BEC_MAX_FEEDBACK_REFS (50). */
 const MAX_BEC_FEEDBACK_ROWS = 1_000;
 
+/** A BEC result row of Email Details: the shared read model plus the step ATP-7 G7 snapshot. */
+export type BecDetailsRow = BecResultRow & { accountRisk: Prisma.JsonValue | null };
+
 export type DlpResultRow = ReadModelDlpResultRow & DlpResultRowInput;
 
 /** Most score rows one page reads: ≤ 20 rounds × 2 revisions. */
@@ -398,7 +401,7 @@ export class MessageScansReadRepository {
     scope: TenantScope,
     message: LifecycleMessageRow,
     scanIds: readonly bigint[],
-  ): Promise<BecResultRow[]> {
+  ): Promise<BecDetailsRow[]> {
     if (scanIds.length === 0) return Promise.resolve([]);
     return this.db.becScanResult.findMany({
       where: tenantWhere(scope, {
@@ -406,10 +409,29 @@ export class MessageScansReadRepository {
         receivedAt: message.receivedAt,
         scanId: { in: [...scanIds] },
       }),
-      select: becResultSelect,
+      // Step ATP-7 G7: the ATO account-risk snapshot is shown on Email Details only (not part
+      // of the shared read model the archive captures).
+      select: { ...becResultSelect, accountRisk: true },
       orderBy: { scanId: 'desc' },
       take: scanIds.length,
     });
+  }
+
+  /**
+   * Names of the organization's protected brands by public id (step ATP-7 G1: tenant brand
+   * evidence on Email Details). Ids of another organization or of a deleted brand do not map.
+   */
+  async tenantBrandNames(
+    scope: TenantScope,
+    publicIds: readonly string[],
+  ): Promise<Map<string, string>> {
+    if (publicIds.length === 0) return new Map();
+    const rows = await this.db.tenantProtectedBrand.findMany({
+      where: tenantWhere(scope, { publicId: { in: [...publicIds] } }),
+      select: { publicId: true, name: true },
+      take: publicIds.length,
+    });
+    return new Map(rows.map((row) => [row.publicId, row.name]));
   }
 
   /** The feedback references of the given scans (`bec_feedback`), newest first. */

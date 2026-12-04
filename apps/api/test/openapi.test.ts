@@ -239,7 +239,9 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     // step ATP-4 (docs/plan/steps/44-atp-score-response-incidents.md A8): 515; plus the 5 campaign
     // reads of step ATP-5 (docs/plan/steps/45-atp-campaign-correlation.md C11): 520, all under
     // /api/v1.
-    expect(count).toBe(520);
+    // Step ATP-7 G11 (docs/plan/steps/46-atp-bec-impersonation-ato.md): + 10 protected brand and
+    // trusted relationship routes = 530.
+    expect(count).toBe(530);
   });
 
   it('gives every /api/v1 operation a tag', () => {
@@ -595,6 +597,17 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
       'GET /api/v1/bec/suppressions/{id}',
       'DELETE /api/v1/bec/suppressions/{id}',
       'DELETE /api/v1/bec/history',
+      // Step ATP-7 G11.
+      'GET /api/v1/bec/protected-brands',
+      'POST /api/v1/bec/protected-brands',
+      'GET /api/v1/bec/protected-brands/{id}',
+      'PATCH /api/v1/bec/protected-brands/{id}',
+      'DELETE /api/v1/bec/protected-brands/{id}',
+      'GET /api/v1/bec/trusted-relationships',
+      'POST /api/v1/bec/trusted-relationships',
+      'GET /api/v1/bec/trusted-relationships/{id}',
+      'PATCH /api/v1/bec/trusted-relationships/{id}',
+      'DELETE /api/v1/bec/trusted-relationships/{id}',
     ];
     const becOps = operations(doc).filter((op) => op.tags.includes('bec'));
     expect(becOps.map((op) => op.key).sort()).toEqual([...expected].sort());
@@ -632,6 +645,24 @@ describe('OpenAPI document (e2e, dependencies stubbed)', () => {
     expect(JSON.stringify(op('/api/v1/scan-settings', 'get').responses)).toContain(
       'freemailExtraDomains',
     );
+    // Step ATP-7 G11: errors of the brand and relationship writes; Email Details and settings.
+    const brand = JSON.stringify(op('/api/v1/bec/protected-brands', 'post').responses);
+    for (const code of ['protected_brand_exists', 'bec_limit_reached', 'brand_domain_freemail']) {
+      expect(brand).toContain(code);
+    }
+    const rel = JSON.stringify(op('/api/v1/bec/trusted-relationships', 'post').responses);
+    for (const code of [
+      'trusted_relationship_exists',
+      'bec_limit_reached',
+      'trusted_domain_freemail',
+      'recipient_not_tenant',
+    ]) {
+      expect(rel).toContain(code);
+    }
+    for (const key of ['accountRisk', 'policyKey', 'relationship', 'domainAge']) {
+      expect(scans).toContain(key);
+    }
+    expect(JSON.stringify(op('/api/v1/scan-settings', 'get').responses)).toContain('outbound');
   });
 
   it('documents the step 5.1 risk scoring endpoints (R15) with their errors and disclaimers', () => {

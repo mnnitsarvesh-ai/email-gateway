@@ -8,6 +8,8 @@ import {
   BEC_MAX_RULES,
   becAiAssessmentViewSchema,
   becAiShadowAssessmentViewSchema,
+  becAccountRiskSchema,
+  BEC_BRAND_SOURCES,
   becFeedbackRefSchema,
   becInputsSchema,
   becRuleEntrySchema,
@@ -282,6 +284,13 @@ export const UrlScanViewSchema = z.object({
         targetKind: z.enum(['brand', 'tenant', 'extra']).nullable(),
         targetDomain: z.string().nullable(),
         score: z.number(),
+        brand: z
+          .object({ source: z.enum(BEC_BRAND_SOURCES), id: z.string() })
+          .nullable()
+          .optional()
+          .describe(
+            'Step ATP-7 G1: the platform brand id or tenant brand public id of a brand target',
+          ),
       }),
     )
     .describe('Lookalike findings (≤ 5); L4 mixed script and L6 IDN without a target'),
@@ -430,6 +439,17 @@ export const BecRuleViewSchema = z.object({
     ),
 });
 
+/** Brands referenced by one round's BEC evidence (≤ 32). */
+export const BEC_MAX_VIEW_BRANDS = 32;
+
+export const BecBrandViewSchema = z.object({
+  source: z.enum(BEC_BRAND_SOURCES),
+  id: z.string().describe('Platform brand id or the tenant brand public id'),
+  name: z.string().nullable().describe('Brand name (tenant) or label (platform); null if unknown'),
+  policyKey: z.string().nullable().describe('The key of the brand in `brand.targets`'),
+});
+export type BecBrandView = z.output<typeof BecBrandViewSchema>;
+
 /** The `bec` section of the `bec` engine entry (step 4.4 B15). */
 export const BecScanViewSchema = z.object({
   rulesVersion: z.string(),
@@ -454,6 +474,20 @@ export const BecScanViewSchema = z.object({
     .max(BEC_MAX_AI_SHADOW_ASSESSMENTS)
     .describe('Shadow assessments (never change the verdict)'),
   feedback: z.array(becFeedbackRefSchema).max(BEC_MAX_FEEDBACK_REFS).describe('Newest first'),
+  brands: z
+    .array(BecBrandViewSchema)
+    .max(BEC_MAX_VIEW_BRANDS)
+    .describe(
+      'Step ATP-7 G1: the brands the rule evidence references (`evidence.brand`), with the ' +
+        'organization’s brand name (tenant brands, resolved in the caller’s organization only) ' +
+        'or the platform brand label; `name` is null for a brand deleted since the scan',
+    ),
+  accountRisk: becAccountRiskSchema
+    .nullable()
+    .describe(
+      'Step ATP-7 G7: the ATO account-risk snapshot of the envelope sender (outbound/internal ' +
+        'mail of organizations with ATO enabled); null otherwise',
+    ),
 });
 export type BecScanView = z.output<typeof BecScanViewSchema>;
 

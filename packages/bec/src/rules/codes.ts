@@ -1,13 +1,15 @@
 /**
- * Verdict map `bec-map/2` (docs/plan/steps/12-phishing-bec.md B6; step ATP-4 A3 appended the
- * sender threat-intelligence codes; rules and weights are those of `bec-map/1`): rule ids, reason
+ * Verdict map `bec-map/3` (docs/plan/steps/12-phishing-bec.md B6; step ATP-4 A3 appended the
+ * sender threat-intelligence codes (`bec-map/2`); step ATP-7 G9 appended the rules N1, M1, Y1, T3,
+ * T4, O1, O2, O3 after S1 and the engine code `bec.sender.domain_age_unavailable` (`bec-map/3`);
+ * the rules and weights of `bec-map/1` are unchanged): rule ids, reason
  * codes, categories, severities and weights, the structural evidence classes, the engine codes, and
  * the shared lists (BEC_MAPPER_CODES, BEC_RULE_IDS, BEC_SUPPRESSIBLE_CODES, AI_INDICATORS,
  * AI_FEATURE_NAMES) that `@email-gateway/security-contracts` holds identically (a WP3 contract
  * test asserts equality; this package deliberately does not depend on security-contracts).
  */
 
-export const BEC_RULES_VERSION = 'bec-map/2';
+export const BEC_RULES_VERSION = 'bec-map/3';
 
 export const BEC_RULE_CATEGORIES = [
   'identity',
@@ -103,6 +105,16 @@ export const BEC_RULES = [
   rule('T1', 'bec.trusted_sender', 'engine', 'info', 0),
   rule('T2', 'bec.trusted_sender_unauthenticated', 'engine', 'medium', 15),
   rule('S1', 'bec.feedback_suppressed', 'engine', 'info', 0),
+  // bec-map/3 (step ATP-7): sender-domain age, name-scope history, forged reply, relationships,
+  // and the outbound/internal rules of the `evaluate` mode (G6).
+  rule('N1', 'bec.sender.new_domain', 'identity', 'medium', 15),
+  rule('M1', 'bec.history.sender_domain_changed', 'history', 'medium', 20),
+  rule('Y1', 'bec.history.forged_reply_subject', 'history', 'medium', 15),
+  rule('T3', 'bec.trusted_relationship', 'engine', 'info', 0),
+  rule('T4', 'bec.trusted_relationship_unauthenticated', 'engine', 'medium', 15),
+  rule('O1', 'bec.outbound.account_at_risk', 'identity', 'high', 40),
+  rule('O2', 'bec.outbound.compromised_financial_request', 'intent', 'critical', 45),
+  rule('O3', 'bec.outbound.phishing_link', 'link', 'high', 40),
 ] as const satisfies readonly BecRuleDefinition[];
 
 export type BecRuleId = (typeof BEC_RULES)[number]['id'];
@@ -152,6 +164,12 @@ export const BEC_SENDER_TI_CODES = [
 ] as const;
 export type BecSenderTiCode = (typeof BEC_SENDER_TI_CODES)[number];
 
+/**
+ * Sender-domain age (step ATP-7 G3): the RDAP lookup failed or timed out. Engine-level and
+ * informational: never E1, never a change of the verdict.
+ */
+export const BEC_DOMAIN_AGE_UNAVAILABLE_CODE = 'bec.sender.domain_age_unavailable';
+
 /** Every code the bec engine can emit (BEC_REASON_CODES in security-contracts). */
 export const BEC_MAPPER_CODES: readonly string[] = [
   ...BEC_RULES.map((r) => r.code),
@@ -159,6 +177,7 @@ export const BEC_MAPPER_CODES: readonly string[] = [
   BEC_CLEAN_CODE,
   ...BEC_AI_CODES,
   ...BEC_SENDER_TI_CODES,
+  BEC_DOMAIN_AGE_UNAVAILABLE_CODE,
 ];
 
 /** B11: rules a tenant may suppress through false-positive feedback. */
@@ -182,6 +201,9 @@ export const BEC_SUPPRESSIBLE_RULE_IDS = [
   'H3',
   'H4',
   'H5',
+  'N1',
+  'M1',
+  'Y1',
 ] as const satisfies readonly BecRuleId[];
 export const BEC_SUPPRESSIBLE_CODES: readonly string[] = BEC_SUPPRESSIBLE_RULE_IDS.map(
   (id) => BEC_RULE_BY_ID.get(id)!.code,
@@ -216,6 +238,10 @@ export const BEC_TRUST_NEUTRALIZED_RULE_IDS: ReadonlySet<BecRuleId> = new Set<Be
   'V4',
   'V1',
   'V3',
+  // bec-map/3 (step ATP-7 G9).
+  'N1',
+  'M1',
+  'Y1',
 ]);
 
 /** Structural evidence classes (B6) used by the verdict and the AI invariant (B9). */
@@ -290,8 +316,15 @@ export const AI_INDICATORS = [
 ] as const;
 export type AiIndicator = (typeof AI_INDICATORS)[number];
 
-/** Rule ids that are AI features: every B6 rule id except S1 (B9: P1…K4, H1…H5, T1, T2). */
-export const AI_RULE_FEATURE_IDS: readonly BecRuleId[] = BEC_RULE_IDS.filter((id) => id !== 'S1');
+/**
+ * Rule ids that are AI features: the rule ids of `bec-map/1` except S1 (B9: P1…K4, H1…H5, T1,
+ * T2). Rules appended later (bec-map/3: N1 … O3) are not features, so the vector of the trained
+ * local model `bec-lr/1` is unchanged.
+ */
+export const AI_RULE_FEATURE_IDS: readonly BecRuleId[] = BEC_RULE_IDS.slice(
+  0,
+  BEC_RULE_IDS.indexOf('S1'),
+);
 
 export const AI_LEXICON_FEATURE_CATEGORIES = [
   'payment_request',

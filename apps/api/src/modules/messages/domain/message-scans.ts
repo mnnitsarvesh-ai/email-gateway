@@ -3,6 +3,7 @@ import {
   attachmentArchiveResultSchema,
   attachmentStaticResultSchema,
   attachmentYaraResultSchema,
+  becAccountRiskSchema,
   ENGINE_CATALOG,
   fileTypeFamilySchema,
   fileTypeIdSchema,
@@ -33,7 +34,9 @@ import {
   urlReputationAnswerSchema,
   type UrlReasonCode,
 } from '@email-gateway/security-contracts';
+import { brandPolicyKey } from '@email-gateway/policy-dsl';
 import { type RiskScoreView, rowJsonToRiskView } from '@email-gateway/risk-scoring';
+import { loadBrands } from '@email-gateway/url-security';
 import { z } from 'zod';
 import {
   appliedAssessmentsOf,
@@ -50,20 +53,22 @@ import {
   dlpResultViewOf,
   NO_DLP_IDS,
 } from '../../dlp/domain/dlp-result';
-import type {
-  AttachmentSandboxView,
-  AttachmentScanView,
-  BecScanView,
-  SandboxSubmissionView,
-  ScanAttempt,
-  ScanAuthView,
-  ScanEngineResultView,
-  ScanRoundView,
-  QrFindingView,
-  QrScanView,
-  ScanSymbol,
-  UrlRewriteView,
-  UrlScanView,
+import {
+  BEC_MAX_VIEW_BRANDS,
+  type AttachmentSandboxView,
+  type AttachmentScanView,
+  type BecBrandView,
+  type BecScanView,
+  type SandboxSubmissionView,
+  type ScanAttempt,
+  type ScanAuthView,
+  type ScanEngineResultView,
+  type ScanRoundView,
+  type QrFindingView,
+  type QrScanView,
+  type ScanSymbol,
+  type UrlRewriteView,
+  type UrlScanView,
 } from '../dto/message-scans.schemas';
 import { maskAddressesInText } from './sensitive-masking';
 import type {
@@ -619,7 +624,7 @@ export function urlOf(
     ),
     lookalike: entries(
       row.lookalike,
-      ['rule', 'targetKind', 'targetDomain', 'score'],
+      ['rule', 'targetKind', 'targetDomain', 'score', 'brand'],
       urlLookalikeFindingSchema,
       5,
     ),
@@ -760,13 +765,60 @@ export function rewriteOf(scanId: bigint, inputs: UrlInputs): UrlRewriteView | n
 
 /** The BEC rows of a page (step 4.4 B15). */
 export interface BecInputs {
-  results: readonly BecResultRow[];
+  results: readonly (BecResultRow & { accountRisk?: unknown })[];
   feedback: readonly BecFeedbackRefRow[];
   /** Internal → public ids of the profiles etc. referenced by stored evidence. */
   ids: BecIdMaps;
+  /** Step ATP-7 G1: tenant brand public id → name (the caller's organization only). */
+  brandNames?: ReadonlyMap<string, string>;
 }
 
 export const NO_BEC: BecInputs = Object.freeze({ results: [], feedback: [], ids: NO_ID_MAPS });
+
+let platformBrandLabels: ReadonlyMap<string, string> | null = null;
+/** Platform brand id → label (the packaged url-security list, loaded once). */
+function platformBrandLabel(id: string): string | null {
+  platformBrandLabels ??= new Map(loadBrands().map((brand) => [brand.id, brand.label]));
+  return platformBrandLabels.get(id) ?? null;
+}
+
+/** The tenant brand public ids referenced by stored BEC rule evidence (`evidence.brand`). */
+export function becTenantBrandIds(rules: unknown): string[] {
+  const out = new Set<string>();
+  for (const rule of rulesOf(rules)) {
+    for (const item of rule.evidence) {
+      if (item.brand?.source === 'tenant') out.add(item.brand.id);
+    }
+  }
+  return [...out];
+}
+
+/** The brands referenced by a round's rule views, with names (step ATP-7 G1). */
+export function becBrandsOf(
+  rules: readonly BecScanView['rules'][number][],
+  names: ReadonlyMap<string, string>,
+): BecBrandView[] {
+  const out: BecBrandView[] = [];
+  const seen = new Set<string>();
+  for (const rule of rules) {
+    for (const item of rule.evidence) {
+      const brand = item.brand;
+      if (brand === undefined) continue;
+      const key = `${brand.source}:${brand.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        source: brand.source,
+        id: brand.id,
+        name:
+          brand.source === 'tenant' ? (names.get(brand.id) ?? null) : platformBrandLabel(brand.id),
+        policyKey: brandPolicyKey(brand.source, brand.id),
+      });
+      if (out.length >= BEC_MAX_VIEW_BRANDS) return out;
+    }
+  }
+  return out;
+}
 
 /** The feedback references kept per result (BEC_MAX_FEEDBACK_REFS). */
 const MAX_FEEDBACK_REFS = 50;
@@ -783,6 +835,8 @@ export function becOf(
 ): BecScanView | null {
   const row = inputs.results.find((r) => r.scanId === scanId);
   if (!row) return null;
+  const rules = rulesOf(row.rules, inputs.ids);
+  const accountRisk = becAccountRiskSchema.safeParse(row.accountRisk);
   return {
     rulesVersion: row.rulesVersion,
     engineVersion: row.engineVersion,
@@ -794,13 +848,15 @@ export function becOf(
     deterministicScore: row.deterministicScore,
     thresholds: thresholdsOf(final?.evidence ?? null, final ? decimal(final.requiredScore) : null),
     inputs: inputsOf(row.inputs),
-    rules: rulesOf(row.rules, inputs.ids),
+    rules,
     ai: appliedAssessmentsOf(row.ai),
     aiShadow: shadowAssessmentsOf(row.aiShadow),
     feedback: inputs.feedback
       .filter((f) => f.scanId === scanId)
       .slice(0, MAX_FEEDBACK_REFS)
       .map((f) => ({ id: f.publicId, kind: f.kind, createdAt: toSecond(f.createdAt) })),
+    brands: becBrandsOf(rules, inputs.brandNames ?? new Map()),
+    accountRisk: accountRisk.success ? accountRisk.data : null,
   };
 }
 

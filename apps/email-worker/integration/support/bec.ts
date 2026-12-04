@@ -7,6 +7,7 @@ import {
   messageReceivedV1,
   messageScanStageReadyV1,
 } from '@email-gateway/event-contracts';
+import { atoSubjectHash } from '@email-gateway/security-contracts';
 import type { WorkerConfig } from '../../src/config';
 import { createMimeIngestionService } from '../../src/mime-ingestion/mime-ingestion.module';
 import { MimeMetrics } from '../../src/mime-ingestion/mime-metrics';
@@ -138,6 +139,80 @@ export class BecFixtures {
     });
   }
 
+  /** Step ATP-7 G1: a protected brand row as the api writes it (enabled). */
+  async protectedBrand(
+    organizationId: bigint,
+    name: string,
+    domains: string[],
+    aliases: string[] = [],
+  ): Promise<string> {
+    const publicId = uuidv7();
+    await this.prisma.tenantProtectedBrand.create({
+      data: {
+        publicId,
+        organizationId,
+        name,
+        normalizedName: name.toLowerCase(),
+        aliases,
+        domains,
+      },
+    });
+    return publicId;
+  }
+
+  /** Step ATP-7 G2: a trusted relationship row as the api writes it (expiry in 30 days). */
+  async relationship(
+    organizationId: bigint,
+    senderKind: 'address' | 'domain',
+    senderValue: string,
+    recipientAddress: string,
+    expiresAt = new Date(Date.now() + 30 * 86_400_000),
+  ): Promise<string> {
+    const publicId = uuidv7();
+    await this.prisma.becTrustedRelationship.create({
+      data: {
+        publicId,
+        organizationId,
+        senderKind,
+        senderValue,
+        recipientAddress,
+        reason: 'it-bec trusted relationship',
+        expiresAt,
+      },
+    });
+    return publicId;
+  }
+
+  /**
+   * Step ATP-7 G7: ATO enabled for the organization (`ato_detection` feature) and one mailbox
+   * account with the given score and level, as the ato-worker writes it.
+   */
+  async atoAccount(
+    organizationId: bigint,
+    address: string,
+    riskScore: number,
+    riskLevel: 'low' | 'medium' | 'high' | 'critical',
+  ): Promise<void> {
+    await this.prisma.organizationFeature.upsert({
+      where: { organizationId_featureKey: { organizationId, featureKey: 'ato_detection' } },
+      create: { organizationId, featureKey: 'ato_detection', enabled: true, source: 'override' },
+      update: { enabled: true },
+    });
+    const now = new Date();
+    await this.prisma.atoAccount.create({
+      data: {
+        organizationId,
+        kind: 'mailbox',
+        subjectHash: atoSubjectHash('mailbox', address.toLowerCase()),
+        address: address.toLowerCase(),
+        riskScore,
+        riskLevel,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      },
+    });
+  }
+
   /** A suppression row as the api writes it from a false-positive feedback (B11). */
   async suppression(
     organizationId: bigint,
@@ -248,6 +323,10 @@ export class BecFixtures {
         await this.prisma.becExecutiveProfile.deleteMany({ where });
         await this.prisma.becVendorProfile.deleteMany({ where });
         await this.prisma.becFeedback.deleteMany({ where });
+        await this.prisma.tenantProtectedBrand.deleteMany({ where });
+        await this.prisma.becTrustedRelationship.deleteMany({ where });
+        await this.prisma.atoAccount.deleteMany({ where });
+        await this.prisma.organizationFeature.deleteMany({ where });
         for (const id of ids) {
           let cursor = '0';
           do {
@@ -340,7 +419,12 @@ export class BecPipeline {
         (name === 'url'
           ? createUrlEngine({ config, logger: silentLogger, metrics, ...deps })
           : name === 'bec'
-            ? createBecEngine({ config, logger: silentLogger, metrics, ...deps }, options.bec ?? {})
+            ? createBecEngine(
+                { config, logger: silentLogger, metrics, ...deps },
+                // Step ATP-7 G3: no sender-domain age check unless a suite injects one (the suites
+                // never depend on the local RDAP fixture; the N1 cases inject an in-process RDAP).
+                { senderDomainAge: null, ...options.bec },
+              )
             : undefined);
       const { service } = createRoundService({
         config,

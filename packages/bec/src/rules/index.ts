@@ -6,3 +6,5 @@ export * from './suppression';
 export * from './trust';
 export * from './types';
 export * from './outbound-observations';
+export * from './outbound-rules';
+export * from './domain-age';

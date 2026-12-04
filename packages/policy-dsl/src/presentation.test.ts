@@ -149,7 +149,7 @@ describe('field presentation (completeness and label rules)', () => {
     expect(Object.keys(POLICY_FIELD_PRESENTATION)).toEqual([...names]);
     // The catalogue holds 76 fields (the step brief's "75" is a miscount) plus the four ATO
     // fields of step 8.4 D23 plus the nine ATP fields of step ATP-4 A4.
-    expect(names).toHaveLength(89);
+    expect(names).toHaveLength(90);
   });
 
   it('gives every field a unique plain-English label of 1..64 characters, never its code name', () => {
@@ -212,7 +212,7 @@ describe('field presentation (completeness and label rules)', () => {
       [/^risk\./, 'risk'],
       [/^(atp|qr|ti)\./, 'threat_protection'],
       [/^dlp\./, 'dlp'],
-      [/^bec\./, 'bec'],
+      [/^(bec|brand)\./, 'bec'],
       [/^ato\./, 'account_takeover'],
       [/^scan\./, 'scan'],
       [/^time\./, 'time'],
@@ -257,7 +257,9 @@ describe('field presentation (completeness and label rules)', () => {
     for (const name of names) {
       const def = fieldDef(name);
       const { suggestions } = POLICY_FIELD_PRESENTATION[name];
-      const open = def.type === 'codes' && def.values === null;
+      // `brand.targets` (ATP-7 G1): the keys are organization-specific (tenant brands); the portal
+      // offers the organization's brands instead of a static list.
+      const open = def.type === 'codes' && def.values === null && name !== 'brand.targets';
       expect(suggestions !== null, name).toBe(open);
       if (suggestions === null) continue;
       expect(suggestions.length, name).toBeGreaterThan(0);

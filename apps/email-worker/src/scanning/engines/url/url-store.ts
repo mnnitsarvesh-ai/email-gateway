@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@email-gateway/database';
 import { InconsistentReadError } from '@email-gateway/threat-intel';
-import type { IntelFeedQuery } from '@email-gateway/url-security';
+import { tenantBrandEntries } from '@email-gateway/bec';
+import type { Brand, IntelFeedQuery } from '@email-gateway/url-security';
 import type { UrlRead } from './url-metrics';
 
 /**
@@ -101,6 +102,12 @@ export interface UrlStore {
     organizationId: bigint,
   ): Promise<StoredUrlRow[]>;
   activeDomains(organizationId: bigint): Promise<string[]>;
+  /**
+   * Step ATP-7 G1: the organization's enabled protected brands with ≥ 1 domain as url-security
+   * `Brand` entries (`tenant-<public id>`, source `tenant`), organization-first, ≤
+   * BEC_MAX_PROTECTED_BRANDS. Optional for test stores (absent = none).
+   */
+  tenantBrands?(organizationId: bigint): Promise<Brand[]>;
   /** The `local_feed/2` query (U6, TI9), injected into `LocalFeedProvider`. */
   readonly feedQuery: IntelFeedQuery;
 }
@@ -192,6 +199,9 @@ export function echoCheckedFeedQuery(query: IntelFeedQuery): IntelFeedQuery {
 
 export class PrismaUrlStore implements UrlStore {
   private readonly domains: TtlLru<string, string[]>;
+  /** Tenant brands per organization (in-process only, never Redis: D9), same TTL as domains. */
+  private readonly brands: TtlLru<string, Brand[]>;
+  private readonly maxProtectedBrands: number;
   readonly feedQuery: IntelFeedQuery;
 
   constructor(
@@ -201,6 +211,8 @@ export class PrismaUrlStore implements UrlStore {
       intel: IntelFeedQuery;
       domainTtlMs?: number;
       domainCacheSize?: number;
+      /** BEC_MAX_PROTECTED_BRANDS (default 50). */
+      maxProtectedBrands?: number;
       now?: () => Date;
     },
   ) {
@@ -208,6 +220,10 @@ export class PrismaUrlStore implements UrlStore {
     this.domains = new TtlLru(options.domainCacheSize ?? 1_000, options.domainTtlMs ?? 60_000, () =>
       now().getTime(),
     );
+    this.brands = new TtlLru(options.domainCacheSize ?? 1_000, options.domainTtlMs ?? 60_000, () =>
+      now().getTime(),
+    );
+    this.maxProtectedBrands = options.maxProtectedBrands ?? 50;
     this.feedQuery = echoCheckedFeedQuery(options.intel);
   }
 
@@ -369,5 +385,32 @@ export class PrismaUrlStore implements UrlStore {
     const names = rows.map((r) => r.name.toLowerCase());
     this.domains.set(key, names);
     return names;
+  }
+
+  async tenantBrands(organizationId: bigint): Promise<Brand[]> {
+    const key = organizationId.toString();
+    const cached = this.brands.get(key);
+    if (cached) return cached;
+    const rows = await this.prisma.tenantProtectedBrand.findMany({
+      where: { organizationId, enabled: true },
+      orderBy: { id: 'asc' },
+      take: this.maxProtectedBrands,
+      select: { organizationId: true, publicId: true, domains: true, enabled: true },
+    });
+    for (const r of rows) {
+      if (r.organizationId !== organizationId || !r.enabled) {
+        throw new InconsistentUrlReadError('brands', 'organization echo');
+      }
+    }
+    const brands = tenantBrandEntries(
+      rows.map((r) => ({
+        publicId: r.publicId,
+        domains: Array.isArray(r.domains)
+          ? r.domains.filter((d): d is string => typeof d === 'string').slice(0, 20)
+          : [],
+      })),
+    );
+    this.brands.set(key, brands);
+    return brands;
   }
 }

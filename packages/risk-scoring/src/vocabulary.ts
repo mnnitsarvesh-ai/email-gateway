@@ -15,7 +15,17 @@ export const RISK_SIGNAL_MAP_VERSION = 'risk-signals/2';
 /** Every signal-map version a stored result may carry (the result and view schemas accept both). */
 export const RISK_SIGNAL_MAP_VERSIONS = ['risk-signals/1', 'risk-signals/2'] as const;
 export type RiskSignalMapVersion = (typeof RISK_SIGNAL_MAP_VERSIONS)[number];
+/**
+ * The scoring input version. `risk-input/1` for every input without the optional `account`
+ * field (step ATP-7 G7); `risk-input/2` **exactly** when `account` is present, so the canonical
+ * JSON and `inputSha256` of every other input (all inputs stored before ATP-7) are unchanged.
+ */
 export const RISK_INPUT_VERSION = 'risk-input/1';
+/** Step ATP-7 G7: the version of an input carrying the ATO `account` fact. */
+export const RISK_INPUT_VERSION_ACCOUNT = 'risk-input/2';
+/** Every input version a stored result may carry. */
+export const RISK_INPUT_VERSIONS = [RISK_INPUT_VERSION, RISK_INPUT_VERSION_ACCOUNT] as const;
+export type RiskInputVersion = (typeof RISK_INPUT_VERSIONS)[number];
 
 /** Risk levels, least to most severe (Prisma `RiskLevel`). */
 export const RISK_LEVELS = ['none', 'low', 'medium', 'high', 'critical'] as const;

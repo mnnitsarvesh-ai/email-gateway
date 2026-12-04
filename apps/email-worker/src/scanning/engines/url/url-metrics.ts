@@ -31,6 +31,8 @@ export const URL_READS = [
   'attachments',
   'message_urls',
   'domains',
+  // Step ATP-7 G1: the organization's protected brands.
+  'brands',
   'feed',
   'inspection',
   'scan_result',

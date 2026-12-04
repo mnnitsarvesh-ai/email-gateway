@@ -181,6 +181,8 @@ export const syntheticFactsSchema = z.strictObject({
       aiRaised: z.boolean().optional(),
       ruleCodes: z.array(reasonCodeSchema).max(64).optional(),
       trustedCode: z.enum(TRUSTED_CODES).optional(),
+      /** Step ATP-7 G1: brand keys (`platform.<id>`, `tenant.<id>`). */
+      brandTargets: z.array(reasonCodeSchema).max(32).optional(),
     }),
   ),
   becFinal: z.enum(ENGINE_FINAL_STATES).optional(),
@@ -304,6 +306,9 @@ export function buildSyntheticInput(raw: SyntheticFacts): PolicyInput {
         aiRaised: f.bec.aiRaised ?? false,
         ruleCodes: sortStrings(f.bec.ruleCodes ?? []),
         trustedCode: f.bec.trustedCode ?? 'none',
+        ...(f.bec.brandTargets && f.bec.brandTargets.length > 0
+          ? { brandTargets: sortStrings(f.bec.brandTargets) }
+          : {}),
       }
     : null;
   const trusted =

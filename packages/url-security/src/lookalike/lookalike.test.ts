@@ -7,6 +7,7 @@ import { damerauLevenshtein } from './distance';
 import {
   DEFAULT_LOOKALIKE_PARAMS,
   ProtectedSet,
+  brandRefOf,
   detectLookalikes,
   loadBrands,
   lookalikeVersion,
@@ -231,5 +232,61 @@ describe('brands data', () => {
 
   it('versions change with the brand list', () => {
     expect(lookalikeVersion(brands)).not.toBe(lookalikeVersion(brands.slice(1)));
+  });
+
+  it('marks packaged brands as platform without changing the version (ATP-7 G1)', () => {
+    const list = loadBrands();
+    expect(list.every((b) => b.source === 'platform')).toBe(true);
+    const bare = list.map(({ id, label, officialDomains }) => ({ id, label, officialDomains }));
+    expect(lookalikeVersion(list)).toBe(lookalikeVersion(bare));
+  });
+});
+
+describe('brand references of findings (ATP-7 G1)', () => {
+  const tenantBrand: Brand = {
+    id: 'tenant-01890a5d-ac96-774b-bcce-b302099a8057',
+    label: 'contosopay',
+    officialDomains: ['contosopay.example'],
+    source: 'tenant',
+  };
+
+  it('carries the platform brand id on brand findings', () => {
+    const result = check('https://paypa1.com/login');
+    expect(result.findings[0]).toMatchObject({
+      targetKind: 'brand',
+      brand: { source: 'platform', id: 'paypal' },
+    });
+  });
+
+  it('carries the bare tenant brand public id on tenant brand findings', () => {
+    const set = new ProtectedSet({ brands: [...brands, tenantBrand] });
+    const result = check('https://contosopay-login.example/x', set);
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        rule: 'L3',
+        targetKind: 'brand',
+        targetDomain: 'contosopay.example',
+        brand: { source: 'tenant', id: '01890a5d-ac96-774b-bcce-b302099a8057' },
+      }),
+    );
+    expect(brandRefOf(tenantBrand)).toEqual({
+      source: 'tenant',
+      id: '01890a5d-ac96-774b-bcce-b302099a8057',
+    });
+    expect(brandRefOf({ id: 'paypal' })).toEqual({ source: 'platform', id: 'paypal' });
+  });
+
+  it('never adds a brand to tenant or extra findings', () => {
+    const set = new ProtectedSet({
+      brands: [],
+      tenantDomains: ['acmecorp.example'],
+      extraDomains: ['examplepartner.example'],
+    });
+    const findings = [
+      ...check('https://acmec0rp.example/', set).findings,
+      ...check('https://examplepartmer.example/', set).findings,
+    ];
+    expect(findings.length).toBeGreaterThan(0);
+    for (const f of findings) expect(f).not.toHaveProperty('brand');
   });
 });

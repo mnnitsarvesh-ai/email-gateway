@@ -237,7 +237,8 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   sig(
     'trusted_sender_unauthenticated',
     'auth_other',
-    ['bec:bec.trusted_sender_unauthenticated'],
+    // Step ATP-7 G8: an unauthenticated trusted relationship (T4) asserts the same fact.
+    ['bec:bec.trusted_sender_unauthenticated', 'bec:bec.trusted_relationship_unauthenticated'],
     100,
     N,
     IN,
@@ -279,6 +280,16 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   // address or domain) is a `suspicious` TI hit of the BEC engine. Shares the max group of the
   // URL/domain feed hits, so one listed domain seen as sender and as link counts once.
   sig('sender_ti_suspicious', 'reputation_domain', ['bec:bec.sender.ti_suspicious'], 200, N, IN),
+  // Step ATP-7 G8 (additive in risk-signals/2): the From registrable domain is newly registered
+  // (BEC N1, RDAP). Shares the max group of the URL new-domain signal.
+  sig(
+    'sender_new_domain',
+    'reputation_domain',
+    ['bec:bec.sender.new_domain'],
+    150,
+    T,
+    Object.freeze(['inbound'] as const),
+  ),
   // url_threat (max)
   sig(
     'url_known_phishing',
@@ -576,6 +587,27 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   ),
   sig('bec_exec_name', 'bec_impersonation', ['bec:bec.impersonation.executive_name'], 300, N, IN),
   sig('bec_vendor_name', 'bec_impersonation', ['bec:bec.impersonation.vendor_name'], 300, N, IN),
+  // Step ATP-7 G7 (additive in risk-signals/2): the envelope sender's ATO account risk of an
+  // outbound/internal message (input `account`, risk-input/2). One weight per signal, so the two
+  // levels are two signals of the max group. Never trust-reducible.
+  sig(
+    'ato_account_risk_critical',
+    'bec_impersonation',
+    ['account:risk.critical'],
+    500,
+    N,
+    Object.freeze(['outbound', 'internal'] as const),
+    'input',
+  ),
+  sig(
+    'ato_account_risk_high',
+    'bec_impersonation',
+    ['account:risk.high'],
+    300,
+    N,
+    Object.freeze(['outbound', 'internal'] as const),
+    'input',
+  ),
   sig(
     'bec_vendor_unknown_sender',
     'bec_impersonation',
@@ -639,6 +671,16 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
     T,
     IN,
   ),
+  // Step ATP-7 G8 (additive in risk-signals/2): outbound `evaluate` mode O2, an at-risk account
+  // sending financial or credential requests. Outbound/internal only, never trust-reducible.
+  sig(
+    'bec_outbound_compromised_request',
+    'bec_intent',
+    ['bec:bec.outbound.compromised_financial_request'],
+    350,
+    N,
+    Object.freeze(['outbound', 'internal'] as const),
+  ),
   // bec_history (capped_sum 150)
   sig(
     'bec_first_contact_payment',
@@ -658,6 +700,24 @@ export const RISK_SIGNALS: readonly RiskSignalDefinition[] = Object.freeze([
   ),
   sig('bec_new_infrastructure', 'bec_history', ['bec:bec.history.new_infrastructure'], 60, T, IN),
   sig('bec_first_contact', 'bec_history', ['bec:bec.history.first_contact'], 40, T, IN),
+  // Step ATP-7 G8 (additive in risk-signals/2): a known display name from a new domain (M1) and
+  // a reply/forward subject without a thread (Y1). Inbound only.
+  sig(
+    'bec_sender_domain_changed',
+    'bec_history',
+    ['bec:bec.history.sender_domain_changed'],
+    150,
+    T,
+    Object.freeze(['inbound'] as const),
+  ),
+  sig(
+    'bec_forged_reply',
+    'bec_history',
+    ['bec:bec.history.forged_reply_subject'],
+    100,
+    T,
+    Object.freeze(['inbound'] as const),
+  ),
   // dlp (max), from the dlp input
   sig('dlp_action_quarantine', 'dlp', ['dlp:action.quarantine'], 500, N, ALL, 'input'),
   sig('dlp_action_require_approval', 'dlp', ['dlp:action.require_approval'], 400, N, ALL, 'input'),
@@ -869,6 +929,13 @@ export const RISK_INFORMATIONAL_CODES: readonly string[] = Object.freeze([
   'bec:bec.sender.ti_low_confidence',
   'bec:bec.sender.ti_unavailable',
   'bec:bec.sender.ti_tenant_indicator',
+  // Step ATP-7 G8: an authenticated trusted relationship (trust is R7 through the input), the
+  // outbound account (the `account` input carries it) and phishing link (the url engine already
+  // scores the link) rules, and the sender-domain age outage.
+  'bec:bec.trusted_relationship',
+  'bec:bec.outbound.account_at_risk',
+  'bec:bec.outbound.phishing_link',
+  'bec:bec.sender.domain_age_unavailable',
   // dlp: every code (the row is authoritative)
   ...DLP_REASON_CODES.map((c) => `dlp:${c}`),
   // sandbox: every code (the outcome is authoritative)

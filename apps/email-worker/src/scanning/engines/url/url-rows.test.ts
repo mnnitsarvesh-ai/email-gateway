@@ -1,4 +1,5 @@
 import type { FetchResult, LookalikeResult, ReputationLookup } from '@email-gateway/url-security';
+import { lookalikeBrands } from '../bec/bec-store';
 import { describe, expect, it } from 'vitest';
 import {
   answersByItem,
@@ -278,6 +279,33 @@ describe('stored JSON columns (U16, §3)', () => {
       score: 1,
       distance: null,
     });
+  });
+
+  it('lookalike: brand findings carry the platform or tenant brand reference (ATP-7 G1)', () => {
+    const stored = storedLookalike({
+      ...noLookalike,
+      findings: [
+        {
+          rule: 'L3',
+          targetKind: 'brand',
+          targetDomain: 'contosopay.test',
+          score: 0.8,
+          distance: null,
+          brand: { source: 'tenant', id: '01890a5d-ac96-774b-bcce-b302099a8057' },
+        },
+        { rule: 'L2', targetKind: 'tenant', targetDomain: 'acme.test', score: 0.9, distance: 1 },
+      ],
+    })!;
+    expect(stored[0]).toMatchObject({
+      brand: { source: 'tenant', id: '01890a5d-ac96-774b-bcce-b302099a8057' },
+    });
+    expect(stored[1]).not.toHaveProperty('brand');
+    expect(lookalikeBrands(stored)).toEqual([
+      { source: 'tenant', id: '01890a5d-ac96-774b-bcce-b302099a8057' },
+    ]);
+    expect(lookalikeBrands(JSON.stringify(stored))).toHaveLength(1);
+    expect(lookalikeBrands([{ targetKind: 'brand', brand: { source: 'x', id: 'y' } }])).toEqual([]);
+    expect(lookalikeBrands(null)).toEqual([]);
   });
 
   it('reputation: listed first, then errors, then clear, at most 12, with the internal cache flag', () => {

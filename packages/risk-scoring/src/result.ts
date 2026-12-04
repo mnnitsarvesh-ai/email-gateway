@@ -18,7 +18,7 @@ import { RISK_HARD_BLOCK_IDS } from './hard-blocks';
 import { ENGINE_INPUT_STATUSES, SANDBOX_INPUT_OUTCOMES } from './input';
 import { RISK_SIGNAL_GROUPS, RISK_SIGNAL_IDS } from './signals';
 import {
-  RISK_INPUT_VERSION,
+  RISK_INPUT_VERSIONS,
   RISK_SCORER_VERSION,
   RISK_SIGNAL_MAP_VERSIONS,
   riskActionSchema,
@@ -210,7 +210,8 @@ export const riskResultSchema = z.strictObject({
     scorer: z.literal(RISK_SCORER_VERSION),
     /** `risk-signals/2` for new scorings; stored `risk-signals/1` rows stay readable. */
     signalMap: z.enum(RISK_SIGNAL_MAP_VERSIONS),
-    input: z.literal(RISK_INPUT_VERSION),
+    /** `risk-input/2` exactly when the input carried the ATP-7 `account` fact. */
+    input: z.enum(RISK_INPUT_VERSIONS),
     profile: z.strictObject({
       source: z.enum(['platform', 'tenant']),
       id: z.string().min(1).max(96),

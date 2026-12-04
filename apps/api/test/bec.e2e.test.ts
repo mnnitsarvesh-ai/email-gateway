@@ -14,6 +14,16 @@
 // @covers post /api/v1/bec/trusted-senders
 // @covers post /api/v1/bec/vendors
 // @covers post /api/v1/messages/:messageId/scans/:scanId/bec-feedback
+// @covers get /api/v1/bec/protected-brands
+// @covers get /api/v1/bec/protected-brands/:id
+// @covers post /api/v1/bec/protected-brands
+// @covers patch /api/v1/bec/protected-brands/:id
+// @covers delete /api/v1/bec/protected-brands/:id
+// @covers get /api/v1/bec/trusted-relationships
+// @covers get /api/v1/bec/trusted-relationships/:id
+// @covers post /api/v1/bec/trusted-relationships
+// @covers patch /api/v1/bec/trusted-relationships/:id
+// @covers delete /api/v1/bec/trusted-relationships/:id
 // ---- end of route coverage ----
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
@@ -41,6 +51,7 @@ import type { PrincipalSnapshot } from '../src/modules/auth/services/principal-c
 import { PrincipalLoaderService } from '../src/modules/auth/services/principal-loader.service';
 import { SessionService } from '../src/modules/auth/services/session.service';
 import { type AuthMethod, TokenService } from '../src/modules/auth/services/token.service';
+import { BecBrandsRepository } from '../src/modules/bec/repositories/bec-brands.repository';
 import { BecFeedbackRepository } from '../src/modules/bec/repositories/bec-feedback.repository';
 import { BecProfilesRepository } from '../src/modules/bec/repositories/bec-profiles.repository';
 import { ScanSettingsRepository } from '../src/modules/scans/repositories/scan-settings.repository';
@@ -171,6 +182,37 @@ describe('step 4.4 BEC routes (e2e, dependencies stubbed)', () => {
     ),
     purgeHistoryBatch: vi.fn(() => Promise.resolve(3)),
   };
+  const BRAND_ID = '0190f0f0-0000-7000-8000-0000000000c1';
+  const brandRow = {
+    id: 21n,
+    publicId: BRAND_ID,
+    organizationId: 1n,
+    name: 'Acme Pay',
+    normalizedName: 'acme pay',
+    aliases: [],
+    domains: ['acmepay.example'],
+    enabled: true,
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    createdBy: { publicId: ids.user },
+    updatedBy: null,
+  };
+  const brands = {
+    lockOrganization: vi.fn(() => Promise.resolve()),
+    listBrands: vi.fn(() => Promise.resolve([brandRow])),
+    findBrand: vi.fn((_s: unknown, id: string) =>
+      Promise.resolve(id === BRAND_ID ? brandRow : null),
+    ),
+    findBrandByName: vi.fn(() => Promise.resolve(null)),
+    countBrands: vi.fn(() => Promise.resolve(0)),
+    createBrand: vi.fn(() => Promise.resolve(brandRow)),
+    findBrandForUpdate: vi.fn(() => Promise.resolve(null)),
+    listRelationships: vi.fn(() => Promise.resolve([])),
+    findRelationship: vi.fn(() => Promise.resolve(null)),
+    findRelationshipForUpdate: vi.fn(() => Promise.resolve(null)),
+    isActiveTenantDomain: vi.fn(() => Promise.resolve(false)),
+  };
   const settingsRows = {
     list: vi.fn(() => Promise.resolve([] as unknown[])),
     find: vi.fn(() => Promise.resolve(null as unknown)),
@@ -226,6 +268,8 @@ describe('step 4.4 BEC routes (e2e, dependencies stubbed)', () => {
       .useValue(profiles)
       .overrideProvider(BecFeedbackRepository)
       .useValue(feedback)
+      .overrideProvider(BecBrandsRepository)
+      .useValue(brands)
       .overrideProvider(ScanSettingsRepository)
       .useValue(settingsRows)
       // Plan features (step 4.6 X17: the scan-settings views state attachment_sandbox).
@@ -471,5 +515,115 @@ describe('step 4.4 BEC routes (e2e, dependencies stubbed)', () => {
       overrideApplied: true,
       effective: { freemailExtraDomains: ['mail.example'] },
     });
+  });
+  it('step ATP-7 G11: protected brands — bec:read lists/gets (API keys too), bec:manage writes, validation first', async () => {
+    const list = await http().get('/api/v1/bec/protected-brands').set(apiKey).expect(200);
+    expect(list.body).toEqual({
+      data: [
+        expect.objectContaining({
+          id: BRAND_ID,
+          name: 'Acme Pay',
+          policyKey: `tenant.${BRAND_ID.replace(/-/g, '')}`,
+        }),
+      ],
+      nextCursor: null,
+    });
+    await http().get(`/api/v1/bec/protected-brands/${BRAND_ID}`).set(apiKey).expect(200);
+    const missing = await http()
+      .get(`/api/v1/bec/protected-brands/${randomUUID()}`)
+      .set(apiKey)
+      .expect(404);
+    expect(missing.body.code).toBe('bec_protected_brand_not_found');
+    await http().get('/api/v1/bec/protected-brands/12').set(apiKey).expect(400);
+    await http()
+      .post('/api/v1/bec/protected-brands')
+      .set(apiKey)
+      .send({ name: 'Acme Pay' })
+      .expect(403);
+    principalWith([READ]);
+    await http()
+      .post('/api/v1/bec/protected-brands')
+      .set(await bearer())
+      .send({ name: 'Acme Pay' })
+      .expect(403);
+    principalWith([READ, MANAGE]);
+    for (const body of [
+      { name: 'Abc' },
+      { name: 'Acme Pay', domains: ['co.uk'] },
+      { name: 'Acme Pay', x: 1 },
+    ]) {
+      await http()
+        .post('/api/v1/bec/protected-brands')
+        .set(await bearer())
+        .send(body)
+        .expect(400);
+    }
+    const free = await http()
+      .post('/api/v1/bec/protected-brands')
+      .set(await bearer())
+      .send({ name: 'Acme Pay', domains: ['gmail.com'] })
+      .expect(422);
+    expect(free.body).toMatchObject({ code: 'brand_domain_freemail', index: 0 });
+    expect(transactions.run).not.toHaveBeenCalled();
+    await http()
+      .post('/api/v1/bec/protected-brands')
+      .set(await bearer())
+      .send({ name: 'Acme Pay', domains: ['acmepay.example'] })
+      .expect(201);
+    await http()
+      .patch(`/api/v1/bec/protected-brands/${BRAND_ID}`)
+      .set(await bearer())
+      .send({ version: 1, enabled: false })
+      .expect(404);
+    await http()
+      .delete(`/api/v1/bec/protected-brands/${BRAND_ID}`)
+      .set(await bearer())
+      .expect(404);
+  });
+
+  it('step ATP-7 G11: trusted relationships — required expiry, free-mail and tenant recipient checks', async () => {
+    const list = await http().get('/api/v1/bec/trusted-relationships').set(apiKey).expect(200);
+    expect(list.body).toEqual({ data: [], nextCursor: null });
+    const missing = await http()
+      .get(`/api/v1/bec/trusted-relationships/${randomUUID()}`)
+      .set(apiKey)
+      .expect(404);
+    expect(missing.body.code).toBe('bec_trusted_relationship_not_found');
+    const body = {
+      senderKind: 'domain',
+      senderValue: 'partner.example',
+      recipientAddress: 'finance@acme.example',
+      reason: 'Payroll partner',
+      expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    };
+    await http().post('/api/v1/bec/trusted-relationships').set(apiKey).send(body).expect(403);
+    const { expiresAt: _drop, ...noExpiry } = body;
+    await http()
+      .post('/api/v1/bec/trusted-relationships')
+      .set(await bearer())
+      .send(noExpiry)
+      .expect(400);
+    const free = await http()
+      .post('/api/v1/bec/trusted-relationships')
+      .set(await bearer())
+      .send({ ...body, senderValue: 'outlook.com' })
+      .expect(422);
+    expect(free.body.code).toBe('trusted_domain_freemail');
+    expect(transactions.run).not.toHaveBeenCalled();
+    const foreign = await http()
+      .post('/api/v1/bec/trusted-relationships')
+      .set(await bearer())
+      .send(body)
+      .expect(422);
+    expect(foreign.body.code).toBe('recipient_not_tenant');
+    await http()
+      .patch(`/api/v1/bec/trusted-relationships/${randomUUID()}`)
+      .set(await bearer())
+      .send({ version: 1, reason: 'x' })
+      .expect(404);
+    await http()
+      .delete(`/api/v1/bec/trusted-relationships/${randomUUID()}`)
+      .set(await bearer())
+      .expect(404);
   });
 });

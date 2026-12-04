@@ -141,6 +141,8 @@ export {
   atoPolicyFactsSchema,
   atoPolicyFactsOf,
   buildPolicyInput,
+  brandPolicyKey,
+  MAX_BRAND_TARGETS,
   PolicyInputError,
   RISK_FAILURE_STATUSES,
   ENGINE_FINAL_STATES,

@@ -2,6 +2,7 @@ import {
   ATTACHMENT_RULE_VERDICTS,
   AUTH_FAILURE_VERDICTS,
   BEC_AI_MODES,
+  BEC_OUTBOUND_MODES,
   CLICK_SUSPICIOUS_ACTIONS,
   DLP_CATEGORIES,
   DLP_TENANT_DISABLEABLE_DETECTORS,
@@ -51,7 +52,7 @@ export const ScanSettingsPutSchema = z.strictObject({
         'excludedDomains, dkimSignedPolicy, plainText}, click.{suspicious, unknown, ' +
         'allowContinue}, dynamicInspection, suspiciousTlds.{add, remove}; bec: suspiciousScore, maliciousScore, ' +
         'freemailExtraDomains, history.{enabled, retentionDays}, ai.{localModel, llm, ' +
-        'llmDailyCallLimit, raiseConfidence}; dlp: inboundEnabled, thresholds.<category>, ' +
+        'llmDailyCallLimit, raiseConfidence}, outbound.mode; dlp: inboundEnabled, thresholds.<category>, ' +
         'disabledDetectors, defaultPolicy, evidence.{enabled, retentionDays}; sandbox: enabled ' +
         '(true needs the plan feature attachment_sandbox, else 409 feature_not_enabled), ' +
         'fileTypes, maxSampleBytes, browserAnalysis); replaces the ' +
@@ -330,6 +331,7 @@ export const UrlSettingsViewSchema = z.object({
 });
 
 const AiMode = z.enum(BEC_AI_MODES);
+const OutboundMode = z.enum(BEC_OUTBOUND_MODES);
 const IntRange = z.object({ min: z.number().int(), max: z.number().int() });
 
 /** BEC platform settings (`BEC_*`, step 4.4 B13); the modes and limits are tenant caps. */
@@ -364,6 +366,14 @@ export const BecOverrideDoc = z.object({
       raiseConfidence: z.number().optional(),
     })
     .optional(),
+  outbound: z
+    .object({ mode: OutboundMode.optional() })
+    .optional()
+    .describe(
+      'Outbound/internal BEC mode (step ATP-7 G6): `observe` (default; verdict `skipped`, code ' +
+        '`bec.not_inbound`) or `evaluate` (O1–O3 over the outbound observations and the ATO ' +
+        'account-risk snapshot of the envelope sender)',
+    ),
 });
 
 export const BecEffectiveSettingsDoc = z.object({
@@ -379,6 +389,7 @@ export const BecEffectiveSettingsDoc = z.object({
     corroborateConfidence: z.number(),
     maliciousBand: z.number().int(),
   }),
+  outbound: z.object({ mode: OutboundMode }),
 });
 
 export const BecBoundsDoc = z.object({
@@ -392,6 +403,7 @@ export const BecBoundsDoc = z.object({
     llmDailyCallLimit: IntRange,
     raiseConfidence: z.object({ min: z.number(), max: z.number() }),
   }),
+  outbound: z.object({ mode: z.array(OutboundMode) }),
 });
 
 export const BecSettingsViewSchema = z.object({

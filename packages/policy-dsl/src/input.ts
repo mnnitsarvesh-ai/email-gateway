@@ -24,6 +24,8 @@ import {
   MAX_REASON_CODES,
   normalizeContentType,
   REWRITE_SKIP_REASONS,
+  REASON_CODE_MAX_LENGTH,
+  REASON_CODE_PATTERN,
   reasonCodeSchema,
   SCAN_VERDICTS,
   SECURITY_INCIDENT_ACTIVE_STATUSES,
@@ -70,6 +72,21 @@ const isoSchema = z.iso.datetime({ offset: false, precision: 3 });
 /** Bounds of collected code lists (risk unions and codes of two revisions). */
 export const MAX_INPUT_CODES = 64;
 export const MAX_BEC_RULE_CODES = 64;
+/** Brand keys of one input (G1: ≤ 5 evidence entries of D2, L3, R3 and K3 each). */
+export const MAX_BRAND_TARGETS = 32;
+
+/**
+ * The policy key of a brand (step ATP-7 G1): `platform.<id with '-' → '_'>` or
+ * `tenant.<public id without dashes>`, lower case; null when the key does not satisfy
+ * `REASON_CODE_PATTERN` or exceeds `REASON_CODE_MAX_LENGTH` (such brands are omitted).
+ */
+export function brandPolicyKey(source: 'platform' | 'tenant', id: string): string | null {
+  const key =
+    source === 'platform'
+      ? `platform.${id.toLowerCase().replace(/-/g, '_')}`
+      : `tenant.${id.toLowerCase().replace(/-/g, '')}`;
+  return key.length <= REASON_CODE_MAX_LENGTH && REASON_CODE_PATTERN.test(key) ? key : null;
+}
 
 export const addrSchema = z.strictObject({
   address: z.string().min(1).max(320),
@@ -278,6 +295,11 @@ export const policyInputSchema = z.strictObject({
       aiRaised: z.boolean(),
       ruleCodes: codeList(MAX_BEC_RULE_CODES),
       trustedCode: z.enum(TRUSTED_CODES),
+      /**
+       * Step ATP-7 G1: the sorted brand keys of the active rule evidence, **optional** and omitted
+       * when empty, so every stored `inputSha256` stays reproducible (`policy-input/1`).
+       */
+      brandTargets: codeList(MAX_BRAND_TARGETS).min(1).optional(),
     })
     .nullable(),
   becFinal: z.enum(ENGINE_FINAL_STATES),
@@ -448,6 +470,33 @@ const becRulesSchema = z
     }),
   )
   .max(64);
+/** A brand reference of stored rule evidence (read leniently: anything else is ignored). */
+const brandRefSchema = z.looseObject({
+  source: z.enum(['platform', 'tenant']),
+  id: z.string().min(1).max(64),
+});
+
+/**
+ * G1: the brand keys of the unsuppressed rules' evidence entries (`evidence[].brand`), sorted and
+ * unique, at most `MAX_BRAND_TARGETS`; keys failing the code pattern are omitted.
+ */
+function brandTargetsOf(rules: ReadonlyArray<{ suppressed: string | null }>): string[] {
+  const keys = new Set<string>();
+  for (const rule of rules) {
+    if (rule.suppressed !== null) continue;
+    const evidence = (rule as { evidence?: unknown }).evidence;
+    const entries = Array.isArray(evidence) ? evidence : evidence ? [evidence] : [];
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const parsed = brandRefSchema.safeParse((entry as { brand?: unknown }).brand);
+      if (!parsed.success) continue;
+      const key = brandPolicyKey(parsed.data.source, parsed.data.id);
+      if (key !== null) keys.add(key);
+    }
+  }
+  return sortStrings(keys).slice(0, MAX_BRAND_TARGETS);
+}
+
 const dlpCategoriesSchema = z
   .array(
     z.looseObject({
@@ -677,6 +726,7 @@ export function buildPolicyInput(rows: PolicyRoundRows): PolicyInput {
       'bec deterministic verdict',
     );
     const verdict = parseOrFail(z.enum(BEC_VERDICTS), rows.bec.verdict, 'bec verdict');
+    const brandTargets = brandTargetsOf(rules);
     bec = {
       deterministicVerdict,
       verdict,
@@ -684,11 +734,15 @@ export function buildPolicyInput(rows: PolicyRoundRows): PolicyInput {
         verdict !== deterministicVerdict &&
         finalCodes.some((c) => (BEC_AI_CODES as readonly string[]).includes(c)),
       ruleCodes,
-      trustedCode: all.has('bec.trusted_sender')
-        ? 'authenticated'
-        : all.has('bec.trusted_sender_unauthenticated')
-          ? 'unauthenticated'
-          : 'none',
+      // Step ATP-7 G2: relationships T3/T4 as trusted senders T1/T2.
+      trustedCode:
+        all.has('bec.trusted_sender') || all.has('bec.trusted_relationship')
+          ? 'authenticated'
+          : all.has('bec.trusted_sender_unauthenticated') ||
+              all.has('bec.trusted_relationship_unauthenticated')
+            ? 'unauthenticated'
+            : 'none',
+      ...(brandTargets.length > 0 ? { brandTargets } : {}),
     };
   }
 

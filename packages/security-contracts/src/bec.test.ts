@@ -6,6 +6,7 @@ import {
   BEC_INPUT_UNAVAILABLE_CODES,
   BEC_LEXICON_CATEGORIES,
   BEC_MAPPING_VERSION,
+  BEC_MAPPING_VERSIONS,
   BEC_PATTERN_DETECTORS,
   BEC_PLATFORM_DEFAULTS,
   BEC_PLATFORM_ENV_KEYS,
@@ -18,6 +19,7 @@ import {
   BEC_RULES,
   BEC_SUPPRESSIBLE_CODES,
   BEC_VERDICTS,
+  becAccountRiskSchema,
   becAiAssessmentViewSchema,
   becAiShadowAssessmentViewSchema,
   becInputsSchema,
@@ -39,11 +41,13 @@ import {
 const P = BEC_PLATFORM_DEFAULTS;
 
 describe('BEC vocabularies (B6, B9, B10, B11)', () => {
-  it('lists the 50 rule ids of the B6 table in order, each with its code and category', () => {
-    expect(BEC_RULE_IDS).toHaveLength(50);
-    expect(new Set(BEC_RULE_IDS).size).toBe(50);
+  it('lists the 58 rule ids of the B6 table in order, each with its code and category', () => {
+    expect(BEC_RULE_IDS).toHaveLength(58);
+    expect(new Set(BEC_RULE_IDS).size).toBe(58);
     expect(BEC_RULE_IDS.slice(0, 3)).toEqual(['P1', 'P2', 'I1']);
-    expect(BEC_RULE_IDS.slice(-3)).toEqual(['T1', 'T2', 'S1']);
+    expect(BEC_RULE_IDS.slice(47, 50)).toEqual(['T1', 'T2', 'S1']);
+    // bec-map/3 (ATP-7 G9): appended after S1, in this order.
+    expect(BEC_RULE_IDS.slice(50)).toEqual(['N1', 'M1', 'Y1', 'T3', 'T4', 'O1', 'O2', 'O3']);
     expect(Object.keys(BEC_RULES)).toEqual([...BEC_RULE_IDS]);
     expect(Object.isFrozen(BEC_RULES)).toBe(true);
     for (const id of BEC_RULE_IDS) {
@@ -51,7 +55,7 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
       expect(isBecReasonCode(BEC_RULES[id].code), id).toBe(true);
     }
     // The rule table's codes open BEC_REASON_CODES, in the same order.
-    expect(BEC_REASON_CODES.slice(0, 50)).toEqual(BEC_RULE_IDS.map((id) => BEC_RULES[id].code));
+    expect(BEC_REASON_CODES.slice(0, 58)).toEqual(BEC_RULE_IDS.map((id) => BEC_RULES[id].code));
     expect(BEC_RULES.R3).toEqual({ code: 'bec.reply_to.lookalike', category: 'lookalike' });
     expect(BEC_RULES.V4).toEqual({ code: 'bec.vendor.payment_change', category: 'intent' });
     expect(BEC_RULES.T1.category).toBe('engine');
@@ -59,19 +63,25 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
       BEC_RULE_IDS.filter((id) => BEC_RULES[id].category === category);
     expect(byCategory('auth')).toEqual(['A1', 'A2', 'A3', 'A4', 'A5', 'A6']);
     expect(byCategory('lookalike')).toEqual(['R3', 'L1', 'L2', 'L3', 'L4']);
-    expect(byCategory('link')).toEqual(['K1', 'K2', 'K3', 'K4']);
-    expect(byCategory('history')).toEqual(['H1', 'H2', 'H3', 'H4', 'H5']);
+    expect(byCategory('link')).toEqual(['K1', 'K2', 'K3', 'K4', 'O3']);
+    expect(byCategory('history')).toEqual(['H1', 'H2', 'H3', 'H4', 'H5', 'M1', 'Y1']);
+    expect(byCategory('engine')).toEqual(['T1', 'T2', 'S1', 'T3', 'T4']);
+    expect(BEC_RULES.N1).toEqual({ code: 'bec.sender.new_domain', category: 'identity' });
+    expect(BEC_RULES.O2).toEqual({
+      code: 'bec.outbound.compromised_financial_request',
+      category: 'intent',
+    });
     expect(byCategory('ai')).toEqual([]);
   });
 
   it('lists every reason code once, well formed, with the engine, clean and AI codes', () => {
-    expect(BEC_REASON_CODES).toHaveLength(65);
+    expect(BEC_REASON_CODES).toHaveLength(74);
     expect(new Set(BEC_REASON_CODES).size).toBe(BEC_REASON_CODES.length);
     for (const code of BEC_REASON_CODES) {
       expect(REASON_CODE_PATTERN.test(code), code).toBe(true);
       expect(code.length, code).toBeLessThanOrEqual(REASON_CODE_MAX_LENGTH);
     }
-    expect(BEC_REASON_CODES.slice(50)).toEqual([
+    expect(BEC_REASON_CODES.slice(58)).toEqual([
       'bec.not_inbound',
       'bec.input_unavailable.auth',
       'bec.input_unavailable.url',
@@ -87,14 +97,16 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
       'bec.sender.ti_low_confidence',
       'bec.sender.ti_unavailable',
       'bec.sender.ti_tenant_indicator',
+      'bec.sender.domain_age_unavailable',
     ]);
-    expect([...BEC_INPUT_UNAVAILABLE_CODES]).toEqual(BEC_REASON_CODES.slice(51, 55));
-    expect([...BEC_AI_CODES]).toEqual(BEC_REASON_CODES.slice(56, 60));
-    expect([...BEC_SENDER_TI_CODES]).toEqual(BEC_REASON_CODES.slice(60));
+    expect([...BEC_INPUT_UNAVAILABLE_CODES]).toEqual(BEC_REASON_CODES.slice(59, 63));
+    expect([...BEC_AI_CODES]).toEqual(BEC_REASON_CODES.slice(64, 68));
+    expect([...BEC_SENDER_TI_CODES]).toEqual(BEC_REASON_CODES.slice(68, 73));
     expect(Object.values(BEC_SENDER_TI_CODE_OF_GATE)).toEqual(BEC_SENDER_TI_CODES.slice(0, 3));
     expect(isBecReasonCode('url.lookalike_homoglyph')).toBe(false);
     expect([...BEC_VERDICTS]).toEqual(['clean', 'suspicious', 'malicious', 'unknown', 'skipped']);
-    expect(BEC_MAPPING_VERSION).toBe('bec-map/2');
+    expect(BEC_MAPPING_VERSION).toBe('bec-map/3');
+    expect([...BEC_MAPPING_VERSIONS]).toEqual(['bec-map/1', 'bec-map/2', 'bec-map/3']);
   });
 
   it('bounds the sender TI evidence to key kinds, gates and scopes (ATP-4 A3)', () => {
@@ -117,12 +129,16 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
   it('allows suppression of exactly the B11 codes', () => {
     const ids = ['P1', 'P2', 'I2', 'I3', 'D1', 'D3', 'R1', 'R2', 'V3'] as const;
     const more = ['C1', 'C4', 'C5', 'C7', 'C8', 'C10', 'H1', 'H3', 'H4', 'H5'] as const;
-    expect([...BEC_SUPPRESSIBLE_CODES]).toEqual([...ids, ...more].map((id) => BEC_RULES[id].code));
+    const atp7 = ['N1', 'M1', 'Y1'] as const;
+    expect([...BEC_SUPPRESSIBLE_CODES]).toEqual(
+      [...ids, ...more, ...atp7].map((id) => BEC_RULES[id].code),
+    );
     for (const id of BEC_RULE_IDS) {
       const prefix = id.replace(/[0-9]+$/, '');
       if (
         ['A', 'L', 'X', 'K'].includes(prefix) ||
-        ['R3', 'V1', 'V2', 'V4', 'C2', 'C3', 'C6', 'C9', 'T1', 'T2', 'S1'].includes(id)
+        ['R3', 'V1', 'V2', 'V4', 'C2', 'C3', 'C6', 'C9', 'T1', 'T2', 'S1'].includes(id) ||
+        ['T3', 'T4', 'O1', 'O2', 'O3'].includes(id)
       ) {
         expect(isBecSuppressibleCode(BEC_RULES[id].code), id).toBe(false);
       }
@@ -138,9 +154,11 @@ describe('BEC vocabularies (B6, B9, B10, B11)', () => {
     expect(AI_INDICATORS[0]).toBe('executive_impersonation');
     expect(AI_INDICATORS[14]).toBe('transactional');
     expect(new Set(AI_FEATURE_NAMES).size).toBe(AI_FEATURE_NAMES.length);
-    const ruleFeatures = BEC_RULE_IDS.filter((id) => id !== 'S1').map(
-      (id) => `rule_${id.toLowerCase()}`,
-    );
+    // The rules of bec-map/1 only (P1 … T2): rules appended later (bec-map/3) are not features,
+    // so the trained local model keeps its vector.
+    const ruleFeatures = BEC_RULE_IDS.slice(0, 50)
+      .filter((id) => id !== 'S1')
+      .map((id) => `rule_${id.toLowerCase()}`);
     expect(AI_FEATURE_NAMES.slice(0, 49)).toEqual(ruleFeatures);
     expect(AI_FEATURE_NAMES.slice(49, 59)).toEqual(
       BEC_LEXICON_CATEGORIES.map((category) => `lex_${category}`),
@@ -275,6 +293,7 @@ describe('BEC tenant settings (B13)', () => {
             corroborateConfidence: 0.9,
             maliciousBand: 10,
           },
+          outbound: { mode: 'observe' },
         },
       });
     }
@@ -291,6 +310,7 @@ describe('BEC tenant settings (B13)', () => {
         freemailExtraDomains: ['mail.example', 'xn--mxail-5ra.example'],
         history: { enabled: true, retentionDays: 30 },
         ai: { localModel: 'off', llm: 'shadow', llmDailyCallLimit: 10, raiseConfidence: 0.99 },
+        outbound: { mode: 'evaluate' },
       },
       platform,
     );
@@ -310,8 +330,10 @@ describe('BEC tenant settings (B13)', () => {
           corroborateConfidence: 0.9,
           maliciousBand: 10,
         },
+        outbound: { mode: 'evaluate' },
       },
     });
+    expect(resolve({ outbound: {} })).toMatchObject({ ok: true, overridden: false });
     expect(resolve({ history: { retentionDays: 730 } })).toMatchObject({ ok: true });
     expect(resolve({ ai: { llmDailyCallLimit: 1000, raiseConfidence: 0.6 } })).toMatchObject({
       ok: true,
@@ -355,6 +377,8 @@ describe('BEC tenant settings (B13)', () => {
       'ai.corroborateConfidence:unknown_key',
     ]);
     expect(violations({ history: { purge: true } })).toEqual(['history.purge:unknown_key']);
+    expect(violations({ outbound: { mode: 'block' } })).toEqual(['outbound.mode:invalid']);
+    expect(violations({ outbound: { history: true } })).toEqual(['outbound.history:unknown_key']);
     expect(violations({ suspiciousScore: 40.5 })).toEqual(['suspiciousScore:invalid']);
     expect(violations({ freemailExtraDomains: ['Gmail.com'] })).toEqual([
       'freemailExtraDomains.0:invalid',
@@ -383,6 +407,7 @@ describe('BEC tenant settings (B13)', () => {
         llmDailyCallLimit: { min: 1, max: 1000 },
         raiseConfidence: { min: 0.6, max: 0.99 },
       },
+      outbound: { mode: ['observe', 'evaluate'] },
     });
     expect(becSettingsBounds({ ...P, llmMode: 'active' }).ai.llm).toEqual([
       'off',
@@ -391,9 +416,9 @@ describe('BEC tenant settings (B13)', () => {
     ]);
   });
 
-  it('versions the settings with the bec-map/2 mapping version (ATP-4)', () => {
+  it('versions the settings with the bec-map/3 mapping version (ATP-7)', () => {
     const version = settingsVersion(BEC_MAPPING_VERSION, P, null);
-    expect(version).toMatch(/^bec-map\/2;p=[0-9a-f]{12};t=none$/);
+    expect(version).toMatch(/^bec-map\/3;p=[0-9a-f]{12};t=none$/);
     expect(settingsVersion(BEC_MAPPING_VERSION, { ...P }, 3)).toBe(
       version.replace('t=none', 't=3'),
     );
@@ -401,6 +426,25 @@ describe('BEC tenant settings (B13)', () => {
       version,
     );
     expect(version.length).toBeLessThanOrEqual(96);
+  });
+});
+
+describe('BEC account-risk snapshot (ATP-7 G7)', () => {
+  it('accepts exactly the bec-account-risk/1 shape', () => {
+    const ok = {
+      version: 'bec-account-risk/1',
+      accountKnown: true,
+      riskScore: 81,
+      riskLevel: 'critical',
+      incidentActive: true,
+    };
+    expect(becAccountRiskSchema.safeParse(ok).success).toBe(true);
+    expect(becAccountRiskSchema.safeParse({ ...ok, version: 'bec-account-risk/2' }).success).toBe(
+      false,
+    );
+    expect(becAccountRiskSchema.safeParse({ ...ok, riskScore: 101 }).success).toBe(false);
+    expect(becAccountRiskSchema.safeParse({ ...ok, riskLevel: 'none' }).success).toBe(false);
+    expect(becAccountRiskSchema.safeParse({ ...ok, address: 'a@b.example' }).success).toBe(false);
   });
 });
 
@@ -532,6 +576,37 @@ describe('BEC read view sub-schemas (B15)', () => {
     expect(evidence({ domain: 'Gmail.com' })).toBe(false);
     expect(evidence({ urls: [1, 2, 3, 4, 5, 6] })).toBe(false);
     expect(evidence({ urls: [1, 1] })).toBe(false);
+    // ATP-7 evidence additions (strict, optional).
+    expect(evidence({ brand: { source: 'platform', id: 'paypal' } })).toBe(true);
+    expect(evidence({ brand: { source: 'tenant', id: profileId } })).toBe(true);
+    expect(evidence({ brand: { source: 'vendor', id: 'x' } })).toBe(false);
+    expect(evidence({ brand: { source: 'platform', id: '' } })).toBe(false);
+    expect(evidence({ brand: { source: 'platform', id: 'x', name: 'X' } })).toBe(false);
+    expect(evidence({ relationship: { id: profileId, recipients: 2 } })).toBe(true);
+    expect(evidence({ relationship: { id: 'nope', recipients: 2 } })).toBe(false);
+    expect(evidence({ relationship: { id: profileId, recipients: 0 } })).toBe(false);
+    expect(evidence({ domainAge: { status: 'new' } })).toBe(true);
+    expect(evidence({ domainAge: { status: 'established' } })).toBe(false);
+    expect(evidence({ account: { riskLevel: 'high', riskScore: 72 } })).toBe(true);
+    expect(evidence({ account: { riskLevel: 'severe', riskScore: 72 } })).toBe(false);
+    expect(evidence({ account: { riskLevel: 'high', riskScore: 101 } })).toBe(false);
+    expect(evidence({ observations: { categories: ['payment_request', 'gift_card'] } })).toBe(true);
+    expect(evidence({ observations: { categories: ['authority'] } })).toBe(false);
+    expect(evidence({ observations: { categories: ['gift_card', 'gift_card'] } })).toBe(false);
+    expect(
+      becRuleEntrySchema.safeParse({
+        id: 'O2',
+        code: 'bec.outbound.compromised_financial_request',
+        category: 'intent',
+        severity: 'critical',
+        weight: 45,
+        suppressed: null,
+        evidence: {
+          account: { riskLevel: 'medium', riskScore: 40 },
+          observations: { categories: ['bank_change'] },
+        },
+      }).success,
+    ).toBe(true);
     expect(evidence({ profile: { kind: 'executive', id: 'nope', match: 'exact' } })).toBe(false);
     expect(
       evidence({

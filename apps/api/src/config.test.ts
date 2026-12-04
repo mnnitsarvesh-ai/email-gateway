@@ -721,7 +721,22 @@ describe('loadApiConfig: phishing and BEC (step 4.4 B13, B18)', () => {
       BEC_MAX_VENDORS: 2000,
       BEC_MAX_TRUSTED_SENDERS: 1000,
       BEC_SUPPRESSIONS_MAX_PER_TENANT: 200,
+      BEC_MAX_PROTECTED_BRANDS: 50,
+      BEC_MAX_TRUSTED_RELATIONSHIPS: 1000,
     });
+    expect(
+      loadApiConfig({
+        ...valid,
+        BEC_MAX_PROTECTED_BRANDS: '500',
+        BEC_MAX_TRUSTED_RELATIONSHIPS: '10000',
+      }),
+    ).toMatchObject({ BEC_MAX_PROTECTED_BRANDS: 500, BEC_MAX_TRUSTED_RELATIONSHIPS: 10_000 });
+    expect(rejection({ ...valid, BEC_MAX_PROTECTED_BRANDS: '501' })).toContain(
+      'BEC_MAX_PROTECTED_BRANDS',
+    );
+    expect(rejection({ ...valid, BEC_MAX_TRUSTED_RELATIONSHIPS: '0' })).toContain(
+      'BEC_MAX_TRUSTED_RELATIONSHIPS',
+    );
   });
 
   it('reads the BEC_* keys as the email-worker does', () => {

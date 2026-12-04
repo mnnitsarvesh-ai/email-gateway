@@ -410,3 +410,116 @@ export const BecHistoryPurgedSchema = z.object({
   deleted: z.number().int().min(0).describe('bec_contact_history rows deleted'),
 });
 export type BecHistoryPurged = z.output<typeof BecHistoryPurgedSchema>;
+
+// --------------------------------------------------------------------------------------------
+// Protected brands (step ATP-7 G1, ADR-0118)
+// --------------------------------------------------------------------------------------------
+
+const BrandName = Text(2, 128);
+const BrandAliases = z
+  .array(BrandName)
+  .max(10)
+  .describe(
+    'Other names of the brand (≤ 10, 2–128 characters); every name must keep ≥ 1 word after ' +
+      'normalization and a one-word name ≥ 4 characters',
+  );
+const BrandDomains = z
+  .array(RawDomain)
+  .max(20)
+  .describe(
+    'The brand’s official domains (0–20; normalized to ASCII registrable domains; public ' +
+      'suffixes, IP literals and single labels refused with 400, free-mail domains with `422 ' +
+      'brand_domain_freemail`). Mail from these domains never fires the brand display-name rule; ' +
+      'with ≥ 1 domain the brand is also a lookalike target',
+  );
+
+export const BecProtectedBrandCreateSchema = z.strictObject({
+  name: BrandName.describe('Brand name; unique per organization after normalization'),
+  aliases: BrandAliases.default([]),
+  domains: BrandDomains.default([]),
+  enabled: z.boolean().default(true),
+});
+export type BecProtectedBrandCreate = z.output<typeof BecProtectedBrandCreateSchema>;
+
+export const BecProtectedBrandUpdateSchema = z.strictObject({
+  version: Version.describe('The `version` the caller saw (409 version_conflict otherwise)'),
+  name: BrandName.optional(),
+  aliases: BrandAliases.optional(),
+  domains: BrandDomains.optional(),
+  enabled: z.boolean().optional(),
+});
+export type BecProtectedBrandUpdate = z.output<typeof BecProtectedBrandUpdateSchema>;
+
+export const BecProtectedBrandViewSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  normalizedName: z.string().describe('The normalization the uniqueness check uses'),
+  aliases: z.array(z.string()),
+  domains: z.array(z.string()),
+  enabled: z.boolean(),
+  policyKey: z
+    .string()
+    .describe('The key of this brand in the policy field `brand.targets` (`tenant.<id>`)'),
+  updatedByUserId: z.uuid().nullable(),
+  ...Audit,
+});
+export type BecProtectedBrandView = z.output<typeof BecProtectedBrandViewSchema>;
+
+export const BecProtectedBrandPageSchema = z.object({
+  data: z.array(BecProtectedBrandViewSchema).describe('Newest first'),
+  nextCursor: z.string().nullable(),
+});
+export type BecProtectedBrandPage = z.output<typeof BecProtectedBrandPageSchema>;
+
+// --------------------------------------------------------------------------------------------
+// Trusted relationships (step ATP-7 G2, ADR-0118)
+// --------------------------------------------------------------------------------------------
+
+export const BecTrustedRelationshipCreateSchema = z.strictObject({
+  senderKind: BecTrustedSenderKindSchema.describe(
+    '`address` (the exact From address) or `domain` (the From registrable domain)',
+  ),
+  senderValue: RawAddress.describe(
+    'The external address, or its registrable domain (a free-mail domain is refused with ' +
+      '`trusted_domain_freemail`)',
+  ),
+  recipientAddress: RawAddress.describe(
+    'The internal recipient: an address on an active domain of the organization (`422 ' +
+      'recipient_not_tenant` otherwise)',
+  ),
+  reason: Reason.describe('Why the relationship is trusted (audited)'),
+  expiresAt: IsoDate.describe('Required: the relationship ends at this instant (≤ 365 days ahead)'),
+});
+export type BecTrustedRelationshipCreate = z.output<typeof BecTrustedRelationshipCreateSchema>;
+
+export const BecTrustedRelationshipUpdateSchema = z.strictObject({
+  version: Version.describe('The `version` the caller saw (409 version_conflict otherwise)'),
+  reason: Reason.optional(),
+  expiresAt: IsoDate.optional().describe('A new expiry (future, ≤ 365 days ahead)'),
+});
+export type BecTrustedRelationshipUpdate = z.output<typeof BecTrustedRelationshipUpdateSchema>;
+
+export const BecTrustedRelationshipListQuerySchema = PageQuerySchema.extend({
+  senderKind: BecTrustedSenderKindSchema.optional().describe('Only entries of this sender kind'),
+}).strict();
+export type BecTrustedRelationshipListQuery = z.output<
+  typeof BecTrustedRelationshipListQuerySchema
+>;
+
+export const BecTrustedRelationshipViewSchema = z.object({
+  id: z.uuid(),
+  senderKind: BecTrustedSenderKindSchema,
+  senderValue: z.string().describe('Normalized address or ASCII registrable domain'),
+  recipientAddress: z.string().describe('Normalized internal recipient address'),
+  reason: z.string(),
+  expiresAt: IsoDate,
+  expired: z.boolean().describe('True once expiresAt has passed (no longer applied)'),
+  ...Audit,
+});
+export type BecTrustedRelationshipView = z.output<typeof BecTrustedRelationshipViewSchema>;
+
+export const BecTrustedRelationshipPageSchema = z.object({
+  data: z.array(BecTrustedRelationshipViewSchema).describe('Newest first'),
+  nextCursor: z.string().nullable(),
+});
+export type BecTrustedRelationshipPage = z.output<typeof BecTrustedRelationshipPageSchema>;

@@ -763,6 +763,24 @@ const NEW_IN_ATP_5 = [
   'get /api/v1/campaigns/:campaignId/timeline',
 ];
 
+/**
+ * Step ATP-7 G11 (docs/plan/steps/46-atp-bec-impersonation-ato.md): the protected brand and
+ * trusted relationship routes of the BEC module (lists v0 like its sibling lists; exactly the
+ * bec-brands manifest).
+ */
+const NEW_IN_ATP_7 = [
+  'get /api/v1/bec/protected-brands',
+  'get /api/v1/bec/protected-brands/:id',
+  'post /api/v1/bec/protected-brands',
+  'patch /api/v1/bec/protected-brands/:id',
+  'delete /api/v1/bec/protected-brands/:id',
+  'get /api/v1/bec/trusted-relationships',
+  'get /api/v1/bec/trusted-relationships/:id',
+  'post /api/v1/bec/trusted-relationships',
+  'patch /api/v1/bec/trusted-relationships/:id',
+  'delete /api/v1/bec/trusted-relationships/:id',
+];
+
 const NEW_IN_ATP_1 = [
   'get /api/v1/platform/threat-intel/sources',
   'post /api/v1/platform/threat-intel/sources',
@@ -1112,8 +1130,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // step API-3 (C14), plus the 5 onboarding operations of step API-4 (A10, B3, B6, B8), plus
     // the 25 threat-intelligence operations of step ATP-1 (§6.2), plus the report PDF of step
     // AI-7b (§4.2), plus `GET /reports/atp` of step ATP-4 (A8), plus the 5 campaign reads of
-    // step ATP-5 (C11).
-    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(520);
+    // step ATP-5 (C11), plus the 10 protected brand and trusted relationship routes of step
+    // ATP-7 (G11).
+    expect(facts.filter((f) => f.key.includes(' /api/v1/')).length).toBe(530);
     expect(
       facts
         .filter((f) => isInternal(f.key))
@@ -1360,6 +1379,10 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     expect(NEW_IN_ATP_1).toHaveLength(25);
     // NEW_IN_ATP_5 is exactly the step ATP-5 campaigns manifest.
     expect(COVERAGE_BY_AREA.campaigns.map((c) => c.route).sort()).toEqual([...NEW_IN_ATP_5].sort());
+    // NEW_IN_ATP_7 is exactly the step ATP-7 bec-brands manifest.
+    expect(COVERAGE_BY_AREA['bec-brands'].map((c) => c.route).sort()).toEqual(
+      [...NEW_IN_ATP_7].sort(),
+    );
   });
 
   it('has one coverage entry per served route and none for a route that does not exist (§3.8)', () => {
@@ -1472,8 +1495,9 @@ describe('route inventory (step 6.1, e2e, dependencies stubbed)', () => {
     // (mailboxes, detections) and the remediation history of API-2 and the 3 of API-3
     // (clawbacks, clawback targets, reports) and protection by mode of API-4 and the 3 of ATP-1
     // (sources, sync runs, tenant indicators) and the 3 of ATP-5 (campaigns, members,
-    // indicators) are signed v1.
-    expect(counts).toEqual({ v0: 33, v1: 56 });
+    // indicators) are signed v1. Step ATP-7 adds 2 v0 lists to the BEC module (protected brands,
+    // trusted relationships; the module's lists share the unsigned v0 cursor).
+    expect(counts).toEqual({ v0: 35, v1: 56 });
   });
 
   it('every body and query schema of every route is strict at every object node (D1)', () => {

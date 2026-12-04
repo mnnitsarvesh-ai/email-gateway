@@ -159,3 +159,115 @@ describe('bec section of the scans read API (step 4.4 B15)', () => {
     expect(pending.engines[0]!.bec).toBeNull();
   });
 });
+
+describe('step ATP-7 evidence on Email Details (G1, G2, G3, G7)', () => {
+  const TENANT_BRAND = '0190f0f0-0000-7000-8000-0000000000c1';
+  const RELATIONSHIP = '0190f0f0-0000-7000-8000-0000000000c2';
+  const atp7: BecResultRow & { accountRisk: unknown } = {
+    ...result,
+    scanId: 11n,
+    rulesVersion: 'bec-map/3',
+    rules: [
+      {
+        id: 'D2',
+        code: 'bec.display_name.brand_mismatch',
+        category: 'identity',
+        severity: 'high',
+        weight: 30,
+        suppressed: null,
+        evidence: [
+          {
+            header: 'From',
+            displayName: 'Acme Pay Support',
+            domain: 'mailer.example',
+            brand: { source: 'tenant', id: TENANT_BRAND },
+          },
+        ],
+      },
+      {
+        id: 'L3',
+        code: 'bec.lookalike.sender_brand',
+        category: 'lookalike',
+        severity: 'high',
+        weight: 35,
+        suppressed: null,
+        evidence: [
+          {
+            header: 'From',
+            domain: 'rnicrosoft.example',
+            brand: { source: 'platform', id: 'microsoft' },
+            lookalike: {
+              rule: 'L1',
+              targetKind: 'brand',
+              targetDomain: 'microsoft.com',
+              score: 0.9,
+            },
+          },
+        ],
+      },
+      {
+        id: 'T3',
+        code: 'bec.trusted_relationship',
+        category: 'engine',
+        severity: 'info',
+        weight: 0,
+        suppressed: null,
+        evidence: [{ relationship: { id: RELATIONSHIP, recipients: 2 } }],
+      },
+      {
+        id: 'N1',
+        code: 'bec.sender.new_domain',
+        category: 'identity',
+        severity: 'medium',
+        weight: 15,
+        suppressed: 'trust',
+        evidence: [{ domain: 'mailer.example', domainAge: { status: 'new' } }],
+      },
+    ],
+    accountRisk: {
+      version: 'bec-account-risk/1',
+      accountKnown: true,
+      riskScore: 82,
+      riskLevel: 'critical',
+      incidentActive: true,
+    },
+  };
+
+  it('passes brand, relationship and domain-age evidence and resolves brand names', () => {
+    const view = becOf(11n, final, {
+      results: [atp7],
+      feedback: [],
+      ids: NO_BEC.ids,
+      brandNames: new Map([[TENANT_BRAND, 'Acme Pay']]),
+    })!;
+    expect(BecScanViewSchema.parse(view)).toEqual(view);
+    const byId = Object.fromEntries(view.rules.map((r) => [r.id, r.evidence[0]]));
+    expect(byId.D2?.brand).toEqual({ source: 'tenant', id: TENANT_BRAND });
+    expect(byId.T3?.relationship).toEqual({ id: RELATIONSHIP, recipients: 2 });
+    expect(byId.N1?.domainAge).toEqual({ status: 'new' });
+    expect(view.brands).toEqual([
+      {
+        source: 'tenant',
+        id: TENANT_BRAND,
+        name: 'Acme Pay',
+        policyKey: `tenant.${TENANT_BRAND.replace(/-/g, '')}`,
+      },
+      { source: 'platform', id: 'microsoft', name: 'microsoft', policyKey: 'platform.microsoft' },
+    ]);
+    expect(view.accountRisk).toMatchObject({ riskLevel: 'critical', riskScore: 82 });
+  });
+
+  it('an unresolved tenant brand keeps its id only; a malformed snapshot is null', () => {
+    const view = becOf(11n, final, {
+      results: [{ ...atp7, accountRisk: { version: 'x' } }],
+      feedback: [],
+      ids: NO_BEC.ids,
+    })!;
+    expect(view.brands[0]).toMatchObject({ source: 'tenant', id: TENANT_BRAND, name: null });
+    expect(view.accountRisk).toBeNull();
+    expect(becOf(9n, final, { results: [result], feedback: [], ids: NO_BEC.ids })).toMatchObject({
+      brands: [],
+      accountRisk: null,
+    });
+  });
+});
