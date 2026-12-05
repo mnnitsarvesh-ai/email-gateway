@@ -1,0 +1,623 @@
+# Namespace isolation of the single-node target (step K3S-1 D12; DEP-02, DEP-03 partly). k3s
+# enforces NetworkPolicy (kube-router). Policies are additive: the base's own policies stay, these
+# only open what the namespace-wide ingress default-deny closes, plus the in-cluster data-tier
+# destinations the base's AWS subnet egress rules cannot name.
+#
+# Label contract (WP2 adds only pods, no policy): data-tier pods carry
+# `email-gateway.io/datastore: <mysql|redis|redis-dkim|rabbitmq|opensearch>`; scrapers and
+# exporters run in the namespace eg-monitoring, each admitted below by its own pod name to its own
+# destination only (monitoring/network-policies.yaml isolates eg-monitoring itself); the backup
+# pods are named `mysql-backup` and `binlog-shipper` (app.kubernetes.io/name), listed as MySQL
+# clients together with the operator's `mysql-restore` pod. Egress default-deny is NOT part of this step (DEP-03 remainder).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Traefik (kube-system) to the public HTTP workloads only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-traefik-to-public-apps
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [admin-portal, api, api-assistant, click-service]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: traefik }
+      ports:
+        - { port: 3000, protocol: TCP }
+        - { port: 3001, protocol: TCP }
+        - { port: 3080, protocol: TCP }
+---
+# cert-manager HTTP-01 solver pods (created in this namespace for each Certificate) from Traefik.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-traefik-to-acme-solver
+spec:
+  podSelector:
+    matchLabels: { acme.cert-manager.io/http01-solver: 'true' }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: traefik }
+      ports:
+        - { port: 8089, protocol: TCP }
+---
+# Monitoring (namespace eg-monitoring, WP2): one rule per destination, each admitting only the
+# eg-monitoring pod that needs it. Prometheus scrapes the app metrics ports, the RabbitMQ
+# prometheus plugin and the inbound Rspamd controller; the exporters reach their own datastore;
+# blackbox probes the mail edge. OpenSearch (no auth, D2) admits no monitoring pod at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports:
+        # app http/metrics ports
+        - { port: 3000, protocol: TCP }
+        - { port: 3001, protocol: TCP }
+        - { port: 3010, protocol: TCP }
+        - { port: 3020, protocol: TCP }
+        - { port: 3030, protocol: TCP }
+        - { port: 3040, protocol: TCP }
+        - { port: 3050, protocol: TCP }
+        - { port: 3060, protocol: TCP }
+        - { port: 3070, protocol: TCP }
+        - { port: 3075, protocol: TCP }
+        - { port: 3080, protocol: TCP }
+        - { port: 3081, protocol: TCP }
+        - { port: 3085, protocol: TCP }
+        - { port: 3086, protocol: TCP }
+        - { port: 3087, protocol: TCP }
+        - { port: 3088, protocol: TCP }
+        - { port: 3090, protocol: TCP }
+        - { port: 3091, protocol: TCP }
+        - { port: 3092, protocol: TCP }
+        - { port: 3095, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-rabbitmq-metrics
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: rabbitmq }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports:
+        - { port: 15692, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-rspamd-controller
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: rspamd }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports:
+        - { port: 11334, protocol: TCP }
+---
+# mysqld-exporter (primary) and mysqld-exporter-replica: the writer and the replica.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mysqld-exporter
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: mysql }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [mysqld-exporter, mysqld-exporter-replica]
+      ports:
+        - { port: 3306, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-exporter
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: redis }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: redis-exporter }
+      ports:
+        - { port: 6379, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-dkim-exporter
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: redis-dkim }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: redis-dkim-exporter }
+      ports:
+        - { port: 6379, protocol: TCP }
+---
+# blackbox SMTP probes (allow-smtp-public already admits 25/587 from anywhere; explicit here so the
+# probe keeps working if that policy is narrowed).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-blackbox-to-mail-edge
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [postfix, postfix-outbound] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: eg-monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: blackbox-exporter }
+      ports:
+        - { port: 25, protocol: TCP }
+        - { port: 587, protocol: TCP }
+---
+# Portal BFF -> api / api-assistant; api-assistant -> api (loopback tools).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-internal-to-api
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [api, api-assistant] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [admin-portal, api-assistant]
+      ports:
+        - { port: 3000, protocol: TCP }
+---
+# MySQL writer and replica: the workloads holding a DB URL, replication, the Jobs, backup (WP2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mysql-clients
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: mysql }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - api
+                  - api-assistant
+                  - archive-jobs
+                  - archive-worker
+                  - ato-detect
+                  - ato-respond
+                  - campaign-correlator
+                  - click-service
+                  - delivery-worker
+                  - email-worker
+                  - email-worker-attachment
+                  - email-worker-bec
+                  - email-worker-dlp
+                  - email-worker-sandbox
+                  - email-worker-scan
+                  - email-worker-url
+                  - event-relay
+                  - integration-worker
+                  - intel-worker
+                  - mailbox-worker
+                  - notification-worker
+                  - policy-engine
+                  - quarantine-worker
+                  - smtp-adapter
+                  - webhook-delivery
+                  - webhook-fanout
+                  - db-maintenance
+                  - db-migrate
+                  - mysql-grants
+                  - mysql-replica-setup
+                  - mysql-replica
+                  - mysql-backup
+                  - binlog-shipper
+                  # the operator's one-off restore pod (docs/database/backup-restore.md)
+                  - mysql-restore
+      ports:
+        - { port: 3306, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-clients
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: redis }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - api
+                  - api-assistant
+                  - ato-detect
+                  - ato-respond
+                  - campaign-correlator
+                  - click-service
+                  - delivery-worker
+                  - email-worker
+                  - email-worker-attachment
+                  - email-worker-bec
+                  - email-worker-dlp
+                  - email-worker-sandbox
+                  - email-worker-scan
+                  - email-worker-url
+                  - intel-worker
+                  - mailbox-worker
+                  - notification-worker
+                  - policy-engine
+                  - quarantine-worker
+                  - smtp-adapter
+                  - webhook-delivery
+                  - webhook-fanout
+                  - rspamd
+      ports:
+        - { port: 6379, protocol: TCP }
+---
+# redis-dkim: api (dkim-writer), rspamd-outbound (dkim-reader), smtp-adapter (dkim-probe).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-dkim-clients
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: redis-dkim }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [api, rspamd-outbound, smtp-adapter]
+      ports:
+        - { port: 6379, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rabbitmq-clients
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: rabbitmq }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - api
+                  - api-assistant
+                  - archive-worker
+                  - ato-detect
+                  - ato-respond
+                  - campaign-correlator
+                  - delivery-worker
+                  - email-worker
+                  - email-worker-attachment
+                  - email-worker-bec
+                  - email-worker-dlp
+                  - email-worker-sandbox
+                  - email-worker-scan
+                  - email-worker-url
+                  - event-relay
+                  - mailbox-worker
+                  - notification-worker
+                  - policy-engine
+                  - quarantine-worker
+                  - sandbox-controller
+                  - url-browser-worker
+                  - webhook-delivery
+                  - webhook-fanout
+      ports:
+        - { port: 5672, protocol: TCP }
+    # Management API: only the topology/users Job.
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: rabbitmq-init }
+      ports:
+        - { port: 15672, protocol: TCP }
+---
+# OpenSearch (security plugin off, D2): only the archive search clients.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-opensearch-clients
+spec:
+  podSelector:
+    matchLabels: { email-gateway.io/datastore: opensearch }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [api, api-assistant, archive-worker, archive-jobs]
+      ports:
+        - { port: 9200, protocol: TCP }
+---
+# Inbound MX and submission/connector relay: from anywhere (host ports 25, 587, 2525).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-smtp-public
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [postfix, postfix-outbound] }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: 25, protocol: TCP }
+        - { port: 587, protocol: TCP }
+---
+# Reinjection 10026/10027 (DEP-02): the delivery-worker only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-reinjection-from-delivery-worker
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: postfix-outbound }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: delivery-worker }
+      ports:
+        - { port: 10026, protocol: TCP }
+        - { port: 10027, protocol: TCP }
+---
+# smtp-adapter mail listeners: the inbound Postfix (policy, socketmap, LMTP inbound/journal) and
+# postfix-outbound (policy, socketmap, SASL, LMTP outbound/bounces).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postfix-to-smtp-adapter
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: smtp-adapter }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: postfix }
+      ports:
+        - { port: 10040, protocol: TCP }
+        - { port: 10041, protocol: TCP }
+        - { port: 10050, protocol: TCP }
+        - { port: 10053, protocol: TCP }
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: postfix-outbound }
+      ports:
+        - { port: 10040, protocol: TCP }
+        - { port: 10041, protocol: TCP }
+        - { port: 10042, protocol: TCP }
+        - { port: 10051, protocol: TCP }
+        - { port: 10052, protocol: TCP }
+---
+# Inbound Rspamd: milter from the inbound Postfix; /checkv2 and the controller from the scan
+# engine; the controller (training route) from the api.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rspamd-clients
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: rspamd }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: postfix }
+      ports:
+        - { port: 11332, protocol: TCP }
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: email-worker-scan }
+      ports:
+        - { port: 11333, protocol: TCP }
+        - { port: 11334, protocol: TCP }
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [api, api-assistant] }
+      ports:
+        - { port: 11334, protocol: TCP }
+---
+# DKIM signer: postfix-outbound's 10027 listener only (Compose's isolated dkim-signing network).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rspamd-outbound-from-postfix-outbound
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: rspamd-outbound }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: postfix-outbound }
+      ports:
+        - { port: 11332, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-clamav-from-attachment-engine
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: clamav }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: email-worker-attachment }
+      ports:
+        - { port: 3310, protocol: TCP }
+---
+# Optional Rspamd host map of the intel-worker (TI_RSPAMD_MAP_ENABLED).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rspamd-to-intel-worker
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: intel-worker }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: rspamd }
+      ports:
+        - { port: 3088, protocol: TCP }
+---
+# Egress additions for the workloads whose base policies restrict egress to AWS subnets (RDS,
+# ElastiCache, Amazon MQ): the same ports to the in-cluster data-tier pods. Workloads without a
+# base egress policy are not selected (selecting them would isolate their egress).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-to-datastores
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - api-assistant
+          - archive-jobs
+          - archive-worker
+          - ato-detect
+          - ato-respond
+          - click-service
+          - email-worker-bec
+          - email-worker-dlp
+          - email-worker-sandbox
+          - integration-worker
+          - intel-worker
+          - mailbox-worker
+          - webhook-delivery
+          - webhook-fanout
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { email-gateway.io/datastore: mysql } }
+      ports:
+        - { port: 3306, protocol: TCP }
+    - to:
+        - podSelector: { matchLabels: { email-gateway.io/datastore: redis } }
+      ports:
+        - { port: 6379, protocol: TCP }
+    - to:
+        - podSelector: { matchLabels: { email-gateway.io/datastore: rabbitmq } }
+      ports:
+        - { port: 5672, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-to-opensearch
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [api-assistant, archive-jobs, archive-worker]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { email-gateway.io/datastore: opensearch } }
+      ports:
+        - { port: 9200, protocol: TCP }
+---
+# The two isolated workloads keep their fail-closed egress; only their broker path moves in-cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-isolated-egress-to-rabbitmq
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [sandbox-controller, url-browser-worker]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { email-gateway.io/datastore: rabbitmq } }
+      ports:
+        - { port: 5672, protocol: TCP }

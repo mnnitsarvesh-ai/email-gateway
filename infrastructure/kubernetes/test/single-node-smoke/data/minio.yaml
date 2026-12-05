@@ -1,0 +1,108 @@
+# TEST-ONLY S3 stand-in (step K3S-1 §7): production uses the customer's S3. Buckets as
+# infrastructure/minio/init-buckets.sh creates them (archive lock-enabled).
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+spec:
+  selector: { app.kubernetes.io/name: minio }
+  ports:
+    - { name: s3, port: 9000, targetPort: 9000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  labels: { app.kubernetes.io/name: minio }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: minio }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: minio }
+    spec:
+      containers:
+        - name: minio
+          image: chainguard/minio:latest-dev@sha256:3c8e026303ca4444b464f0987d7010d9654016f8b60612b480fdd567de4233c3
+          command: [minio, server, /data]
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-s3-app, key: access-key-id } }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: email-gateway-s3-app, key: secret-access-key } }
+          ports:
+            - { containerPort: 9000 }
+          readinessProbe:
+            httpGet: { path: /minio/health/ready, port: 9000 }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-buckets
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: mc
+          image: chainguard/minio:latest-dev@sha256:3c8e026303ca4444b464f0987d7010d9654016f8b60612b480fdd567de4233c3
+          command:
+            - sh
+            - -c
+            - >-
+              mc alias set s3 http://minio:9000 "$U" "$P" >/dev/null &&
+              mc mb --ignore-existing s3/smoke-mail &&
+              mc mb --ignore-existing --with-lock s3/smoke-archive &&
+              mc ls s3
+          env:
+            - { name: MC_CONFIG_DIR, value: /tmp/mc }
+            - name: U
+              valueFrom: { secretKeyRef: { name: email-gateway-s3-app, key: access-key-id } }
+            - name: P
+              valueFrom: { secretKeyRef: { name: email-gateway-s3-app, key: secret-access-key } }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+# TEST-ONLY destination server: accepts every *.test domain into Maildirs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mail-sink
+spec:
+  selector: { app.kubernetes.io/name: mail-sink }
+  ports:
+    - { name: smtp, port: 25, targetPort: 25 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mail-sink
+  labels: { app.kubernetes.io/name: mail-sink }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mail-sink }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mail-sink }
+    spec:
+      containers:
+        - name: mail-sink
+          image: email-gateway/mail-sink:local
+          imagePullPolicy: Never
+          ports:
+            - { containerPort: 25 }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }

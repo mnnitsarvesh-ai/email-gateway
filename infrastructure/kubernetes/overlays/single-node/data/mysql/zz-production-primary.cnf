@@ -1,0 +1,11 @@
+# Single-node production overrides of the writer (step K3S-1 D2), loaded after gateway.cnf and
+# role.cnf (alphabetical order in /etc/mysql/conf.d). 64 GiB host, about 1,000 mails/day.
+[mysqld]
+innodb_buffer_pool_size = 8G
+max_connections = 400
+binlog_expire_logs_seconds = 604800
+sync_binlog = 1
+innodb_flush_log_at_trx_commit = 1
+innodb_redo_log_capacity = 1G
+# Reports the address the replica and binlog shipper connect to.
+report_host = mysql

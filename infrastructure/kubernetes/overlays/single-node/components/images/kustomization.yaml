@@ -1,0 +1,81 @@
+# Image pins of every single-node phase (step K3S-1 D1, K8S-02). The email-gateway images point at
+# the release registry and tag (placeholders: set both per release, or `kustomize edit set image`
+# in a release copy). Upstream images are pinned to the Compose tags; the install guide
+# recommends pinning digests (`name@sha256:...` via `digest:`). check-overlay.mjs fails on
+# `:latest` or an untagged image in the render.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+  - name: email-gateway/admin-portal
+    newName: registry.replace-per-environment.invalid/email-gateway/admin-portal
+    newTag: replace-with-release-tag
+  - name: email-gateway/api
+    newName: registry.replace-per-environment.invalid/email-gateway/api
+    newTag: replace-with-release-tag
+  - name: email-gateway/archive-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/archive-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/ato-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/ato-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/backup
+    newName: registry.replace-per-environment.invalid/email-gateway/backup
+    newTag: replace-with-release-tag
+  - name: email-gateway/click-service
+    newName: registry.replace-per-environment.invalid/email-gateway/click-service
+    newTag: replace-with-release-tag
+  - name: email-gateway/db-migrate
+    newName: registry.replace-per-environment.invalid/email-gateway/db-migrate
+    newTag: replace-with-release-tag
+  - name: email-gateway/delivery-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/delivery-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/email-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/email-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/event-relay
+    newName: registry.replace-per-environment.invalid/email-gateway/event-relay
+    newTag: replace-with-release-tag
+  - name: email-gateway/integration-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/integration-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/intel-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/intel-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/mailbox-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/mailbox-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/notification-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/notification-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/policy-engine
+    newName: registry.replace-per-environment.invalid/email-gateway/policy-engine
+    newTag: replace-with-release-tag
+  - name: email-gateway/postfix
+    newName: registry.replace-per-environment.invalid/email-gateway/postfix
+    newTag: replace-with-release-tag
+  - name: email-gateway/postfix-outbound
+    newName: registry.replace-per-environment.invalid/email-gateway/postfix-outbound
+    newTag: replace-with-release-tag
+  - name: email-gateway/report-renderer
+    newName: registry.replace-per-environment.invalid/email-gateway/report-renderer
+    newTag: replace-with-release-tag
+  - name: email-gateway/sandbox-controller
+    newName: registry.replace-per-environment.invalid/email-gateway/sandbox-controller
+    newTag: replace-with-release-tag
+  - name: email-gateway/smtp-adapter
+    newName: registry.replace-per-environment.invalid/email-gateway/smtp-adapter
+    newTag: replace-with-release-tag
+  - name: email-gateway/url-browser-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/url-browser-worker
+    newTag: replace-with-release-tag
+  - name: email-gateway/webhook-worker
+    newName: registry.replace-per-environment.invalid/email-gateway/webhook-worker
+    newTag: replace-with-release-tag
+  - { name: mysql, newTag: '8.4' }
+  - { name: redis, newTag: 7.4-alpine }
+  - { name: rabbitmq, newTag: 4.1-management-alpine }
+  - { name: rspamd/rspamd, newTag: '3.12' }
+  - { name: opensearchproject/opensearch, newTag: 2.19.3 }
+  - { name: clamav/clamav-debian, newTag: '1.4' }
+  - { name: node, newTag: 22-bookworm-slim }

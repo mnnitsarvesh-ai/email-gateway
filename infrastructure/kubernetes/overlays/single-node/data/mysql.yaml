@@ -1,0 +1,316 @@
+# MySQL 8.4 writer + GTID replica (step K3S-1 D2; Compose services mysql, mysql-replica and
+# mysql-replica-setup; docs/database/replication.md). Accounts come from the idempotent
+# infrastructure/mysql/init/01-users.sh with the credentials of the Secret email-gateway-mysql
+# (scripts/generate-secrets.mjs), mounted as files (*_FILE; ADR-0121 decision (c)). Config: infrastructure/mysql/conf.d/gateway.cnf + role.cnf +
+# the overlay's zz-production-*.cnf (loaded last). Data on local-path PVCs under the host's
+# /srv/eg-data/k3s-storage.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  labels: { app.kubernetes.io/name: mysql, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: mysql }
+  ports:
+    - { name: mysql, port: 3306, targetPort: mysql }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-replica
+  labels: { app.kubernetes.io/name: mysql-replica, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: mysql-replica }
+  # The replica-setup Job connects while the replica is not yet replicating (not Ready).
+  publishNotReadyAddresses: true
+  ports:
+    - { name: mysql, port: 3306, targetPort: mysql }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  labels:
+    {
+      app.kubernetes.io/name: mysql,
+      app.kubernetes.io/component: database,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mysql }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: mysql,
+          app.kubernetes.io/component: database,
+          app.kubernetes.io/part-of: email-gateway,
+          email-gateway.io/datastore: mysql,
+        }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          env:
+            - { name: MYSQL_ROOT_PASSWORD_FILE, value: /run/secrets/mysql/root-password }
+            - name: MYSQL_DATABASE
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: database } }
+            - name: MYSQL_APP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: app-user } }
+            - { name: MYSQL_APP_PASSWORD_FILE, value: /run/secrets/mysql/app-password }
+            - name: MYSQL_MIGRATOR_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: migrator-user } }
+            - { name: MYSQL_MIGRATOR_PASSWORD_FILE, value: /run/secrets/mysql/migrator-password }
+            - name: MYSQL_READER_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: reader-user } }
+            - { name: MYSQL_READER_PASSWORD_FILE, value: /run/secrets/mysql/reader-password }
+            - name: MYSQL_REPLICATION_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: replication-user } }
+            - {
+                name: MYSQL_REPLICATION_PASSWORD_FILE,
+                value: /run/secrets/mysql/replication-password,
+              }
+            - name: MYSQL_CLICK_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: click-user } }
+            - { name: MYSQL_CLICK_PASSWORD_FILE, value: /run/secrets/mysql/click-password }
+            - name: MYSQL_INTEL_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: intel-user } }
+            - { name: MYSQL_INTEL_PASSWORD_FILE, value: /run/secrets/mysql/intel-password }
+            - name: MYSQL_EXPORTER_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: exporter-user } }
+            - { name: MYSQL_EXPORTER_PASSWORD_FILE, value: /run/secrets/mysql/exporter-password }
+            # Backup account (step K3S-1 D8; 01-users.sh skips it when unset).
+            - name: MYSQL_BACKUP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: backup-user } }
+            - { name: MYSQL_BACKUP_PASSWORD_FILE, value: /run/secrets/mysql/backup-password }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/mysql }
+            - { name: config, mountPath: /etc/mysql/conf.d/gateway.cnf, subPath: gateway.cnf }
+            - { name: config, mountPath: /etc/mysql/conf.d/role.cnf, subPath: primary-role.cnf }
+            - name: config
+              mountPath: /etc/mysql/conf.d/zz-production.cnf
+              subPath: zz-production-primary.cnf
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/01-users.sh
+              subPath: 01-users.sh
+            - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+          readinessProbe:
+            # As the runtime account over TCP: Ready means the init script has finished.
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  MYSQL_PWD="$(cat /run/secrets/mysql/app-password)" mysql -h 127.0.0.1 -u"$MYSQL_APP_USER"
+                  -e 'SELECT 1' "$MYSQL_DATABASE"
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - MYSQL_PWD="$(cat /run/secrets/mysql/root-password)" mysqladmin -uroot ping
+            initialDelaySeconds: 300
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: { cpu: '1', memory: 10Gi }
+            limits: { memory: 11Gi }
+      volumes:
+        - name: config
+          configMap: { name: mysql-config }
+        - name: init
+          configMap: { name: mysql-init, defaultMode: 0555 }
+        # Every password as a file (*_FILE: the image reads MYSQL_ROOT_PASSWORD_FILE, 01-users.sh
+        # the account passwords); read as uid 999 after the entrypoint drops root.
+        - name: mysql-secrets
+          secret: { secretName: email-gateway-mysql, defaultMode: 0444 }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: { storage: 100Gi }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql-replica
+  labels:
+    {
+      app.kubernetes.io/name: mysql-replica,
+      app.kubernetes.io/component: database,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  serviceName: mysql-replica
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mysql-replica }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: mysql-replica,
+          app.kubernetes.io/component: database,
+          app.kubernetes.io/part-of: email-gateway,
+          email-gateway.io/datastore: mysql,
+        }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          # Stock entrypoint, except that the first-start init server runs without
+          # super_read_only and mysqld is restarted in place after CLONE (replica/entrypoint.sh).
+          command: [/bin/bash, /replica/entrypoint.sh]
+          args: [mysqld]
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          env:
+            - { name: MYSQL_ROOT_PASSWORD_FILE, value: /run/secrets/mysql/root-password }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/mysql }
+            - { name: config, mountPath: /etc/mysql/conf.d/gateway.cnf, subPath: gateway.cnf }
+            - { name: config, mountPath: /etc/mysql/conf.d/role.cnf, subPath: replica-role.cnf }
+            - name: config
+              mountPath: /etc/mysql/conf.d/zz-production.cnf
+              subPath: zz-production-replica.cnf
+            - { name: init, mountPath: /replica/entrypoint.sh, subPath: replica-entrypoint.sh }
+            - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+          readinessProbe:
+            # Ready only while both replication threads run (after mysql-replica-setup).
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  s=$(MYSQL_PWD="$(cat /run/secrets/mysql/root-password)" mysql -uroot -e 'SHOW REPLICA STATUS\G')
+                  && echo "$s" | grep -q 'Replica_IO_Running: Yes'
+                  && echo "$s" | grep -q 'Replica_SQL_Running: Yes'
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - MYSQL_PWD="$(cat /run/secrets/mysql/root-password)" mysqladmin -uroot ping
+            initialDelaySeconds: 300
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 500m, memory: 5Gi }
+            limits: { memory: 5632Mi }
+      volumes:
+        - name: config
+          configMap: { name: mysql-config }
+        - name: init
+          configMap: { name: mysql-init, defaultMode: 0555 }
+        # The root password only, as a file (the image reads MYSQL_ROOT_PASSWORD_FILE).
+        - name: mysql-secrets
+          secret:
+            secretName: email-gateway-mysql
+            defaultMode: 0444
+            items: [{ key: root-password, path: root-password }]
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: { storage: 100Gi }
+---
+# One-shot, idempotent (Compose mysql-replica-setup): accounts on the primary (01-users.sh), then
+# CLONE + GTID replication on the replica only when it is not already replicating. Re-applied on
+# every `deploy.sh data`; a completed Job is left alone by `kubectl apply` (deploy.sh recreates it).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mysql-replica-setup
+  labels: { app.kubernetes.io/name: mysql-replica-setup, app.kubernetes.io/part-of: email-gateway }
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        { app.kubernetes.io/name: mysql-replica-setup, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      restartPolicy: OnFailure
+      containers:
+        - name: setup
+          image: mysql:8.4
+          command: [/bin/bash, /setup/setup-replica.sh]
+          env:
+            - { name: MYSQL_HOST, value: mysql }
+            - { name: MYSQL_REPLICA_HOST, value: mysql-replica }
+            - { name: USERS_SCRIPT, value: /setup/01-users.sh }
+            - { name: MYSQL_ROOT_PASSWORD_FILE, value: /run/secrets/mysql/root-password }
+            - name: MYSQL_DATABASE
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: database } }
+            - name: MYSQL_APP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: app-user } }
+            - { name: MYSQL_APP_PASSWORD_FILE, value: /run/secrets/mysql/app-password }
+            - name: MYSQL_MIGRATOR_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: migrator-user } }
+            - { name: MYSQL_MIGRATOR_PASSWORD_FILE, value: /run/secrets/mysql/migrator-password }
+            - name: MYSQL_READER_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: reader-user } }
+            - { name: MYSQL_READER_PASSWORD_FILE, value: /run/secrets/mysql/reader-password }
+            - name: MYSQL_REPLICATION_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: replication-user } }
+            - {
+                name: MYSQL_REPLICATION_PASSWORD_FILE,
+                value: /run/secrets/mysql/replication-password,
+              }
+            - name: MYSQL_CLICK_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: click-user } }
+            - { name: MYSQL_CLICK_PASSWORD_FILE, value: /run/secrets/mysql/click-password }
+            - name: MYSQL_INTEL_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: intel-user } }
+            - { name: MYSQL_INTEL_PASSWORD_FILE, value: /run/secrets/mysql/intel-password }
+            - name: MYSQL_EXPORTER_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: exporter-user } }
+            - { name: MYSQL_EXPORTER_PASSWORD_FILE, value: /run/secrets/mysql/exporter-password }
+            # Backup account (step K3S-1 D8; 01-users.sh skips it when unset).
+            - name: MYSQL_BACKUP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: backup-user } }
+            - { name: MYSQL_BACKUP_PASSWORD_FILE, value: /run/secrets/mysql/backup-password }
+          volumeMounts:
+            - { name: init, mountPath: /setup/setup-replica.sh, subPath: setup-replica.sh }
+            - { name: init, mountPath: /setup/01-users.sh, subPath: 01-users.sh }
+            - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: init
+          configMap: { name: mysql-init, defaultMode: 0555 }
+        - name: mysql-secrets
+          secret: { secretName: email-gateway-mysql, defaultMode: 0444 }

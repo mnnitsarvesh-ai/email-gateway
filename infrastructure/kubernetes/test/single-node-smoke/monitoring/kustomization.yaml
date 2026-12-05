@@ -1,0 +1,17 @@
+# TEST-ONLY smoke overlay of the monitoring phase (step K3S-1 §7): the shipped phase with smaller
+# volumes and requests (the smoke host), images imported from the local Docker (smoke.sh images).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../overlays/single-node/monitoring
+patches:
+  - target: { kind: PersistentVolumeClaim, name: prometheus-data }
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 2Gi
+  - target: { kind: Deployment, name: prometheus }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 50m, memory: 256Mi }

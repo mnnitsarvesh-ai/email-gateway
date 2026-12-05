@@ -2,12 +2,13 @@
 
 ## Environments
 
-| Environment                 | Where                                  | How                                                                                                                   |
-| --------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Local                       | Docker Compose                         | `docker-compose.yml` (see the root README)                                                                            |
-| CI                          | GitHub Actions                         | `.github/workflows/ci.yml`: lint, typecheck, unit/e2e, migrations, then the full Compose stack with integration tests |
-| Staging / Production (SaaS) | AWS EKS (ap-south-1), DR in ap-south-2 | `infrastructure/kubernetes/overlays/saas` + Terraform                                                                 |
-| Dedicated customer          | Customer-specific AWS account or VPC   | `infrastructure/kubernetes/overlays/dedicated` + Terraform variables                                                  |
+| Environment                       | Where                                  | How                                                                                                                   |
+| --------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Local                             | Docker Compose                         | `docker-compose.yml` (see the root README)                                                                            |
+| CI                                | GitHub Actions                         | `.github/workflows/ci.yml`: lint, typecheck, unit/e2e, migrations, then the full Compose stack with integration tests |
+| Staging / Production (SaaS)       | AWS EKS (ap-south-1), DR in ap-south-2 | `infrastructure/kubernetes/overlays/saas` + Terraform                                                                 |
+| Dedicated customer                | Customer-specific AWS account or VPC   | `infrastructure/kubernetes/overlays/dedicated` + Terraform variables                                                  |
+| Single machine (first production) | One Linux host with k3s                | `infrastructure/kubernetes/overlays/single-node`: [single-node-k3s.md](single-node-k3s.md) (ADR-0121)                 |
 
 ## Topology
 

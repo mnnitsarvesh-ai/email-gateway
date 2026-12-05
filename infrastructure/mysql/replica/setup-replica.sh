@@ -15,6 +15,22 @@
 # stdin; they never appear on a command line or in the output. See docs/database/replication.md.
 set -euo pipefail
 
+# The passwords may come from files instead (<VAR>_FILE, the single-node k3s target; Compose keeps
+# the plain variables). A set variable wins; the value stays a shell variable of this script
+# (01-users.sh below reads the same <VAR>_FILE itself).
+file_env() {
+  local var="$1" file_var="${1}_FILE"
+  if [[ -z "${!var:-}" && -n "${!file_var:-}" ]]; then
+    [[ -r "${!file_var}" ]] || {
+      echo "setup-replica.sh: ${file_var} (${!file_var}) is not readable" >&2
+      exit 1
+    }
+    printf -v "$var" '%s' "$(<"${!file_var}")"
+  fi
+}
+file_env MYSQL_ROOT_PASSWORD
+file_env MYSQL_REPLICATION_PASSWORD
+
 : "${MYSQL_ROOT_PASSWORD:?}" "${MYSQL_REPLICATION_USER:?}" "${MYSQL_REPLICATION_PASSWORD:?}"
 : "${MYSQL_HOST:?}"
 PRIMARY_HOST="${MYSQL_HOST}"

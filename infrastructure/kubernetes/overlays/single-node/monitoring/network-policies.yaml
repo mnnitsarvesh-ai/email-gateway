@@ -1,0 +1,48 @@
+# Ingress isolation of the namespace eg-monitoring (step K3S-1 D11/D12). Alertmanager (9093) and
+# Prometheus (9090) have no authentication of their own: without these policies any pod of the
+# cluster could post silences or read the TSDB. Only Prometheus reaches Alertmanager and the
+# exporters; nothing reaches Prometheus over the network (the operator uses `kubectl exec` or
+# `kubectl port-forward`, which do not pass through pod networking). kubelet probes stay allowed
+# (k3s' kube-router admits node-local traffic).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/part-of: email-gateway }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-monitoring
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/part-of: email-gateway }
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - alertmanager
+          - node-exporter
+          - kube-state-metrics
+          - blackbox-exporter
+          - mysqld-exporter
+          - mysqld-exporter-replica
+          - redis-exporter
+          - redis-dkim-exporter
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports:
+        - { port: 9093, protocol: TCP } # alertmanager (alerts and its own metrics)
+        - { port: 9100, protocol: TCP } # node-exporter
+        - { port: 8080, protocol: TCP } # kube-state-metrics
+        - { port: 9115, protocol: TCP } # blackbox-exporter
+        - { port: 9104, protocol: TCP } # mysqld-exporter x2
+        - { port: 9121, protocol: TCP } # redis-exporter x2

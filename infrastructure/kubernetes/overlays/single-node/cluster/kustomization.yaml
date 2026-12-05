@@ -1,0 +1,24 @@
+# Phase `cluster` (step K3S-1 D1, D4): namespaces, the bundled Traefik's configuration, cert-manager
+# (k3s Helm controller) and the Let's Encrypt ClusterIssuer. Applied first by scripts/deploy.sh,
+# which waits for the cert-manager CRDs and webhook before the next phase.
+#   scripts/render.sh cluster | kubectl --kubeconfig <file> apply -f -
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - traefik-config.yaml
+  - cert-manager.yaml
+  - cluster-issuer.yaml
+# site.env is read only for ACME_EMAIL; the generated ConfigMap is local (never applied).
+configMapGenerator:
+  - name: single-node-site
+    envs: [../site.env]
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: 'true'
+replacements:
+  - source: { kind: ConfigMap, name: single-node-site, fieldPath: data.ACME_EMAIL }
+    targets:
+      - select: { kind: ClusterIssuer, name: letsencrypt-http01 }
+        fieldPaths: [spec.acme.email]

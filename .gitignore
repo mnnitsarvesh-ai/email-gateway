@@ -14,6 +14,11 @@ next-env.d.ts
 *.pem
 *.key
 secrets/
+# Single-node k3s generated Secrets and owner inputs (step K3S-1 D6).
+**/generated/secrets.yaml
+infrastructure/kubernetes/overlays/single-node/generated/
+**/owner-inputs.env
+*.age
 
 # Terraform
 **/.terraform/*

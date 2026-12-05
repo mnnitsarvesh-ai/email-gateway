@@ -1,0 +1,251 @@
+# MySQL backups of the single-node k3s target (step K3S-1 D8, ADR-0122; RPO 5 min, RTO 4 h;
+# docs/database/backup-restore.md "Self-hosted single machine (k3s)").
+#   - CronJob mysql-backup: nightly logical full dump from the REPLICA at 02:15 UTC (after
+#     db-maintenance at 01:30), infrastructure/backup/scripts/mysql-full-backup.sh.
+#   - Deployment binlog-shipper: continuous binlog shipping from the PRIMARY,
+#     infrastructure/backup/scripts/binlog-shipper.sh, 10 GiB staging PVC.
+# Both use the backup image, the gateway_backup account of 01-users.sh (Secret email-gateway-mysql
+# backup-user/backup-password), the write-only S3 key (Secret email-gateway-s3-backup: PutObject
+# under the prefix, no Get/List/Delete), BACKUP_* of site.env and the age recipients (public keys;
+# the private key never enters the cluster). Credentials are mounted as files and moved by the
+# scripts into a tmpfs option/config file: never argv, never a child's environment.
+# Metrics go through the node-exporter textfile directory on the host (eg_backup_*, eg_binlog_*).
+# MySQL ingress: the apps phase's NetworkPolicy allow-mysql-clients admits mysql-backup,
+# binlog-shipper and the operator's mysql-restore pod (no policy here: a policy selecting the
+# MySQL pods would isolate them whenever the apps phase is not applied).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  labels: { app.kubernetes.io/name: mysql-backup, app.kubernetes.io/part-of: email-gateway }
+spec:
+  schedule: '15 2 * * *'
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels: { app.kubernetes.io/name: mysql-backup, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      # One retry: a failed run restarts the SQL thread in its trap; the next attempt starts clean.
+      backoffLimit: 1
+      activeDeadlineSeconds: 10800
+      template:
+        metadata:
+          labels: { app.kubernetes.io/name: mysql-backup, app.kubernetes.io/part-of: email-gateway }
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          # The trap needs time to run START REPLICA SQL_THREAD and write the metrics.
+          terminationGracePeriodSeconds: 60
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - # The host textfile directory is shared with node-exporter (reads) and the Postfix
+              # sidecars (root): group 10001 may write, so this non-root pod can.
+              name: textfile-permissions
+              image: email-gateway/backup:latest
+              command: [/bin/sh, -c, 'chgrp 10001 /textfile && chmod 2775 /textfile']
+              securityContext:
+                runAsNonRoot: false
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL], add: [CHOWN, FOWNER] }
+              volumeMounts:
+                - { name: textfile, mountPath: /textfile }
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits: { memory: 32Mi }
+          containers:
+            - name: mysql-backup
+              image: email-gateway/backup:latest
+              command: [/opt/eg-backup/mysql-full-backup.sh]
+              env:
+                - { name: MYSQL_HOST, value: mysql-replica }
+                - name: MYSQL_DATABASE
+                  valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: database } }
+                - name: MYSQL_BACKUP_USER
+                  valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: backup-user } }
+                - { name: MYSQL_BACKUP_PASSWORD_FILE, value: /run/secrets/mysql/backup-password }
+                - { name: S3_BACKUP_ACCESS_KEY_ID_FILE, value: /run/secrets/s3/access-key-id }
+                - {
+                    name: S3_BACKUP_SECRET_ACCESS_KEY_FILE,
+                    value: /run/secrets/s3/secret-access-key,
+                  }
+                - { name: METRICS_TEXTFILE_DIR, value: /textfile }
+                - { name: EG_TMP_DIR, value: /run/eg-backup }
+                - name: BACKUP_S3_BUCKET
+                  valueFrom:
+                    { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_BUCKET } }
+                - name: BACKUP_S3_PREFIX
+                  valueFrom:
+                    { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_PREFIX } }
+                - name: BACKUP_S3_REGION
+                  valueFrom:
+                    { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_REGION } }
+                - name: BACKUP_S3_ENDPOINT
+                  valueFrom:
+                    { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_ENDPOINT } }
+                - name: BACKUP_S3_FORCE_PATH_STYLE
+                  valueFrom:
+                    {
+                      configMapKeyRef:
+                        { name: email-gateway-backup, key: BACKUP_S3_FORCE_PATH_STYLE },
+                    }
+                - name: BACKUP_AGE_RECIPIENTS
+                  valueFrom:
+                    { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_AGE_RECIPIENTS } }
+              volumeMounts:
+                - { name: mysql-secret, mountPath: /run/secrets/mysql, readOnly: true }
+                - { name: s3-secret, mountPath: /run/secrets/s3, readOnly: true }
+                - { name: tmp, mountPath: /run/eg-backup }
+                - { name: textfile, mountPath: /textfile }
+              resources:
+                requests: { cpu: 250m, memory: 256Mi }
+                limits: { memory: 1Gi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+          volumes:
+            - name: mysql-secret
+              secret:
+                secretName: email-gateway-mysql
+                defaultMode: 0440
+                items: [{ key: backup-password, path: backup-password }]
+            - name: s3-secret
+              secret: { secretName: email-gateway-s3-backup, defaultMode: 0440 }
+            # Credential option/config files and the FIFOs of the dump pipeline: memory only.
+            - name: tmp
+              emptyDir: { medium: Memory, sizeLimit: 16Mi }
+            - name: textfile
+              hostPath: { path: /var/lib/eg-node-exporter/textfile, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: binlog-staging
+  labels: { app.kubernetes.io/name: binlog-shipper, app.kubernetes.io/part-of: email-gateway }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: { storage: 10Gi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: binlog-shipper
+  labels: { app.kubernetes.io/name: binlog-shipper, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  # One stream per primary; never two shippers on the staging volume.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: binlog-shipper }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: binlog-shipper, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # Group 10001 may write the shared host textfile directory (see the CronJob).
+        - name: textfile-permissions
+          image: email-gateway/backup:latest
+          command: [/bin/sh, -c, 'chgrp 10001 /textfile && chmod 2775 /textfile']
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [CHOWN, FOWNER] }
+          volumeMounts:
+            - { name: textfile, mountPath: /textfile }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+      containers:
+        - name: binlog-shipper
+          image: email-gateway/backup:latest
+          command: [/opt/eg-backup/binlog-shipper.sh]
+          env:
+            - { name: MYSQL_HOST, value: mysql }
+            - name: MYSQL_BACKUP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: backup-user } }
+            - { name: MYSQL_BACKUP_PASSWORD_FILE, value: /run/secrets/mysql/backup-password }
+            - { name: S3_BACKUP_ACCESS_KEY_ID_FILE, value: /run/secrets/s3/access-key-id }
+            - { name: S3_BACKUP_SECRET_ACCESS_KEY_FILE, value: /run/secrets/s3/secret-access-key }
+            - { name: METRICS_TEXTFILE_DIR, value: /textfile }
+            - { name: EG_TMP_DIR, value: /run/eg-backup }
+            - { name: BINLOG_STAGING_DIR, value: /staging }
+            - { name: BINLOG_ROTATE_SECONDS, value: '300' }
+            - { name: BINLOG_SHIP_INTERVAL_SECONDS, value: '30' }
+            - { name: BINLOG_PRUNE_DAYS, value: '2' }
+            # Unique among the server_ids of the topology (primary 1, replica 2).
+            - { name: BINLOG_CONNECTION_SERVER_ID, value: '4242' }
+            - name: BACKUP_S3_BUCKET
+              valueFrom: { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_BUCKET } }
+            - name: BACKUP_S3_PREFIX
+              valueFrom: { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_PREFIX } }
+            - name: BACKUP_S3_REGION
+              valueFrom: { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_REGION } }
+            - name: BACKUP_S3_ENDPOINT
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_ENDPOINT } }
+            - name: BACKUP_S3_FORCE_PATH_STYLE
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_S3_FORCE_PATH_STYLE } }
+            - name: BACKUP_AGE_RECIPIENTS
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-backup, key: BACKUP_AGE_RECIPIENTS } }
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - test $(( $(date +%s) - $(stat -c %Y /staging/.heartbeat) )) -lt 600
+            initialDelaySeconds: 120
+            periodSeconds: 60
+          volumeMounts:
+            - { name: mysql-secret, mountPath: /run/secrets/mysql, readOnly: true }
+            - { name: s3-secret, mountPath: /run/secrets/s3, readOnly: true }
+            - { name: tmp, mountPath: /run/eg-backup }
+            - { name: textfile, mountPath: /textfile }
+            - { name: staging, mountPath: /staging }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: mysql-secret
+          secret:
+            secretName: email-gateway-mysql
+            defaultMode: 0440
+            items: [{ key: backup-password, path: backup-password }]
+        - name: s3-secret
+          secret: { secretName: email-gateway-s3-backup, defaultMode: 0440 }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
+        - name: textfile
+          hostPath: { path: /var/lib/eg-node-exporter/textfile, type: DirectoryOrCreate }
+        - name: staging
+          persistentVolumeClaim: { claimName: binlog-staging }

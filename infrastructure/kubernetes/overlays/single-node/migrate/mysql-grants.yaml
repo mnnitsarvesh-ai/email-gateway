@@ -1,0 +1,72 @@
+# Re-runs the idempotent 01-users.sh against the writer after db-migrate (Compose mysql-grants).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mysql-grants
+  labels: { app.kubernetes.io/name: mysql-grants, app.kubernetes.io/part-of: email-gateway }
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mysql-grants, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      restartPolicy: OnFailure
+      containers:
+        - name: grants
+          image: mysql:8.4
+          # Waits for the writer (NetworkPolicy ipsets lag a new pod by a few seconds), then runs
+          # the idempotent accounts script.
+          command:
+            - /bin/bash
+            - '-c'
+            - >-
+              for i in $(seq 1 60); do (echo > /dev/tcp/mysql/3306) 2>/dev/null && break; sleep 2; done;
+              exec /bin/bash /setup/01-users.sh
+          env:
+            - { name: MYSQL_HOST, value: mysql }
+            - { name: MYSQL_ROOT_PASSWORD_FILE, value: /run/secrets/mysql/root-password }
+            - name: MYSQL_DATABASE
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: database } }
+            - name: MYSQL_APP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: app-user } }
+            - { name: MYSQL_APP_PASSWORD_FILE, value: /run/secrets/mysql/app-password }
+            - name: MYSQL_MIGRATOR_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: migrator-user } }
+            - { name: MYSQL_MIGRATOR_PASSWORD_FILE, value: /run/secrets/mysql/migrator-password }
+            - name: MYSQL_READER_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: reader-user } }
+            - { name: MYSQL_READER_PASSWORD_FILE, value: /run/secrets/mysql/reader-password }
+            - name: MYSQL_REPLICATION_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: replication-user } }
+            - {
+                name: MYSQL_REPLICATION_PASSWORD_FILE,
+                value: /run/secrets/mysql/replication-password,
+              }
+            - name: MYSQL_CLICK_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: click-user } }
+            - { name: MYSQL_CLICK_PASSWORD_FILE, value: /run/secrets/mysql/click-password }
+            - name: MYSQL_INTEL_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: intel-user } }
+            - { name: MYSQL_INTEL_PASSWORD_FILE, value: /run/secrets/mysql/intel-password }
+            - name: MYSQL_EXPORTER_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: exporter-user } }
+            - { name: MYSQL_EXPORTER_PASSWORD_FILE, value: /run/secrets/mysql/exporter-password }
+            # Backup account (step K3S-1 D8; 01-users.sh skips it when unset).
+            - name: MYSQL_BACKUP_USER
+              valueFrom: { secretKeyRef: { name: email-gateway-mysql, key: backup-user } }
+            - { name: MYSQL_BACKUP_PASSWORD_FILE, value: /run/secrets/mysql/backup-password }
+          volumeMounts:
+            - { name: script, mountPath: /setup/01-users.sh, subPath: 01-users.sh }
+            - { name: mysql-secrets, mountPath: /run/secrets/mysql, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: script
+          configMap: { name: mysql-grants-script, defaultMode: 0555 }
+        - name: mysql-secrets
+          secret: { secretName: email-gateway-mysql, defaultMode: 0444 }

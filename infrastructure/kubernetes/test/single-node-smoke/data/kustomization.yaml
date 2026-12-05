@@ -1,0 +1,58 @@
+# TEST-ONLY smoke overlay of the data phase (step K3S-1 §7): the shipped data phase plus the
+# MinIO S3 stand-in and the mail sink, :local images, smoke-sized MySQL, no OpenSearch (off the
+# mail path), reduced requests.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - ../../../overlays/single-node/data
+  - minio.yaml
+configMapGenerator:
+  - name: mysql-config
+    behavior: merge
+    files:
+      - zz-production-primary.cnf=smoke-primary.cnf
+      - zz-production-replica.cnf=smoke-replica.cnf
+images:
+  - name: registry.replace-per-environment.invalid/email-gateway/postfix
+    newName: email-gateway/postfix
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/postfix-outbound
+    newName: email-gateway/postfix-outbound
+    newTag: local
+patches:
+  - target: { kind: StatefulSet, name: ^postfix.*$ }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  - target: { kind: StatefulSet, name: opensearch }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0
+  - target: { kind: StatefulSet, name: ^(mysql|mysql-replica)$ }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 1536Mi } }
+  - target: { kind: StatefulSet, name: ^(redis|rabbitmq)$ }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 50m, memory: 128Mi }
+  - target: { kind: Deployment, name: ^rspamd.*$ }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 50m, memory: 128Mi }
+  # Small local-path volumes (the smoke host's disk).
+  - target:
+      {
+        kind: StatefulSet,
+        name: ^(mysql|mysql-replica|redis|rabbitmq|opensearch|postfix|postfix-outbound)$,
+      }
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 2Gi

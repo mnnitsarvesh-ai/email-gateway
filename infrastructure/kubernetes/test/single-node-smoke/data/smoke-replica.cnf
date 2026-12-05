@@ -1,0 +1,5 @@
+# TEST-ONLY: smoke-sized replica.
+[mysqld]
+innodb_buffer_pool_size = 128M
+max_connections = 200
+report_host = mysql-replica

@@ -737,7 +737,7 @@ scripts/                Developer tooling
 - [Security baseline](docs/security/README.md)
 - [Authentication, sessions and the platform override](docs/security/authentication.md)
 - [Roles and permissions (RBAC)](docs/security/rbac.md)
-- [Deployment](docs/deployment/README.md)
+- [Deployment](docs/deployment/README.md); first production on one machine: the [single-node k3s guide](docs/deployment/single-node-k3s.md) (step K3S-1, ADRs [0121](docs/architecture/adr/0121-single-node-k3s-topology.md) and [0122](docs/architecture/adr/0122-single-node-backup-pitr-key-custody.md): install, backup and PITR, monitoring and alerting, key custody), [backup and restore](docs/database/backup-restore.md#self-hosted-single-machine-k3s), [runbook](docs/runbooks/single-node.md) (incl. [machine loss](docs/runbooks/single-node.md#machine-loss): `import-key-bundle.sh`, guarded by `check-live-keys.sh` in `deploy.sh data`); offline test of the key-custody scripts: `infrastructure/kubernetes/test/key-bundle/run.sh`
 - [Runbook: local stack](docs/runbooks/local-stack.md)
 - [Runbook: organization deletion](docs/runbooks/organization-deletion.md)
 - [Adding a domain (customer guide: verification, MX, SPF, DKIM, DMARC)](docs/domains/onboarding.md)

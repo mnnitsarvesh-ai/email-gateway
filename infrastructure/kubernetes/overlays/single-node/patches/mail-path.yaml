@@ -1,0 +1,67 @@
+# Mail edge endpoints of the single-node data phase (step K3S-1 D3; Compose delivery-worker and
+# smtp-adapter). GATEWAY_TRACE_SECRET (loop-prevention HMAC, required by both services) is not
+# wired in the base; the overlay mounts it from email-gateway-secrets.
+#
+# delivery-worker: reinjection into postfix-outbound 10026/10027 and the delivery log on the
+# postfix-outbound-log PVC (read-only; both pods on the one node). DELIVERY_REINJECT_HELO and
+# DELIVERY_STATUS_LOG_SOURCE_ID come from site.env through email-gateway-config.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery-worker
+spec:
+  template:
+    spec:
+      containers:
+        - name: delivery-worker
+          env:
+            - { name: DELIVERY_REINJECT_HOST, value: postfix-outbound }
+            - { name: DELIVERY_REINJECT_INBOUND_PORT, value: '10026' }
+            - { name: DELIVERY_REINJECT_OUTBOUND_PORT, value: '10027' }
+            - { name: DELIVERY_REINJECTION_ENABLED, value: 'true' }
+            - { name: DELIVERY_STATUS_LOG_ENABLED, value: 'true' }
+            - { name: DELIVERY_STATUS_LOG_PATH, value: /var/log/postfix-outbound/maillog }
+            - {
+                name: GATEWAY_TRACE_SECRET_FILE,
+                value: /var/run/secrets/gateway/gateway-trace-secret,
+              }
+          volumeMounts:
+            - { name: postfix-outbound-log, mountPath: /var/log/postfix-outbound, readOnly: true }
+      volumes:
+        - name: postfix-outbound-log
+          persistentVolumeClaim: { claimName: postfix-outbound-log, readOnly: true }
+---
+# smtp-adapter: Postfix connects from the pod network; the DKIM selector probe reads redis-dkim as
+# dkim-probe. POSTFIX_*MYHOSTNAME / POSTFIX_BOUNCE_DOMAIN come from site.env.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smtp-adapter
+spec:
+  template:
+    spec:
+      containers:
+        - name: smtp-adapter
+          env:
+            - { name: SMTP_INTERNAL_CLIENT_NETWORKS, value: 10.42.0.0/16 }
+            - {
+                name: REDIS_DKIM_PROBE_URL_FILE,
+                value: /var/run/secrets/gateway/redis-dkim-probe-url,
+              }
+            - {
+                name: GATEWAY_TRACE_SECRET_FILE,
+                value: /var/run/secrets/gateway/gateway-trace-secret,
+              }
+---
+# One OpenSearch node: no index replicas (a replica could never be assigned; indices stay green).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archive-worker
+spec:
+  template:
+    spec:
+      containers:
+        - name: archive-worker
+          env:
+            - { name: ARCHIVE_INDEX_REPLICAS, value: '0' }

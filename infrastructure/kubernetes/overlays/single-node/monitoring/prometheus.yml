@@ -1,0 +1,195 @@
+# In-cluster Prometheus of the single-node k3s target (step K3S-1 D11; docs/deployment/single-node-k3s.md
+# "Monitoring and alerting"). The Compose counterpart is infrastructure/monitoring/prometheus.yml;
+# the rule files are the same (infrastructure/monitoring/rules/*.rules.yml, mounted through the
+# configMapGenerator of this phase) plus single-node.rules.yml.
+#
+# Job names are a contract with the rules: app pods are discovered by pod role and the Deployment
+# name (label app.kubernetes.io/name) is mapped to the Compose job name the rules use:
+#   api-assistant -> api; email-worker-* -> email-worker; quarantine-worker, campaign-correlator ->
+#   policy-engine; webhook-fanout, webhook-delivery -> webhook-worker; archive-jobs ->
+#   archive-worker; ato-detect, ato-respond -> ato-worker; every other app keeps its own name.
+# Data tier: rabbitmq + rabbitmq-detailed, rspamd, mysql + mysql-replica (mysqld-exporter x2),
+# redis + redis-dkim (redis-exporter x2). Host and cluster: node-exporter (with the textfile
+# collector: backup, binlog and Postfix queue metrics), kube-state-metrics, cert-manager, Traefik.
+# Probes: blackbox-https (every Ingress host, discovered) and blackbox-smtp (STARTTLS on postfix:25
+# and postfix-outbound:587).
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  external_labels:
+    cluster: single-node
+
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager.eg-monitoring.svc:9093']
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ['alertmanager.eg-monitoring.svc:9093']
+
+  # ------------------------------------------------------------------ app pods (email-gateway)
+  - job_name: apps
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { names: [email-gateway] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      # The metrics port: `admin` for click-service (the public 3080 has no /metrics) and the
+      # egress proxy, `http` for every other app.
+      - source_labels:
+          [
+            __meta_kubernetes_pod_label_app_kubernetes_io_name,
+            __meta_kubernetes_pod_container_port_name,
+          ]
+        regex: '(click-service|url-egress-proxy);admin|(api|api-assistant|smtp-adapter|email-worker|email-worker-[a-z]+|delivery-worker|policy-engine|quarantine-worker|campaign-correlator|notification-worker|webhook-fanout|webhook-delivery|archive-worker|archive-jobs|ato-detect|ato-respond|integration-worker|mailbox-worker|intel-worker|event-relay|url-browser-worker|report-renderer|sandbox-controller);http'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        target_label: deployment
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        target_label: job
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: api-assistant
+        target_label: job
+        replacement: api
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: email-worker-.+
+        target_label: job
+        replacement: email-worker
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: quarantine-worker|campaign-correlator
+        target_label: job
+        replacement: policy-engine
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: webhook-fanout|webhook-delivery
+        target_label: job
+        replacement: webhook-worker
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: archive-jobs
+        target_label: job
+        replacement: archive-worker
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: ato-detect|ato-respond
+        target_label: job
+        replacement: ato-worker
+      # SandboxExecutingBackendOutsideTest reads the `environment` target label.
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: sandbox-controller
+        target_label: environment
+        replacement: production
+
+  # ------------------------------------------------------------------ data tier
+  - job_name: rabbitmq
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['rabbitmq.email-gateway.svc:15692']
+  - job_name: rabbitmq-detailed
+    metrics_path: /metrics/detailed
+    params:
+      vhost: [email-gateway]
+      family: [queue_coarse_metrics, queue_consumer_count]
+    static_configs:
+      - targets: ['rabbitmq.email-gateway.svc:15692']
+  # Inbound Rspamd controller (read password from the Secret prometheus-scrape, as a file).
+  - job_name: rspamd
+    metrics_path: /metrics
+    http_headers:
+      Password:
+        files: [/etc/prometheus/secrets/rspamd-controller-password]
+    static_configs:
+      - targets: ['rspamd.email-gateway.svc:11334']
+  - job_name: mysql
+    static_configs:
+      - targets: ['mysqld-exporter.eg-monitoring.svc:9104']
+  - job_name: mysql-replica
+    static_configs:
+      - targets: ['mysqld-exporter-replica.eg-monitoring.svc:9104']
+  - job_name: redis
+    static_configs:
+      - targets: ['redis-exporter.eg-monitoring.svc:9121']
+  - job_name: redis-dkim
+    static_configs:
+      - targets: ['redis-dkim-exporter.eg-monitoring.svc:9121']
+
+  # ------------------------------------------------------------------ host and cluster
+  - job_name: node-exporter
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { names: [eg-monitoring] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        regex: node-exporter
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+  - job_name: kube-state-metrics
+    honor_labels: true
+    static_configs:
+      - targets: ['kube-state-metrics.eg-monitoring.svc:8080']
+  - job_name: cert-manager
+    static_configs:
+      - targets: ['cert-manager.cert-manager.svc:9402']
+  - job_name: traefik
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { names: [kube-system] }
+    relabel_configs:
+      - source_labels:
+          [
+            __meta_kubernetes_pod_label_app_kubernetes_io_name,
+            __meta_kubernetes_pod_container_port_name,
+          ]
+        regex: traefik;metrics
+        action: keep
+
+  # ------------------------------------------------------------------ probes (blackbox-exporter)
+  # Every Ingress host of email-gateway over HTTPS through Traefik: reachability and
+  # probe_ssl_earliest_cert_expiry for cert-manager and BYO certificates alike.
+  - job_name: blackbox-https
+    metrics_path: /probe
+    params:
+      module: [https_any]
+    kubernetes_sd_configs:
+      - role: ingress
+        namespaces: { names: [email-gateway] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_ingress_host]
+        regex: (.+)
+        target_label: __param_target
+        replacement: https://$1/
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter.eg-monitoring.svc:9115
+  # SMTP banner + STARTTLS of the mail edge (in-cluster Service names; the certificate names the
+  # MX host, so the name is not verified here, the expiry is).
+  - job_name: blackbox-smtp
+    scrape_interval: 5m
+    scrape_timeout: 30s
+    metrics_path: /probe
+    params:
+      module: [smtp_starttls]
+    static_configs:
+      - targets: ['postfix.email-gateway.svc:25']
+        labels: { instance_role: inbound }
+      - targets: ['postfix-outbound.email-gateway.svc:587']
+        labels: { instance_role: outbound }
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter.eg-monitoring.svc:9115

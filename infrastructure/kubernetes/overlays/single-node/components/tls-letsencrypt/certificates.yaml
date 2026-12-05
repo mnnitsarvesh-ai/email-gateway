@@ -1,0 +1,41 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: admin-portal-tls
+spec:
+  secretName: admin-portal-tls
+  dnsNames: [replaced-from-site-env]
+  issuerRef: { kind: ClusterIssuer, name: letsencrypt-http01 }
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: api-tls
+spec:
+  secretName: api-tls
+  dnsNames: [replaced-from-site-env]
+  issuerRef: { kind: ClusterIssuer, name: letsencrypt-http01 }
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: click-service-tls
+spec:
+  secretName: click-service-tls
+  dnsNames: [replaced-from-site-env]
+  issuerRef: { kind: ClusterIssuer, name: letsencrypt-http01 }
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+---
+# MX / submission certificate, mounted by postfix and postfix-outbound (TLS-01). RSA for the
+# widest SMTP client compatibility.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: mx-tls
+spec:
+  secretName: mx-tls
+  dnsNames: [replaced-from-site-env]
+  issuerRef: { kind: ClusterIssuer, name: letsencrypt-http01 }
+  privateKey: { algorithm: RSA, size: 2048, rotationPolicy: Always }

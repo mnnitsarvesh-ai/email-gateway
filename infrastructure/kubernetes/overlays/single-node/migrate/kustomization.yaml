@@ -1,0 +1,17 @@
+# Phase `migrate` (step K3S-1 D1): Job db-migrate (history preflight, `prisma migrate deploy`,
+# partition maintenance; the Compose db-migrate command, migrator account), then Job mysql-grants
+# (01-users.sh re-run, so the click/intel table grants exist once the tables do). scripts/deploy.sh
+# deletes both Jobs, applies this phase with the release's image tag, waits for db-migrate to
+# complete before mysql-grants and stops on a failure, so the old app pods keep running.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - db-migrate.yaml
+  - mysql-grants.yaml
+components:
+  - ../components/images
+configMapGenerator:
+  - name: mysql-grants-script
+    files:
+      - 01-users.sh=../../../../mysql/init/01-users.sh

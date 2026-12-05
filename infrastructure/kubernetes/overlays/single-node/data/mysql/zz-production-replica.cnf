@@ -1,0 +1,6 @@
+# Single-node production overrides of the GTID replica (step K3S-1 D2), loaded last. The replica
+# keeps read_only/super_read_only from role.cnf.
+[mysqld]
+innodb_buffer_pool_size = 4G
+max_connections = 200
+report_host = mysql-replica

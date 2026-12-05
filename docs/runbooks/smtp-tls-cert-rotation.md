@@ -22,6 +22,19 @@ Inbound and outbound port 25 are opportunistic: an expired or mismatched certifi
 3. Install on each instance (one AZ at a time): write the files next to the current ones with a new name (key mode 0600, owner root), then switch the path: update `POSTFIX_TLS_CERT_PATH`/`_KEY_PATH` (or `POSTFIX_OUTBOUND_TLS_*`) and recreate the container — the entrypoint refuses to start on an unreadable file, so a typo is caught before Postfix starts. When the paths stay the same (files replaced in place, e.g. a mounted directory), run `postfix reload` instead: new smtpd processes pick up the new files; sessions in progress keep the old certificate until they end.
 4. Locally (Compose): mount the files read-only into the container (for example an override file adding `./certs:/etc/postfix/certs:ro`) and set the variables in `.env`, then `docker compose up -d postfix postfix-outbound`.
 
+## k3s single-node
+
+On the single-node target ([single-node-k3s.md](../deployment/single-node-k3s.md), ADR-0121) both Postfix StatefulSets mount the Secret `mx-tls` at `/etc/ssl/eg-mx` (`POSTFIX_TLS_*` / `POSTFIX_OUTBOUND_TLS_*` point there), so the paths never change:
+
+1. **cert-manager** (`components/tls-letsencrypt`) renews `mx-tls` about 30 days before expiry; **BYO** (`components/tls-byo`): validate as in step 2, then `kubectl --kubeconfig <file> -n email-gateway create secret tls mx-tls --cert=fullchain.pem --key=privkey.pem --dry-run=client -o yaml | kubectl --kubeconfig <file> apply -f -`.
+2. The kubelet updates the mounted files within about a minute (`kubectl ... exec postfix-0 -- openssl x509 -in /etc/ssl/eg-mx/tls.crt -noout -enddate`).
+3. Reload both instances so every new smtpd uses the new certificate at once:
+   ```bash
+   kubectl --kubeconfig <file> -n email-gateway exec postfix-0 -- postfix reload
+   kubectl --kubeconfig <file> -n email-gateway exec postfix-outbound-0 -- postfix reload
+   ```
+4. Verify with the `openssl s_client` commands below against `MX_HOST` on 25, 587 and 2525 (`kubectl ... exec postfix-0 -- postfix check` instead of `docker compose exec`).
+
 ## Verification
 
 ```bash

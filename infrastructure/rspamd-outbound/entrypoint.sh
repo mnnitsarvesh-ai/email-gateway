@@ -13,6 +13,12 @@ die() {
 : "${REDIS_DKIM_SERVERS:=redis-dkim:6379}"
 : "${REDIS_DKIM_READER_USERNAME:=dkim-reader}"
 password="${REDIS_DKIM_READER_PASSWORD:-}"
+# Or from a mounted Secret file (REDIS_DKIM_READER_PASSWORD_FILE, the single-node k3s target, step
+# K3S-1; Compose passes the plain variable, which wins when both are set).
+if [ -z "$password" ] && [ -n "${REDIS_DKIM_READER_PASSWORD_FILE:-}" ]; then
+  [ -r "$REDIS_DKIM_READER_PASSWORD_FILE" ] || die "REDIS_DKIM_READER_PASSWORD_FILE is not readable"
+  password=$(cat "$REDIS_DKIM_READER_PASSWORD_FILE")
+fi
 
 [ -n "$password" ] || die "REDIS_DKIM_READER_PASSWORD is required"
 # Values are embedded in a quoted UCL string: allow only characters that need no escaping.

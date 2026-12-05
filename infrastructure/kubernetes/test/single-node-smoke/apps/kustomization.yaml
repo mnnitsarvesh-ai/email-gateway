@@ -1,0 +1,102 @@
+# TEST-ONLY smoke overlay of the apps phase (step K3S-1 §7): the shipped apps phase with :local
+# images (imagePullPolicy Never), the MinIO stand-in as S3, IP-literal destinations allowed (the
+# mail sink's ClusterIP), replicas 0 for workloads off the smoke's mail path, reduced requests,
+# and NetworkPolicies admitting the TEST-ONLY MinIO and mail sink. TLS comes from the
+# self-signed issuer of the smoke cluster phase.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - ../../../overlays/single-node
+  - smoke-network-policies.yaml
+configMapGenerator:
+  - name: email-gateway-config
+    behavior: merge
+    literals:
+      - S3_ENDPOINT=http://minio:9000
+      - S3_FORCE_PATH_STYLE=true
+      - S3_BUCKET_MAIL=smoke-mail
+      - S3_BUCKET_ARCHIVE=smoke-archive
+      - ROUTING_ALLOW_NON_PUBLIC_DESTINATIONS=true
+images:
+  - name: registry.replace-per-environment.invalid/email-gateway/admin-portal
+    newName: email-gateway/admin-portal
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/api
+    newName: email-gateway/api
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/archive-worker
+    newName: email-gateway/archive-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/ato-worker
+    newName: email-gateway/ato-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/click-service
+    newName: email-gateway/click-service
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/db-migrate
+    newName: email-gateway/db-migrate
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/delivery-worker
+    newName: email-gateway/delivery-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/email-worker
+    newName: email-gateway/email-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/event-relay
+    newName: email-gateway/event-relay
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/integration-worker
+    newName: email-gateway/integration-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/intel-worker
+    newName: email-gateway/intel-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/mailbox-worker
+    newName: email-gateway/mailbox-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/notification-worker
+    newName: email-gateway/notification-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/policy-engine
+    newName: email-gateway/policy-engine
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/report-renderer
+    newName: email-gateway/report-renderer
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/sandbox-controller
+    newName: email-gateway/sandbox-controller
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/smtp-adapter
+    newName: email-gateway/smtp-adapter
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/url-browser-worker
+    newName: email-gateway/url-browser-worker
+    newTag: local
+  - name: registry.replace-per-environment.invalid/email-gateway/webhook-worker
+    newName: email-gateway/webhook-worker
+    newTag: local
+patches:
+  - target: { kind: Deployment }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 20m, memory: 64Mi }
+  - target: { kind: CronJob }
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  # Off the smoke's mail path (design §7 minimum: SCAN_ENGINES, smtp-adapter, email-worker,
+  # policy-engine, delivery-worker, event-relay, api, admin-portal, clamav; plus the egress proxy
+  # of the url engine).
+  - target:
+      kind: Deployment
+      name: ^(api-assistant|archive-jobs|archive-worker|ato-detect|ato-respond|campaign-correlator|click-service|email-worker-sandbox|integration-worker|intel-worker|mailbox-worker|notification-worker|quarantine-worker|report-renderer|sandbox-controller|url-browser-worker|webhook-delivery|webhook-fanout)$
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0

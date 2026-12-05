@@ -1,0 +1,68 @@
+# Phase `monitoring` (step K3S-1 D11, MON-01 remainder; docs/deployment/single-node-k3s.md
+# "Monitoring and alerting"), namespace eg-monitoring: Prometheus (scrape config prometheus.yml,
+# the repository's rule files plus single-node.rules.yml), Alertmanager (Secret
+# alertmanager-config from generate-secrets.mjs), node-exporter with the textfile collector,
+# kube-state-metrics, blackbox-exporter, mysqld-exporter x2 and redis-exporter x2; ingress
+# default-deny for the namespace with Prometheus as the only client (network-policies.yaml).
+# No `namespace:` here: the Prometheus discovery Roles live in email-gateway and kube-system.
+# Render: scripts/render.sh monitoring (generators read infrastructure/monitoring/rules).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - prometheus.yaml
+  - alertmanager.yaml
+  - node-exporter.yaml
+  - kube-state-metrics.yaml
+  - exporters.yaml
+  - network-policies.yaml
+generatorOptions:
+  labels:
+    app.kubernetes.io/part-of: email-gateway
+configMapGenerator:
+  - name: prometheus-config
+    namespace: eg-monitoring
+    files:
+      - prometheus.yml
+  - name: blackbox-config
+    namespace: eg-monitoring
+    files:
+      - blackbox.yml
+  # Every infrastructure/monitoring/rules/*.rules.yml (check-overlay.mjs fails when a rule file is
+  # missing here), split in three ConfigMaps below the last-applied annotation limit.
+  - name: prometheus-rules-a
+    namespace: eg-monitoring
+    files:
+      - ../../../../monitoring/rules/api-mode.rules.yml
+      - ../../../../monitoring/rules/api.rules.yml
+      - ../../../../monitoring/rules/archive.rules.yml
+      - ../../../../monitoring/rules/assistant.rules.yml
+      - ../../../../monitoring/rules/ato-idp.rules.yml
+      - ../../../../monitoring/rules/ato.rules.yml
+      - ../../../../monitoring/rules/atp.rules.yml
+  - name: prometheus-rules-b
+    namespace: eg-monitoring
+    files:
+      - ../../../../monitoring/rules/attachment-scanning.rules.yml
+      - ../../../../monitoring/rules/bec-scanning.rules.yml
+      - ../../../../monitoring/rules/click-service.rules.yml
+      - ../../../../monitoring/rules/datastores.rules.yml
+      - ../../../../monitoring/rules/dlp-scanning.rules.yml
+      - ../../../../monitoring/rules/integrations.rules.yml
+      - ../../../../monitoring/rules/intel-worker.rules.yml
+      - ../../../../monitoring/rules/journal-intake.rules.yml
+      - ../../../../monitoring/rules/lifecycle.rules.yml
+      - ../../../../monitoring/rules/mail-path.rules.yml
+  - name: prometheus-rules-c
+    namespace: eg-monitoring
+    files:
+      - ../../../../monitoring/rules/messaging.rules.yml
+      - ../../../../monitoring/rules/policy-engine.rules.yml
+      - ../../../../monitoring/rules/quarantine.rules.yml
+      - ../../../../monitoring/rules/report-renderer.rules.yml
+      - ../../../../monitoring/rules/risk-scoring.rules.yml
+      - ../../../../monitoring/rules/sandbox-controller.rules.yml
+      - ../../../../monitoring/rules/sandbox-engine.rules.yml
+      - ../../../../monitoring/rules/scanning.rules.yml
+      - ../../../../monitoring/rules/url-scanning.rules.yml
+      - ../../../../monitoring/rules/webhooks.rules.yml
+      - ../../../../monitoring/rules/single-node.rules.yml

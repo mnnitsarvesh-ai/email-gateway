@@ -1,0 +1,32 @@
+# api and api-assistant (step K3S-1 D2 connection budget, D3 DKIM key store): their own DB URLs
+# (connection_limit 10 / 5; the shared database-url carries 4) and the redis-dkim writer URL that
+# enables the DKIM signing publisher. All keys live in email-gateway-secrets, mounted whole.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - { name: DATABASE_URL_FILE, value: /var/run/secrets/gateway/database-url-api }
+            - name: DATABASE_READ_URL_FILE
+              value: /var/run/secrets/gateway/database-read-url-api
+            - { name: REDIS_DKIM_URL_FILE, value: /var/run/secrets/gateway/redis-dkim-url }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-assistant
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - name: DATABASE_URL_FILE
+              value: /var/run/secrets/gateway/database-url-assistant
+            - name: DATABASE_READ_URL_FILE
+              value: /var/run/secrets/gateway/database-read-url-assistant

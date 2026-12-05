@@ -1,0 +1,319 @@
+# Single-machine k3s target alerts (step K3S-1 D11, MON-01 remainder;
+# docs/plan/steps/49-k3s-single-node.md). Series of the in-cluster monitoring phase
+# (infrastructure/kubernetes/overlays/single-node/monitoring):
+#   - postfix_queue_messages{instance_role,queue}, postfix_queue_oldest_age_seconds,
+#     postfix_queue_metrics_up, postfix_queue_metrics_last_run_timestamp_seconds: the queue-metrics
+#     sidecars of the Postfix StatefulSets (infrastructure/postfix/queue-metrics.sh), through the
+#     node-exporter textfile collector;
+#   - eg_backup_* and eg_binlog_*: the backup pods (infrastructure/backup/scripts), same collector;
+#   - redis_up{job="redis-dkim"}: the redis-exporter on the dkim-monitor ACL user;
+#   - node_*: node-exporter (the data disk is mounted at /srv/eg-data; local-path volumes report no
+#     kubelet volume stats, so the data-disk alerts are the PVC-fill signal);
+#   - probe_ssl_earliest_cert_expiry: blackbox-exporter (jobs blackbox-https, blackbox-smtp);
+#   - kube_job_failed, kube_pod_container_status_waiting_reason: kube-state-metrics v2.
+# Compose loads every rules/*.rules.yml too but produces none of these series: each absent() below
+# is guarded by `on () (count(up{job="node-exporter"}) > 0)`, so it can only fire on the k3s
+# target (there by design, when a producer disappears). Watchdog fires everywhere (no
+# Alertmanager in Compose).
+# Thresholds are STARTING VALUES for about 1,000 mails/day on 16 cores / 64 GiB; tune them in
+# this file. Severity: critical = email immediately, warning = daily digest (Alertmanager, D11);
+# Watchdog goes only to the external heartbeat. Every alert links its section of
+# docs/runbooks/single-node.md.
+# Validate with `promtool check rules` and `promtool test rules tests/single-node.rules.test.yml`.
+groups:
+  - name: single-node-mail-edge
+    rules:
+      - alert: PostfixQueueGrowing
+        # More than 100 messages waiting (maildrop, incoming, active, deferred) and more than 30
+        # minutes ago: mail is arriving faster than it leaves.
+        expr: >-
+          sum by (instance_role) (postfix_queue_messages{queue=~"maildrop|incoming|active|deferred"}) > 100
+          and
+          sum by (instance_role) (postfix_queue_messages{queue=~"maildrop|incoming|active|deferred"})
+            > sum by (instance_role) (postfix_queue_messages{queue=~"maildrop|incoming|active|deferred"} offset 30m)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Postfix {{ $labels.instance_role }} queue growing ({{ $value }} messages)'
+          description: >-
+            The {{ $labels.instance_role }} Postfix holds more than 100 messages and the queue is
+            larger than 30 minutes ago. Inbound: smtp-adapter LMTP or the scan path is slow or down.
+            Outbound: destinations defer or the relay/egress IP is blocked.
+          runbook_url: docs/runbooks/single-node.md#postfixqueuegrowing
+      - alert: PostfixOldestDeferredOld
+        # The oldest deferred message is older than 4 hours (POSTFIX_DELAY_WARNING_TIME 4h).
+        expr: max by (instance_role) (postfix_queue_oldest_age_seconds{queue="deferred"}) > 4 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Postfix {{ $labels.instance_role }}: a message deferred for more than 4 h'
+          description: >-
+            The oldest message in the {{ $labels.instance_role }} deferred queue arrived
+            {{ $value | humanizeDuration }} ago. It bounces at the 5-day queue lifetime.
+          runbook_url: docs/runbooks/single-node.md#postfixoldestdeferredold
+      - alert: PostfixQueueMetricsMissing
+        expr: >-
+          (
+            absent(postfix_queue_metrics_last_run_timestamp_seconds{instance_role="inbound"})
+            or absent(postfix_queue_metrics_last_run_timestamp_seconds{instance_role="outbound"})
+          ) and on () (count(up{job="node-exporter"}) > 0)
+          or (time() - postfix_queue_metrics_last_run_timestamp_seconds) > 300
+          or postfix_queue_metrics_up == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Postfix queue metrics missing or stale ({{ $labels.instance_role }})'
+          description: >-
+            The queue-metrics sidecar has not written a fresh sample for 10 minutes, or postqueue
+            cannot reach the showq service. The queue alerts above are blind until it is fixed.
+          runbook_url: docs/runbooks/single-node.md#postfixqueuemetricsmissing
+      - alert: RedisDkimDown
+        # Outbound signing fails closed: the reinject-outbound policy defers every message.
+        expr: >-
+          redis_up{job="redis-dkim"} == 0
+          or absent(redis_up{job="redis-dkim"}) and on () (count(up{job="node-exporter"}) > 0)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'redis-dkim unreachable: outbound DKIM signing stopped'
+          description: >-
+            The redis-dkim exporter has not reached redis-dkim for 2 minutes. rspamd-outbound
+            cannot read signing keys, so outbound mail is deferred (fail closed) until redis-dkim
+            is back and the api publisher has refilled it.
+          runbook_url: docs/runbooks/single-node.md#redisdkimdown
+
+  - name: single-node-host
+    rules:
+      - alert: HostDiskFillingUp
+        # A host filesystem (OS disk or data disk) will be full within 24 h at the 6 h trend.
+        expr: >-
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 24 * 3600) < 0
+          and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.4
+          and node_filesystem_readonly == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ $labels.mountpoint }} full within 24 h at the current rate'
+          description: >-
+            {{ $labels.mountpoint }} ({{ $labels.device }}) is below 40 % free and its 6-hour
+            trend reaches zero within 24 hours.
+          runbook_url: docs/runbooks/single-node.md#hostdiskfillingup
+      - alert: HostDataDiskLow
+        # The data disk holds every local-path volume (MySQL, spools, RabbitMQ, Prometheus).
+        expr: >-
+          node_filesystem_avail_bytes{mountpoint=~"/srv/eg-data.*"}
+            / node_filesystem_size_bytes{mountpoint=~"/srv/eg-data.*"} < 0.15
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Data disk {{ $labels.mountpoint }} below 15 % free'
+          description: >-
+            The data disk is {{ $value | humanizePercentage }} free. MySQL, the Postfix spools,
+            RabbitMQ and Prometheus write here; MySQL stops accepting writes when it is full.
+          runbook_url: docs/runbooks/single-node.md#hostdatadisklow
+      - alert: HostInodesLow
+        expr: >-
+          node_filesystem_files_free{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_files{fstype!~"tmpfs|overlay|squashfs"} < 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ $labels.mountpoint }} below 10 % free inodes'
+          description: >-
+            {{ $labels.mountpoint }} has {{ $value | humanizePercentage }} of its inodes free. The
+            Postfix spools and the binlog staging create many small files.
+          runbook_url: docs/runbooks/single-node.md#hostinodeslow
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host memory below 10 % available'
+          description: >-
+            Only {{ $value | humanizePercentage }} of the host memory has been available for 15
+            minutes. The kernel OOM killer will pick the largest pods (MySQL, OpenSearch) next.
+          runbook_url: docs/runbooks/single-node.md#hostmemorylow
+      - alert: HostCpuSaturated
+        expr: 1 - avg by (job, instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host CPU above 90 % for 30 minutes'
+          description: >-
+            The host has been more than 90 % busy for 30 minutes. Sustained use above 60 % is the
+            growth signal of the sizing notes (raise the scan engines first).
+          runbook_url: docs/runbooks/single-node.md#hostcpusaturated
+      - alert: HostClockSkew
+        # TLS, DKIM timestamps, TOTP and the S3 request signatures all need a correct clock.
+        expr: abs(node_timex_offset_seconds) > 0.05 or node_timex_sync_status == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host clock not synchronised or more than 50 ms off'
+          description: >-
+            The kernel reports the clock unsynchronised or offset by more than 50 ms for 10
+            minutes. Check chrony/systemd-timesyncd on the host.
+          runbook_url: docs/runbooks/single-node.md#hostclockskew
+
+  - name: single-node-certificates
+    rules:
+      - alert: CertificateExpiringSoon
+        expr: >-
+          (probe_ssl_earliest_cert_expiry{job=~"blackbox-.*"} - time()) < 14 * 86400
+          and (probe_ssl_earliest_cert_expiry{job=~"blackbox-.*"} - time()) >= 3 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Certificate of {{ $labels.instance }} expires in less than 14 days'
+          description: >-
+            The certificate served by {{ $labels.instance }} expires in
+            {{ $value | humanizeDuration }}. cert-manager renews 30 days ahead, so this means
+            renewal is failing (or a BYO certificate was not replaced).
+          runbook_url: docs/runbooks/single-node.md#certificateexpiringsoon
+      - alert: CertificateExpiryCritical
+        expr: (probe_ssl_earliest_cert_expiry{job=~"blackbox-.*"} - time()) < 3 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Certificate of {{ $labels.instance }} expires in less than 3 days'
+          description: >-
+            The certificate served by {{ $labels.instance }} expires in
+            {{ $value | humanizeDuration }}. Browsers, MTAs with DANE/MTA-STS and connector
+            customers will refuse it once expired.
+          runbook_url: docs/runbooks/single-node.md#certificateexpirycritical
+
+  - name: single-node-backup
+    rules:
+      - alert: BackupMissing
+        # The nightly full backup (02:15 UTC) has not succeeded for more than 26 hours.
+        expr: time() - eg_backup_last_success_timestamp_seconds{kind="mysql_full"} > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No successful MySQL full backup for more than 26 hours'
+          description: >-
+            The last successful full backup finished {{ $value | humanizeDuration }} ago. The
+            PITR window now depends on an older full backup plus a longer binlog replay.
+          runbook_url: docs/runbooks/single-node.md#backupmissing
+      - alert: BackupMetricsMissing
+        expr: >-
+          (
+            absent(eg_backup_last_success_timestamp_seconds{kind="mysql_full"})
+            or absent(eg_binlog_last_shipped_timestamp_seconds)
+          ) and on () (count(up{job="node-exporter"}) > 0)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Backup or binlog metrics missing'
+          description: >-
+            No backup or binlog metric has been collected for 30 minutes: the backup never ran
+            since the install (run the CronJob once by hand), the textfile directory is not shared
+            with node-exporter, or the shipper is not running.
+          runbook_url: docs/runbooks/single-node.md#backupmetricsmissing
+      - alert: BinlogShippingLagging
+        # RPO 5 minutes: a closed binlog has stayed unshipped for more than 15 minutes.
+        expr: time() - eg_binlog_last_shipped_timestamp_seconds > 15 * 60
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Binlog shipping more than 15 minutes behind (RPO at risk)'
+          description: >-
+            The binlog shipper last caught up {{ $value | humanizeDuration }} ago. Transactions
+            since then would be lost with the primary's disk.
+          runbook_url: docs/runbooks/single-node.md#binlogshippinglagging
+      - alert: BinlogStreamDown
+        expr: eg_binlog_stream_up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Binlog stream from the primary is down'
+          description: >-
+            mysqlbinlog has not been streaming from the primary for 5 minutes (account,
+            network or primary restart). The shipper retries; BinlogShippingLagging follows if it
+            does not recover.
+          runbook_url: docs/runbooks/single-node.md#binlogstreamdown
+      - alert: BackupStuck
+        # eg_backup_running stayed 1 for more than 2 hours (a killed pod cannot reset it): the
+        # inhibition of the replica alerts must not stay on.
+        expr: >-
+          max by (kind) (eg_backup_running) == 1
+          and on (kind) (time() - max by (kind) (eg_backup_last_run_timestamp_seconds)) > 2 * 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Backup {{ $labels.kind }} running for more than 2 hours'
+          description: >-
+            The {{ $labels.kind }} backup has reported "running" for more than 2 hours. Check the
+            mysql-backup Job and that the replica SQL thread is running again.
+          runbook_url: docs/runbooks/single-node.md#backupstuck
+      - alert: BackupInProgress
+        # Not a notification (routed to the null receiver): it inhibits MysqlReplicationLagHigh and
+        # MysqlReplicationStopped while the dump holds the replica SQL thread (Alertmanager
+        # inhibit rule), at most for 2 hours.
+        expr: >-
+          max by (kind) (eg_backup_running) == 1
+          and on (kind) (time() - max by (kind) (eg_backup_last_run_timestamp_seconds)) <= 2 * 3600
+        labels:
+          severity: none
+        annotations:
+          summary: 'Backup {{ $labels.kind }} in progress (inhibits replica alerts)'
+          runbook_url: docs/runbooks/single-node.md#backupinprogress
+
+  - name: single-node-kubernetes
+    rules:
+      - alert: KubeJobFailed
+        # db-maintenance (partitions, DATA-05), mysql-backup, the migrate Jobs and replica setup.
+        expr: >-
+          max by (namespace, job_name) (kube_job_failed{namespace="email-gateway", condition="true",
+          job_name=~"(db-maintenance|mysql-backup).*|db-migrate|mysql-grants|mysql-replica-setup"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Job {{ $labels.job_name }} failed'
+          description: >-
+            The Job {{ $labels.job_name }} in {{ $labels.namespace }} ended in Failed. Read its
+            logs, fix the cause, then delete the failed Job (the alert stays until it is gone).
+          runbook_url: docs/runbooks/single-node.md#kubejobfailed
+      - alert: PodCrashLooping
+        expr: >-
+          max by (namespace, pod, container) (max_over_time(kube_pod_container_status_waiting_reason{
+          namespace=~"email-gateway|eg-monitoring", reason="CrashLoopBackOff"}[5m])) >= 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} crash-looping'
+          description: >-
+            The container has been in CrashLoopBackOff for 15 minutes.
+          runbook_url: docs/runbooks/single-node.md#podcrashlooping
+
+  - name: single-node-watchdog
+    rules:
+      - alert: Watchdog
+        # Always firing. Alertmanager sends it only to the external heartbeat (dead-man's switch):
+        # when the heartbeat stops, the machine, Prometheus or Alertmanager is down.
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: 'Watchdog: the alerting pipeline is alive'
+          runbook_url: docs/runbooks/single-node.md#watchdog

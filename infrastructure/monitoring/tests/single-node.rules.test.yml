@@ -1,0 +1,485 @@
+# promtool unit tests of rules/single-node.rules.yml (step K3S-1 D11; docs/plan/steps/49-k3s-single-node.md):
+#   docker run --rm --network none -v "$PWD/infrastructure/monitoring:/m:ro" --entrypoint promtool \
+#     prom/prometheus:v3.6.0 test rules /m/tests/single-node.rules.test.yml
+# A firing and a quiet case per alert (Watchdog has no quiet case: it always fires by design), plus
+# the Compose case (no node-exporter target: the absent() alerts stay quiet). time() starts at 0,
+# so timestamp series are written relative to the evaluation time.
+rule_files:
+  - ../rules/single-node.rules.yml
+evaluation_interval: 1m
+tests:
+  # ------------------------------------------------------------------ mail edge
+  - name: mail edge alerts fire
+    interval: 1m
+    input_series:
+      - series: up{job="node-exporter",instance="10.42.0.9:9100"}
+        values: 1x60
+      - series: postfix_queue_messages{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound",queue="deferred"}
+        values: 10x30 150x30
+      - series: postfix_queue_messages{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound",queue="active"}
+        values: 0x60
+      - series: postfix_queue_oldest_age_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="outbound",queue="deferred"}
+        values: 0x10 20000x50
+      - series: postfix_queue_metrics_last_run_timestamp_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound"}
+        values: 0+60x60
+      - series: postfix_queue_metrics_up{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound"}
+        values: 1x60
+      - series: redis_up{job="redis-dkim",instance="redis-dkim-exporter.eg-monitoring.svc:9121"}
+        values: 1x5 0x55
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PostfixQueueGrowing
+        exp_alerts:
+          - exp_labels: { severity: warning, instance_role: inbound }
+            exp_annotations:
+              summary: 'Postfix inbound queue growing (150 messages)'
+              description: 'The inbound Postfix holds more than 100 messages and the queue is larger than 30 minutes ago. Inbound: smtp-adapter LMTP or the scan path is slow or down. Outbound: destinations defer or the relay/egress IP is blocked.'
+              runbook_url: 'docs/runbooks/single-node.md#postfixqueuegrowing'
+      - eval_time: 50m
+        alertname: PostfixOldestDeferredOld
+        exp_alerts:
+          - exp_labels: { severity: warning, instance_role: outbound }
+            exp_annotations:
+              summary: 'Postfix outbound: a message deferred for more than 4 h'
+              description: 'The oldest message in the outbound deferred queue arrived 5h 33m 20s ago. It bounces at the 5-day queue lifetime.'
+              runbook_url: 'docs/runbooks/single-node.md#postfixoldestdeferredold'
+      - eval_time: 50m
+        alertname: PostfixQueueMetricsMissing
+        exp_alerts:
+          - exp_labels: { severity: warning, instance_role: outbound }
+            exp_annotations:
+              summary: 'Postfix queue metrics missing or stale (outbound)'
+              description: 'The queue-metrics sidecar has not written a fresh sample for 10 minutes, or postqueue cannot reach the showq service. The queue alerts above are blind until it is fixed.'
+              runbook_url: 'docs/runbooks/single-node.md#postfixqueuemetricsmissing'
+      - eval_time: 50m
+        alertname: RedisDkimDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: redis-dkim
+              instance: redis-dkim-exporter.eg-monitoring.svc:9121
+            exp_annotations:
+              summary: 'redis-dkim unreachable: outbound DKIM signing stopped'
+              description: 'The redis-dkim exporter has not reached redis-dkim for 2 minutes. rspamd-outbound cannot read signing keys, so outbound mail is deferred (fail closed) until redis-dkim is back and the api publisher has refilled it.'
+              runbook_url: 'docs/runbooks/single-node.md#redisdkimdown'
+
+  - name: mail edge alerts quiet
+    interval: 1m
+    input_series:
+      - series: up{job="node-exporter",instance="10.42.0.9:9100"}
+        values: 1x60
+      # Large but not growing.
+      - series: postfix_queue_messages{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound",queue="deferred"}
+        values: 150x60
+      - series: postfix_queue_oldest_age_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="outbound",queue="deferred"}
+        values: 600x60
+      - series: postfix_queue_metrics_last_run_timestamp_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound"}
+        values: 0+60x60
+      - series: postfix_queue_metrics_last_run_timestamp_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="outbound"}
+        values: 0+60x60
+      - series: postfix_queue_metrics_up{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound"}
+        values: 1x60
+      - series: postfix_queue_metrics_up{job="node-exporter",instance="10.42.0.9:9100",instance_role="outbound"}
+        values: 1x60
+      - series: redis_up{job="redis-dkim",instance="redis-dkim-exporter.eg-monitoring.svc:9121"}
+        values: 1x60
+    alert_rule_test:
+      - { eval_time: 50m, alertname: PostfixQueueGrowing }
+      - { eval_time: 50m, alertname: PostfixOldestDeferredOld }
+      - { eval_time: 50m, alertname: PostfixQueueMetricsMissing }
+      - { eval_time: 50m, alertname: RedisDkimDown }
+
+  - name: stale queue metrics fire
+    interval: 1m
+    input_series:
+      - series: up{job="node-exporter",instance="10.42.0.9:9100"}
+        values: 1x60
+      - series: postfix_queue_metrics_last_run_timestamp_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="inbound"}
+        values: 0+60x10 600x50
+      - series: postfix_queue_metrics_last_run_timestamp_seconds{job="node-exporter",instance="10.42.0.9:9100",instance_role="outbound"}
+        values: 0+60x60
+      - series: postfix_queue_metrics_up{job="node-exporter",instance="10.42.0.9:9100",instance_role="outbound"}
+        values: 0x60
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PostfixQueueMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node-exporter
+              instance: 10.42.0.9:9100
+              instance_role: inbound
+            exp_annotations:
+              summary: 'Postfix queue metrics missing or stale (inbound)'
+              description: 'The queue-metrics sidecar has not written a fresh sample for 10 minutes, or postqueue cannot reach the showq service. The queue alerts above are blind until it is fixed.'
+              runbook_url: 'docs/runbooks/single-node.md#postfixqueuemetricsmissing'
+          - exp_labels:
+              severity: warning
+              job: node-exporter
+              instance: 10.42.0.9:9100
+              instance_role: outbound
+            exp_annotations:
+              summary: 'Postfix queue metrics missing or stale (outbound)'
+              description: 'The queue-metrics sidecar has not written a fresh sample for 10 minutes, or postqueue cannot reach the showq service. The queue alerts above are blind until it is fixed.'
+              runbook_url: 'docs/runbooks/single-node.md#postfixqueuemetricsmissing'
+
+  # Compose loads the same rule files without any of these series: nothing may fire there.
+  - name: compose stack quiet (no node-exporter target)
+    interval: 1m
+    input_series:
+      - series: up{job="api",instance="api:3000"}
+        values: 1x60
+    alert_rule_test:
+      - { eval_time: 50m, alertname: PostfixQueueMetricsMissing }
+      - { eval_time: 50m, alertname: RedisDkimDown }
+      - { eval_time: 50m, alertname: BackupMetricsMissing }
+
+  # ------------------------------------------------------------------ host
+  - name: host alerts fire
+    interval: 1m
+    input_series:
+      - series: node_filesystem_avail_bytes{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 39000000000-100000000x60
+      - series: node_filesystem_size_bytes{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 100000000000x60
+      - series: node_filesystem_readonly{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 0x60
+      - series: node_filesystem_avail_bytes{job="node-exporter",instance="n:9100",device="/dev/sdb1",fstype="xfs",mountpoint="/srv/eg-data"}
+        values: 10000000000x60
+      - series: node_filesystem_size_bytes{job="node-exporter",instance="n:9100",device="/dev/sdb1",fstype="xfs",mountpoint="/srv/eg-data"}
+        values: 100000000000x60
+      - series: node_filesystem_readonly{job="node-exporter",instance="n:9100",device="/dev/sdb1",fstype="xfs",mountpoint="/srv/eg-data"}
+        values: 0x60
+      - series: node_filesystem_files_free{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 50000x60
+      - series: node_filesystem_files{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 1000000x60
+      - series: node_memory_MemAvailable_bytes{job="node-exporter",instance="n:9100"}
+        values: 5000000000x60
+      - series: node_memory_MemTotal_bytes{job="node-exporter",instance="n:9100"}
+        values: 64000000000x60
+      - series: node_cpu_seconds_total{job="node-exporter",instance="n:9100",cpu="0",mode="idle"}
+        values: 0+3x60
+      - series: node_timex_offset_seconds{job="node-exporter",instance="n:9100"}
+        values: 0.2x60
+      - series: node_timex_sync_status{job="node-exporter",instance="n:9100"}
+        values: 1x60
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: HostDiskFillingUp
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: warning,
+                job: node-exporter,
+                instance: 'n:9100',
+                device: /dev/sda1,
+                fstype: ext4,
+                mountpoint: /,
+              }
+            exp_annotations:
+              summary: 'Filesystem / full within 24 h at the current rate'
+              description: '/ (/dev/sda1) is below 40 % free and its 6-hour trend reaches zero within 24 hours.'
+              runbook_url: 'docs/runbooks/single-node.md#hostdiskfillingup'
+      - eval_time: 60m
+        alertname: HostDataDiskLow
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: critical,
+                job: node-exporter,
+                instance: 'n:9100',
+                device: /dev/sdb1,
+                fstype: xfs,
+                mountpoint: /srv/eg-data,
+              }
+            exp_annotations:
+              summary: 'Data disk /srv/eg-data below 15 % free'
+              description: 'The data disk is 10% free. MySQL, the Postfix spools, RabbitMQ and Prometheus write here; MySQL stops accepting writes when it is full.'
+              runbook_url: 'docs/runbooks/single-node.md#hostdatadisklow'
+      - eval_time: 60m
+        alertname: HostInodesLow
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: warning,
+                job: node-exporter,
+                instance: 'n:9100',
+                device: /dev/sda1,
+                fstype: ext4,
+                mountpoint: /,
+              }
+            exp_annotations:
+              summary: 'Filesystem / below 10 % free inodes'
+              description: '/ has 5% of its inodes free. The Postfix spools and the binlog staging create many small files.'
+              runbook_url: 'docs/runbooks/single-node.md#hostinodeslow'
+      - eval_time: 60m
+        alertname: HostMemoryLow
+        exp_alerts:
+          - exp_labels: { severity: warning, job: node-exporter, instance: 'n:9100' }
+            exp_annotations:
+              summary: 'Host memory below 10 % available'
+              description: 'Only 7.812% of the host memory has been available for 15 minutes. The kernel OOM killer will pick the largest pods (MySQL, OpenSearch) next.'
+              runbook_url: 'docs/runbooks/single-node.md#hostmemorylow'
+      - eval_time: 60m
+        alertname: HostCpuSaturated
+        exp_alerts:
+          - exp_labels: { severity: warning, job: node-exporter, instance: 'n:9100' }
+            exp_annotations:
+              summary: 'Host CPU above 90 % for 30 minutes'
+              description: 'The host has been more than 90 % busy for 30 minutes. Sustained use above 60 % is the growth signal of the sizing notes (raise the scan engines first).'
+              runbook_url: 'docs/runbooks/single-node.md#hostcpusaturated'
+      - eval_time: 60m
+        alertname: HostClockSkew
+        exp_alerts:
+          - exp_labels: { severity: warning, job: node-exporter, instance: 'n:9100' }
+            exp_annotations:
+              summary: 'Host clock not synchronised or more than 50 ms off'
+              description: 'The kernel reports the clock unsynchronised or offset by more than 50 ms for 10 minutes. Check chrony/systemd-timesyncd on the host.'
+              runbook_url: 'docs/runbooks/single-node.md#hostclockskew'
+
+  - name: host alerts quiet
+    interval: 1m
+    input_series:
+      - series: node_filesystem_avail_bytes{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 80000000000x60
+      - series: node_filesystem_size_bytes{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 100000000000x60
+      - series: node_filesystem_readonly{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 0x60
+      - series: node_filesystem_avail_bytes{job="node-exporter",instance="n:9100",device="/dev/sdb1",fstype="xfs",mountpoint="/srv/eg-data"}
+        values: 60000000000x60
+      - series: node_filesystem_size_bytes{job="node-exporter",instance="n:9100",device="/dev/sdb1",fstype="xfs",mountpoint="/srv/eg-data"}
+        values: 100000000000x60
+      - series: node_filesystem_files_free{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 900000x60
+      - series: node_filesystem_files{job="node-exporter",instance="n:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}
+        values: 1000000x60
+      - series: node_memory_MemAvailable_bytes{job="node-exporter",instance="n:9100"}
+        values: 40000000000x60
+      - series: node_memory_MemTotal_bytes{job="node-exporter",instance="n:9100"}
+        values: 64000000000x60
+      - series: node_cpu_seconds_total{job="node-exporter",instance="n:9100",cpu="0",mode="idle"}
+        values: 0+40x60
+      - series: node_timex_offset_seconds{job="node-exporter",instance="n:9100"}
+        values: 0.001x60
+      - series: node_timex_sync_status{job="node-exporter",instance="n:9100"}
+        values: 1x60
+    alert_rule_test:
+      - { eval_time: 60m, alertname: HostDiskFillingUp }
+      - { eval_time: 60m, alertname: HostDataDiskLow }
+      - { eval_time: 60m, alertname: HostInodesLow }
+      - { eval_time: 60m, alertname: HostMemoryLow }
+      - { eval_time: 60m, alertname: HostCpuSaturated }
+      - { eval_time: 60m, alertname: HostClockSkew }
+
+  # ------------------------------------------------------------------ certificates
+  - name: certificate alerts
+    interval: 5m
+    input_series:
+      # 10 days left: warning only.
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-https",instance="https://portal.example.invalid/"}
+        values: 864000x30
+      # 2 days left: critical only.
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-smtp",instance="postfix.email-gateway.svc:25",instance_role="inbound"}
+        values: 172800x30
+      # 60 days left: quiet.
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-https",instance="https://api.example.invalid/"}
+        values: 5184000x30
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CertificateExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: warning,
+                job: blackbox-https,
+                instance: 'https://portal.example.invalid/',
+              }
+            exp_annotations:
+              summary: 'Certificate of https://portal.example.invalid/ expires in less than 14 days'
+              description: 'The certificate served by https://portal.example.invalid/ expires in 9d 22h 30m 0s. cert-manager renews 30 days ahead, so this means renewal is failing (or a BYO certificate was not replaced).'
+              runbook_url: 'docs/runbooks/single-node.md#certificateexpiringsoon'
+      - eval_time: 90m
+        alertname: CertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: blackbox-smtp
+              instance: postfix.email-gateway.svc:25
+              instance_role: inbound
+            exp_annotations:
+              summary: 'Certificate of postfix.email-gateway.svc:25 expires in less than 3 days'
+              description: 'The certificate served by postfix.email-gateway.svc:25 expires in 1d 22h 30m 0s. Browsers, MTAs with DANE/MTA-STS and connector customers will refuse it once expired.'
+              runbook_url: 'docs/runbooks/single-node.md#certificateexpirycritical'
+
+  - name: certificate alerts quiet
+    interval: 5m
+    input_series:
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-https",instance="https://api.example.invalid/"}
+        values: 5184000x30
+    alert_rule_test:
+      - { eval_time: 90m, alertname: CertificateExpiringSoon }
+      - { eval_time: 90m, alertname: CertificateExpiryCritical }
+
+  # ------------------------------------------------------------------ backup
+  - name: full backup missing fires after 26 hours
+    interval: 1m
+    input_series:
+      - series: eg_backup_last_success_timestamp_seconds{job="node-exporter",instance="n:9100",kind="mysql_full"}
+        values: 0x1700
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: BackupMissing
+      - eval_time: 27h
+        alertname: BackupMissing
+        exp_alerts:
+          - exp_labels:
+              { severity: critical, job: node-exporter, instance: 'n:9100', kind: mysql_full }
+            exp_annotations:
+              summary: 'No successful MySQL full backup for more than 26 hours'
+              description: 'The last successful full backup finished 1d 3h 0m 0s ago. The PITR window now depends on an older full backup plus a longer binlog replay.'
+              runbook_url: 'docs/runbooks/single-node.md#backupmissing'
+
+  - name: binlog alerts fire
+    interval: 1m
+    input_series:
+      - series: up{job="node-exporter",instance="n:9100"}
+        values: 1x60
+      - series: eg_binlog_last_shipped_timestamp_seconds{job="node-exporter",instance="n:9100"}
+        values: 0+60x10 600x50
+      - series: eg_binlog_stream_up{job="node-exporter",instance="n:9100"}
+        values: 1x5 0x55
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BinlogShippingLagging
+        exp_alerts:
+          - exp_labels: { severity: critical, job: node-exporter, instance: 'n:9100' }
+            exp_annotations:
+              summary: 'Binlog shipping more than 15 minutes behind (RPO at risk)'
+              description: "The binlog shipper last caught up 30m 0s ago. Transactions since then would be lost with the primary's disk."
+              runbook_url: 'docs/runbooks/single-node.md#binlogshippinglagging'
+      - eval_time: 40m
+        alertname: BinlogStreamDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: node-exporter, instance: 'n:9100' }
+            exp_annotations:
+              summary: 'Binlog stream from the primary is down'
+              description: 'mysqlbinlog has not been streaming from the primary for 5 minutes (account, network or primary restart). The shipper retries; BinlogShippingLagging follows if it does not recover.'
+              runbook_url: 'docs/runbooks/single-node.md#binlogstreamdown'
+      # No full-backup series at all: the metrics alert fires after 30 minutes.
+      - eval_time: 40m
+        alertname: BackupMetricsMissing
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: mysql_full }
+            exp_annotations:
+              summary: 'Backup or binlog metrics missing'
+              description: 'No backup or binlog metric has been collected for 30 minutes: the backup never ran since the install (run the CronJob once by hand), the textfile directory is not shared with node-exporter, or the shipper is not running.'
+              runbook_url: 'docs/runbooks/single-node.md#backupmetricsmissing'
+
+  - name: backup alerts quiet
+    interval: 1m
+    input_series:
+      - series: up{job="node-exporter",instance="n:9100"}
+        values: 1x1700
+      - series: eg_backup_last_success_timestamp_seconds{job="node-exporter",instance="n:9100",kind="mysql_full"}
+        values: 0+60x1700
+      - series: eg_binlog_last_shipped_timestamp_seconds{job="node-exporter",instance="n:9100"}
+        values: 0+60x1700
+      - series: eg_binlog_stream_up{job="node-exporter",instance="n:9100"}
+        values: 1x1700
+      - series: eg_backup_running{job="node-exporter",instance="n:9100",kind="mysql_full"}
+        values: 0x1700
+      - series: eg_backup_last_run_timestamp_seconds{job="node-exporter",instance="n:9100",kind="mysql_full"}
+        values: 0+60x1700
+    alert_rule_test:
+      - { eval_time: 27h, alertname: BackupMissing }
+      - { eval_time: 27h, alertname: BackupMetricsMissing }
+      - { eval_time: 27h, alertname: BinlogShippingLagging }
+      - { eval_time: 27h, alertname: BinlogStreamDown }
+      - { eval_time: 27h, alertname: BackupStuck }
+      - { eval_time: 27h, alertname: BackupInProgress }
+
+  - name: backup in progress, then stuck
+    interval: 1m
+    input_series:
+      - series: eg_backup_running{job="node-exporter",instance="n:9100",kind="mysql_full"}
+        values: 1x200
+      - series: eg_backup_last_run_timestamp_seconds{job="node-exporter",instance="n:9100",kind="mysql_full"}
+        values: 0x200
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BackupInProgress
+        exp_alerts:
+          - exp_labels: { severity: none, kind: mysql_full }
+            exp_annotations:
+              summary: 'Backup mysql_full in progress (inhibits replica alerts)'
+              runbook_url: 'docs/runbooks/single-node.md#backupinprogress'
+      - { eval_time: 1h, alertname: BackupStuck }
+      - { eval_time: 3h, alertname: BackupInProgress }
+      - eval_time: 3h
+        alertname: BackupStuck
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: mysql_full }
+            exp_annotations:
+              summary: 'Backup mysql_full running for more than 2 hours'
+              description: 'The mysql_full backup has reported "running" for more than 2 hours. Check the mysql-backup Job and that the replica SQL thread is running again.'
+              runbook_url: 'docs/runbooks/single-node.md#backupstuck'
+
+  # ------------------------------------------------------------------ kubernetes
+  - name: kubernetes alerts fire
+    interval: 1m
+    input_series:
+      - series: kube_job_failed{job="kube-state-metrics",namespace="email-gateway",job_name="mysql-backup-29420215",condition="true"}
+        values: 1x30
+      # Not a watched Job: ignored.
+      - series: kube_job_failed{job="kube-state-metrics",namespace="email-gateway",job_name="minio-buckets",condition="true"}
+        values: 1x30
+      - series: kube_pod_container_status_waiting_reason{job="kube-state-metrics",namespace="email-gateway",pod="api-7d9f-abcde",container="api",reason="CrashLoopBackOff"}
+        values: 1x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KubeJobFailed
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, namespace: email-gateway, job_name: mysql-backup-29420215 }
+            exp_annotations:
+              summary: 'Job mysql-backup-29420215 failed'
+              description: 'The Job mysql-backup-29420215 in email-gateway ended in Failed. Read its logs, fix the cause, then delete the failed Job (the alert stays until it is gone).'
+              runbook_url: 'docs/runbooks/single-node.md#kubejobfailed'
+      - eval_time: 20m
+        alertname: PodCrashLooping
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: email-gateway
+              pod: api-7d9f-abcde
+              container: api
+            exp_annotations:
+              summary: 'Container email-gateway/api-7d9f-abcde/api crash-looping'
+              description: 'The container has been in CrashLoopBackOff for 15 minutes.'
+              runbook_url: 'docs/runbooks/single-node.md#podcrashlooping'
+
+  - name: kubernetes alerts quiet
+    interval: 1m
+    input_series:
+      - series: kube_job_failed{job="kube-state-metrics",namespace="email-gateway",job_name="mysql-backup-29420215",condition="true"}
+        values: 0x30
+      - series: kube_pod_container_status_waiting_reason{job="kube-state-metrics",namespace="email-gateway",pod="api-7d9f-abcde",container="api",reason="CrashLoopBackOff"}
+        values: 0x30
+    alert_rule_test:
+      - { eval_time: 20m, alertname: KubeJobFailed }
+      - { eval_time: 20m, alertname: PodCrashLooping }
+
+  # ------------------------------------------------------------------ watchdog
+  - name: watchdog always fires
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: { severity: none }
+            exp_annotations:
+              summary: 'Watchdog: the alerting pipeline is alive'
+              runbook_url: 'docs/runbooks/single-node.md#watchdog'

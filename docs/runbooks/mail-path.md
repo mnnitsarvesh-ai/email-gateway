@@ -2,7 +2,7 @@
 
 Step 14.1 (audit finding MON-01). Rules [`mail-path.rules.yml`](../../infrastructure/monitoring/rules/mail-path.rules.yml), promtool test [`tests/mail-path.rules.test.yml`](../../infrastructure/monitoring/tests/mail-path.rules.test.yml). They watch the path every message takes: Postfix → smtp-adapter (policy, LMTP ingestion) → email-worker → policy-engine → delivery-worker. The detailed procedures stay in the existing SMTP runbooks linked below.
 
-Alerts are visible on the Prometheus `/alerts` page until Alertmanager routing exists (see [Not yet covered](#not-yet-covered)). Thresholds are starting values. No alert carries a tenant label; find the tenant behind a symptom in the smtp-adapter logs (`queueId`, `organizationId`), never through a new metric label.
+On the single-machine k3s target Alertmanager routes these alerts (critical: email at once; [single-node.md](single-node.md#alertmanager-routing)); on Compose they are visible on the Prometheus `/alerts` page only (see [Not yet covered](#not-yet-covered)). Thresholds are starting values. No alert carries a tenant label; find the tenant behind a symptom in the smtp-adapter logs (`queueId`, `organizationId`), never through a new metric label.
 
 Why these alerts are critical: a tempfail never loses mail at once, it keeps it in the Postfix queue, and Postfix bounces it to the sender after `maximal_queue_lifetime` (5 days, `infrastructure/postfix/main.cf`).
 
@@ -42,9 +42,14 @@ Why these alerts are critical: a tempfail never loses mail at once, it keeps it 
 
 ## Not yet covered
 
-These signals named in [smtp-gateway.md](../deployment/smtp-gateway.md#monitoring) have no exporter in the stack yet, so no rule can watch them. They are deployment work (single-machine target and step 10.3) and must exist before go-live:
+Updated 2026-12-05 (step K3S-1 WP2). On the **single-machine k3s target** the signals that were missing here are now watched by `single-node.rules.yml` and routed by Alertmanager ([single-node.md](single-node.md)):
 
-- Postfix queue size and oldest deferred message (postfix_exporter or a `postqueue -j` textfile collector). Until then check `postqueue -j | wc -l` daily ([smtp-queue-backlog.md](smtp-queue-backlog.md)).
-- redis-dkim reachability (it is not behind the `redis-exporter` target) and rspamd-outbound soft rejects.
-- Host disk, inode and memory (node-exporter).
-- Alertmanager with a receiver (email or webhook), so that these alerts page someone instead of only showing on `/alerts`.
+- Postfix queue size and oldest deferred message: `PostfixQueueGrowing`, `PostfixOldestDeferredOld`, `PostfixQueueMetricsMissing` (the `queue-metrics` sidecar, `postqueue -j` every 30 s).
+- redis-dkim reachability: `RedisDkimDown` (its own exporter on the `dkim-monitor` ACL user).
+- Host disk, inode, memory, CPU and clock: `HostDiskFillingUp`, `HostDataDiskLow`, `HostInodesLow`, `HostMemoryLow`, `HostCpuSaturated`, `HostClockSkew` (node-exporter).
+- Alertmanager with receivers: critical by email at once, warnings as a daily digest, an optional webhook, `Watchdog` to an external heartbeat. The alerts on this page page someone there.
+
+Still not covered anywhere:
+
+- rspamd-outbound soft rejects (no metric of the DKIM signer is scraped yet; step 10.3 dashboards).
+- The Compose stack and the AWS target: Compose has no Alertmanager (alerts stay on the Prometheus `/alerts` page; check `postqueue -j | wc -l` daily, [smtp-queue-backlog.md](smtp-queue-backlog.md)); the AWS target's routing and its managed-service equivalents are step 10.3.

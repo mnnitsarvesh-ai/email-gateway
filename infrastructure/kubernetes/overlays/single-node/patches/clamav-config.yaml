@@ -1,0 +1,41 @@
+# clamd/freshclam logging (step K3S-1 smoke finding): with the base pod (non-root after the
+# entrypoint drops privileges, read-only root) logging to /dev/stdout fails with "Too many levels
+# of symbolic links" and freshclam refuses to start. Log into the base's /var/log/clamav emptyDir
+# instead, as Compose does (infrastructure/clamav/clamd.conf). Otherwise identical to the base.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clamav-config
+data:
+  clamd.conf: |
+    # Production clamd (step 4.2 A7). Limits as infrastructure/clamav/clamd.conf (local), with
+    # concurrent reloads and more threads per pod.
+    LogTime yes
+    LogFile /var/log/clamav/clamd.log
+    Foreground yes
+    User clamav
+    LocalSocket /tmp/clamd.sock
+    TCPSocket 3310
+    TCPAddr 0.0.0.0
+    MaxThreads 8
+    MaxQueue 64
+    StreamMaxLength 30M
+    MaxScanSize 150M
+    MaxFileSize 30M
+    MaxRecursion 10
+    MaxFiles 2000
+    AlertExceedsMax yes
+    AlertOLE2Macros yes
+    AlertEncrypted no
+    HeuristicScanPrecedence no
+    ConcurrentDatabaseReload yes
+    SelfCheck 600
+  freshclam.conf: |
+    DatabaseDirectory /var/lib/clamav
+    UpdateLogFile /var/log/clamav/freshclam.log
+    LogTime yes
+    DatabaseOwner clamav
+    # Point at the environment's private mirror (recommended) or the public CDN.
+    DatabaseMirror database.clamav.net
+    Checks 24
+    NotifyClamd /etc/clamav/clamd.conf

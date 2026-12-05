@@ -1,0 +1,70 @@
+# node-exporter v1.9.1 DaemonSet (step K3S-1 D11): host CPU, memory, filesystems (the OS disk and
+# the data disk /srv/eg-data that holds the local-path volumes, which report no kubelet volume
+# stats), inodes and clock. hostNetwork and hostPID stay off; the host root filesystem is mounted
+# read-only. The textfile collector reads /var/lib/eg-node-exporter/textfile, where the backup
+# pods (eg_backup_*, eg_binlog_*) and the Postfix queue-metrics sidecars (postfix_queue_*) write
+# their .prom files atomically.
+apiVersion: v1
+kind: Service
+metadata:
+  name: node-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: node-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: node-exporter }
+  ports:
+    - { name: metrics, port: 9100, targetPort: metrics }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: node-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: node-exporter }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: node-exporter, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: node-exporter
+          image: prom/node-exporter:v1.9.1
+          args:
+            - --path.rootfs=/host/root
+            - --path.procfs=/host/root/proc
+            - --path.sysfs=/host/root/sys
+            - --collector.textfile.directory=/textfile
+            - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/kubelet/.+|var/lib/rancher/k3s/agent/containerd/.+)($|/)
+            - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$
+            - --web.listen-address=:9100
+          ports:
+            - { name: metrics, containerPort: 9100 }
+          readinessProbe:
+            httpGet: { path: /, port: metrics }
+            periodSeconds: 15
+          volumeMounts:
+            # No mountPropagation: it needs a shared host root mount, which not every host (or the
+            # smoke's k3s-in-Docker) has. A disk mounted after the pod started needs a pod restart.
+            - { name: root, mountPath: /host/root, readOnly: true }
+            - { name: textfile, mountPath: /textfile, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: root
+          hostPath: { path: /, type: Directory }
+        - name: textfile
+          hostPath: { path: /var/lib/eg-node-exporter/textfile, type: DirectoryOrCreate }

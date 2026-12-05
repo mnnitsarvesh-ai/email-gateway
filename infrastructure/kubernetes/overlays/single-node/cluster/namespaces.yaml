@@ -1,0 +1,25 @@
+# email-gateway: the apps (base), the data tier and the mail edge (step K3S-1 D2, D3). Pod Security
+# Admission: Postfix needs hostPort 25/587/2525 and the data-tier images start as root, which the
+# base's `restricted` level refuses, so this overlay enforces `privileged` and keeps `restricted`
+# as warn/audit. scripts/check-overlay.mjs compensates: only postfix and postfix-outbound may use a
+# host port, and every base workload must keep its restricted-compliant securityContext (ADR-0121).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: email-gateway
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+# eg-monitoring: Prometheus, Alertmanager and the exporters (WP2). The email-gateway
+# NetworkPolicies already admit scrapes from this namespace. `privileged` because node-exporter
+# needs hostPath mounts (root filesystem read-only, textfile collector directory).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: eg-monitoring
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

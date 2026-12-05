@@ -1,0 +1,69 @@
+# TEST-ONLY smoke overlay of the backup phase (step K3S-1 §7, restore drill): the shipped backup
+# phase with the :local backup image, the MinIO stand-in as the backups bucket (created
+# lock-enabled with versioning by smoke.sh drill-setup), and the age recipient of a per-run key
+# pair from the ConfigMap smoke-backup-age (created by smoke.sh; the private key never enters git).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - ../../../overlays/single-node/backup
+configMapGenerator:
+  - name: email-gateway-backup
+    behavior: merge
+    literals:
+      - BACKUP_S3_BUCKET=smoke-backups
+      - BACKUP_S3_PREFIX=email-gateway
+      - BACKUP_S3_REGION=us-east-1
+      - BACKUP_S3_ENDPOINT=http://minio:9000
+      - BACKUP_S3_FORCE_PATH_STYLE=true
+      - BACKUP_AGE_RECIPIENTS=see-configmap-smoke-backup-age
+images:
+  - name: registry.replace-per-environment.invalid/email-gateway/backup
+    newName: email-gateway/backup
+    newTag: local
+patches:
+  - target: { kind: CronJob, name: mysql-backup }
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: mysql-backup
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                initContainers:
+                  - name: textfile-permissions
+                    imagePullPolicy: Never
+                containers:
+                  - name: mysql-backup
+                    imagePullPolicy: Never
+                    env:
+                      - name: BACKUP_AGE_RECIPIENTS
+                        valueFrom:
+                          configMapKeyRef: { name: smoke-backup-age, key: BACKUP_AGE_RECIPIENTS }
+  - target: { kind: Deployment, name: binlog-shipper }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: binlog-shipper
+      spec:
+        template:
+          spec:
+            initContainers:
+              - name: textfile-permissions
+                imagePullPolicy: Never
+            containers:
+              - name: binlog-shipper
+                imagePullPolicy: Never
+                env:
+                  - name: BACKUP_AGE_RECIPIENTS
+                    valueFrom:
+                      configMapKeyRef: { name: smoke-backup-age, key: BACKUP_AGE_RECIPIENTS }
+  - target: { kind: PersistentVolumeClaim, name: binlog-staging }
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 1Gi

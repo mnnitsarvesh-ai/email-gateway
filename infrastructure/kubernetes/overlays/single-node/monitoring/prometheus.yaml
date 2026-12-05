@@ -1,0 +1,171 @@
+# Prometheus v3.6.0 (step K3S-1 D11): one replica, 20 GiB local-path PVC, 15 days retention.
+# Service discovery is namespaced (Roles in email-gateway, eg-monitoring and kube-system for the
+# Traefik pod): no cluster-wide read access. Config and rules come from the configMapGenerator of
+# this phase; the Rspamd controller password from the Secret prometheus-scrape
+# (generate-secrets.mjs).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-discovery
+  namespace: email-gateway
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+rules:
+  - apiGroups: ['']
+    resources: [pods, services, endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-discovery
+  namespace: email-gateway
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-discovery }
+subjects:
+  - { kind: ServiceAccount, name: prometheus, namespace: eg-monitoring }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-discovery
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+rules:
+  - apiGroups: ['']
+    resources: [pods, services, endpoints]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-discovery
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-discovery }
+subjects:
+  - { kind: ServiceAccount, name: prometheus, namespace: eg-monitoring }
+---
+# Traefik's metrics port is not on a Service in the k3s chart: pod discovery in kube-system.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eg-prometheus-discovery
+  namespace: kube-system
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eg-prometheus-discovery
+  namespace: kube-system
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: eg-prometheus-discovery }
+subjects:
+  - { kind: ServiceAccount, name: prometheus, namespace: eg-monitoring }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-data
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: { storage: 20Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: prometheus }
+  ports:
+    - { name: web, port: 9090, targetPort: web }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  # One writer of the TSDB on a RWO volume.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: prometheus }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      serviceAccountName: prometheus
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.6.0
+          args:
+            - --config.file=/etc/prometheus/config/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=15d
+            - --storage.tsdb.retention.size=18GB
+            - --web.listen-address=:9090
+          ports:
+            - { name: web, containerPort: 9090 }
+          readinessProbe:
+            httpGet: { path: /-/ready, port: web }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /-/healthy, port: web }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          volumeMounts:
+            - { name: data, mountPath: /prometheus }
+            - { name: config, mountPath: /etc/prometheus/config, readOnly: true }
+            - { name: rules, mountPath: /etc/prometheus/rules, readOnly: true }
+            - { name: secrets, mountPath: /etc/prometheus/secrets, readOnly: true }
+          resources:
+            requests: { cpu: 250m, memory: 1Gi }
+            limits: { memory: 2Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: prometheus-data }
+        - name: config
+          configMap: { name: prometheus-config }
+        # The repository's rule files in three ConfigMaps (each well below the 256 KiB
+        # last-applied annotation limit of `kubectl apply`), merged into one directory.
+        - name: rules
+          projected:
+            sources:
+              - configMap: { name: prometheus-rules-a }
+              - configMap: { name: prometheus-rules-b }
+              - configMap: { name: prometheus-rules-c }
+        - name: secrets
+          secret: { secretName: prometheus-scrape, defaultMode: 0440 }

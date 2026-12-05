@@ -1,0 +1,8 @@
+# TLS from Let's Encrypt (step K3S-1 D4, the default): cert-manager Certificates for the portal,
+# api, click and mx hosts with the ClusterIssuer letsencrypt-http01 (cluster phase), solved over
+# HTTP-01 by the bundled Traefik on port 80. dnsNames are replaced from site.env by the apps
+# phase. The Secret names are the ones the base Ingresses and the Postfix StatefulSets mount.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - certificates.yaml

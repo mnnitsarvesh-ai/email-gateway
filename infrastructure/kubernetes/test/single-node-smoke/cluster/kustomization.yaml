@@ -1,0 +1,13 @@
+# TEST-ONLY smoke overlay (step K3S-1 §7): the shipped cluster phase with a self-signed issuer in
+# place of Let's Encrypt (no ACME endpoint is ever called). Never referenced by the shipped overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../overlays/single-node/cluster
+patches:
+  - target: { kind: ClusterIssuer, name: letsencrypt-http01 }
+    patch: |-
+      - op: replace
+        path: /spec
+        value:
+          selfSigned: {}

@@ -1,0 +1,27 @@
+# DB connection budget (step K3S-1 D2, DATA-09). Most services take the pool size from the URL's
+# connection_limit (generate-secrets.mjs); the ato-worker overrides it with its own key, so it is
+# set here to the per-account limit of 4. (mailbox-worker sizes its pool in code (20) and the
+# intel-worker as TI_SYNC_CONCURRENCY + 4; both are counted in the design note's budget.)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ato-detect
+spec:
+  template:
+    spec:
+      containers:
+        - name: ato-detect
+          env:
+            - { name: ATO_DATABASE_CONNECTION_LIMIT, value: '4' }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ato-respond
+spec:
+  template:
+    spec:
+      containers:
+        - name: ato-respond
+          env:
+            - { name: ATO_DATABASE_CONNECTION_LIMIT, value: '4' }

@@ -1,0 +1,8 @@
+# TEST-ONLY: smoke-sized writer (the shipped zz-production-primary.cnf sizes a 64 GiB host).
+[mysqld]
+innodb_buffer_pool_size = 256M
+max_connections = 400
+binlog_expire_logs_seconds = 604800
+sync_binlog = 1
+innodb_flush_log_at_trx_commit = 1
+report_host = mysql

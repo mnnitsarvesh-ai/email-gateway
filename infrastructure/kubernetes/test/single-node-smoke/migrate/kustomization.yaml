@@ -1,0 +1,15 @@
+# TEST-ONLY smoke overlay of the migrate phase: :local db-migrate image.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../overlays/single-node/migrate
+images:
+  - name: registry.replace-per-environment.invalid/email-gateway/db-migrate
+    newName: email-gateway/db-migrate
+    newTag: local
+patches:
+  - target: { kind: Job, name: db-migrate }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never

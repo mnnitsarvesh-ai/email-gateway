@@ -1,0 +1,17 @@
+# Phase `backup` (step K3S-1 D8, ADR-0122; blockers DATA-04 / OPS-01): CronJob mysql-backup (full
+# dump from the replica, 02:15 UTC) and Deployment binlog-shipper (continuous binlogs from the
+# primary), the backup image of infrastructure/backup, BACKUP_* of site.env. Needs the Secrets
+# email-gateway-mysql (backup-user/-password) and email-gateway-s3-backup of
+# generated/secrets.yaml and the data phase. deploy.sh refuses it while BACKUP_AGE_RECIPIENTS is a
+# placeholder. Render: scripts/render.sh backup.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - backup.yaml
+components:
+  - ../components/images
+configMapGenerator:
+  # site.env; the pods read only its BACKUP_* keys (configMapKeyRef).
+  - name: email-gateway-backup
+    envs: [../site.env]

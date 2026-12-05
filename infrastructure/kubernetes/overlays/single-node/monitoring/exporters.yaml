@@ -1,0 +1,290 @@
+# Exporters of the data tier and the probe exporter (step K3S-1 D11), all in eg-monitoring (the
+# email-gateway NetworkPolicy allow-monitoring admits this namespace on 3306, 6379, 25 and 587).
+#   - mysqld-exporter x2 (prom/mysqld-exporter v0.21.0, the gateway_exporter account of
+#     01-users.sh: PROCESS, REPLICATION CLIENT, performance_schema only) -> jobs mysql, mysql-replica
+#   - redis-exporter x2 (oliver006/redis_exporter v1.97.0) -> jobs redis (password of the cache
+#     Redis) and redis-dkim (the dkim-monitor ACL user: PING/INFO/CLIENT LIST/CONFIG GET/LATENCY,
+#     no key access)
+#   - blackbox-exporter v0.27.0 (HTTPS and SMTP STARTTLS probes, modules in blackbox.yml)
+# Credentials come from the Secrets mysqld-exporter and redis-exporter (generate-secrets.mjs) as
+# environment variables read by the exporters, as in the Compose observability profile.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysqld-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: mysqld-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: mysqld-exporter }
+  ports:
+    - { name: metrics, port: 9104, targetPort: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysqld-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: mysqld-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mysqld-exporter }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mysqld-exporter, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mysqld-exporter
+          image: prom/mysqld-exporter:v0.21.0
+          args:
+            - --mysqld.address=mysql.email-gateway.svc:3306
+            - --mysqld.username=$(MYSQLD_EXPORTER_USER)
+          env:
+            - name: MYSQLD_EXPORTER_USER
+              valueFrom: { secretKeyRef: { name: mysqld-exporter, key: user } }
+            - name: MYSQLD_EXPORTER_PASSWORD
+              valueFrom: { secretKeyRef: { name: mysqld-exporter, key: password } }
+          ports:
+            - { name: metrics, containerPort: 9104 }
+          readinessProbe:
+            httpGet: { path: /, port: metrics }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysqld-exporter-replica
+  namespace: eg-monitoring
+  labels:
+    { app.kubernetes.io/name: mysqld-exporter-replica, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: mysqld-exporter-replica }
+  ports:
+    - { name: metrics, port: 9104, targetPort: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysqld-exporter-replica
+  namespace: eg-monitoring
+  labels:
+    { app.kubernetes.io/name: mysqld-exporter-replica, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mysqld-exporter-replica }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: mysqld-exporter-replica,
+          app.kubernetes.io/part-of: email-gateway,
+        }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mysqld-exporter
+          image: prom/mysqld-exporter:v0.21.0
+          args:
+            - --mysqld.address=mysql-replica.email-gateway.svc:3306
+            - --mysqld.username=$(MYSQLD_EXPORTER_USER)
+          env:
+            - name: MYSQLD_EXPORTER_USER
+              valueFrom: { secretKeyRef: { name: mysqld-exporter, key: user } }
+            - name: MYSQLD_EXPORTER_PASSWORD
+              valueFrom: { secretKeyRef: { name: mysqld-exporter, key: password } }
+          ports:
+            - { name: metrics, containerPort: 9104 }
+          readinessProbe:
+            httpGet: { path: /, port: metrics }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: redis-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: redis-exporter }
+  ports:
+    - { name: metrics, port: 9121, targetPort: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: redis-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: redis-exporter }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: redis-exporter, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 59000
+        runAsGroup: 59000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis-exporter
+          image: oliver006/redis_exporter:v1.97.0-alpine
+          env:
+            - { name: REDIS_ADDR, value: redis://redis.email-gateway.svc:6379 }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-exporter, key: redis-password } }
+          ports:
+            - { name: metrics, containerPort: 9121 }
+          readinessProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-dkim-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: redis-dkim-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: redis-dkim-exporter }
+  ports:
+    - { name: metrics, port: 9121, targetPort: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-dkim-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: redis-dkim-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: redis-dkim-exporter }
+  template:
+    metadata:
+      labels:
+        { app.kubernetes.io/name: redis-dkim-exporter, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 59000
+        runAsGroup: 59000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis-exporter
+          image: oliver006/redis_exporter:v1.97.0-alpine
+          env:
+            - { name: REDIS_ADDR, value: redis://redis-dkim.email-gateway.svc:6379 }
+            - { name: REDIS_USER, value: dkim-monitor }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-exporter, key: dkim-monitor-password } }
+          ports:
+            - { name: metrics, containerPort: 9121 }
+          readinessProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: blackbox-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: blackbox-exporter }
+  ports:
+    - { name: http, port: 9115, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter
+  namespace: eg-monitoring
+  labels: { app.kubernetes.io/name: blackbox-exporter, app.kubernetes.io/part-of: email-gateway }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: blackbox-exporter }
+  template:
+    metadata:
+      labels:
+        { app.kubernetes.io/name: blackbox-exporter, app.kubernetes.io/part-of: email-gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: blackbox-exporter
+          image: prom/blackbox-exporter:v0.27.0
+          args:
+            - --config.file=/etc/blackbox/blackbox.yml
+            - --web.listen-address=:9115
+          ports:
+            - { name: http, containerPort: 9115 }
+          readinessProbe:
+            httpGet: { path: /-/healthy, port: http }
+            periodSeconds: 15
+          volumeMounts:
+            - { name: config, mountPath: /etc/blackbox, readOnly: true }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: config
+          configMap: { name: blackbox-config }

@@ -1,0 +1,242 @@
+# Inbound Rspamd and the outbound DKIM signer (step K3S-1 D3; Compose services rspamd and
+# rspamd-outbound; docs/deployment/rspamd.md, smtp-gateway.md). The repo's unchanged entrypoints
+# render secrets and environment into memory-backed local.d/override.d at start; the static config
+# comes from one ConfigMap per config directory, mounted at /opt/rspamd/<dir>.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rspamd
+  labels: { app.kubernetes.io/name: rspamd, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: rspamd }
+  ports:
+    - { name: milter, port: 11332, targetPort: milter }
+    - { name: normal, port: 11333, targetPort: normal }
+    - { name: controller, port: 11334, targetPort: controller }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rspamd
+  labels:
+    {
+      app.kubernetes.io/name: rspamd,
+      app.kubernetes.io/component: scan-engine,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rspamd }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: rspamd,
+          app.kubernetes.io/component: scan-engine,
+          app.kubernetes.io/part-of: email-gateway,
+        }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 11333
+        runAsGroup: 11333
+        fsGroup: 11333
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: rspamd
+          image: rspamd/rspamd:3.12
+          command: [/bin/sh, /opt/rspamd/entrypoint.sh]
+          env:
+            # Redis: the stable redis-rspamd Service name (the container resolver resolves it;
+            # RSPAMD_DNS_SERVERS stays empty = cluster DNS, see the guide for a local resolver).
+            - { name: REDIS_SERVERS, value: 'redis-rspamd:6379' }
+            - { name: REDIS_PASSWORD_FILE, value: /var/run/secrets/redis/password }
+            - { name: RSPAMD_REDIS_DB, value: '1' }
+            - {
+                name: RSPAMD_CONTROLLER_PASSWORD_FILE,
+                value: /var/run/secrets/rspamd/controller-password,
+              }
+            - name: RSPAMD_CONTROLLER_ENABLE_PASSWORD_FILE
+              value: /var/run/secrets/rspamd/controller-enable-password
+            - { name: RSPAMD_DNS_SERVERS, value: '' }
+            - { name: RSPAMD_NORMAL_WORKERS, value: '2' }
+            - { name: RSPAMD_BAYES_MIN_LEARNS, value: '200' }
+            - { name: RSPAMD_MAX_MESSAGE_BYTES, value: '52428800' }
+            - name: RSPAMD_RBL_PROFILE
+              valueFrom: { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_RBL_PROFILE } }
+            - name: RSPAMD_PHISH_FEEDS
+              valueFrom: { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_PHISH_FEEDS } }
+            - name: RSPAMD_BAD_URL_MAP_URL
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_BAD_URL_MAP_URL } }
+            - name: RSPAMD_MILTER_REJECT_SCORE
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_MILTER_REJECT_SCORE } }
+            - name: RSPAMD_MILTER_DMARC_REJECT
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_MILTER_DMARC_REJECT } }
+            - name: RSPAMD_AUTHSERV_ID
+              valueFrom: { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_AUTHSERV_ID } }
+            - name: RSPAMD_ARC_TRUSTED_SEALERS
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_ARC_TRUSTED_SEALERS } }
+            - name: RSPAMD_JOURNAL_INTAKE_DOMAIN
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: JOURNAL_INTAKE_DOMAIN } }
+            # Optional Spamhaus DQS key (owner input; empty = Rspamd's default RBL list).
+            - name: RSPAMD_SPAMHAUS_DQS_KEY_FILE
+              value: /var/run/secrets/rspamd/spamhaus-dqs-key
+          ports:
+            - { name: milter, containerPort: 11332 }
+            - { name: normal, containerPort: 11333 }
+            - { name: controller, containerPort: 11334 }
+          readinessProbe:
+            exec: { command: [rspamc, '-h', '127.0.0.1:11334', stat] }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: [rspamc, '-h', '127.0.0.1:11334', stat] }
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            timeoutSeconds: 10
+          volumeMounts:
+            - { name: entrypoint, mountPath: /opt/rspamd/entrypoint.sh, subPath: entrypoint.sh }
+            - { name: local-d, mountPath: /opt/rspamd/local.d }
+            - { name: override-d, mountPath: /opt/rspamd/override.d }
+            - { name: maps, mountPath: /opt/rspamd/maps }
+            - { name: rendered-local, mountPath: /etc/rspamd/local.d }
+            - { name: rendered-override, mountPath: /etc/rspamd/override.d }
+            - { name: state, mountPath: /var/lib/rspamd }
+            - { name: redis, mountPath: /var/run/secrets/redis, readOnly: true }
+            - { name: secrets, mountPath: /var/run/secrets/rspamd, readOnly: true }
+          resources:
+            requests: { cpu: 250m, memory: 1Gi }
+            limits: { memory: 1536Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: entrypoint
+          configMap: { name: rspamd-entrypoint, defaultMode: 0555 }
+        - name: local-d
+          configMap: { name: rspamd-local-d }
+        - name: override-d
+          configMap: { name: rspamd-override-d }
+        - name: maps
+          configMap: { name: rspamd-maps }
+        - name: rendered-local
+          emptyDir: { medium: Memory, sizeLimit: 8Mi }
+        - name: rendered-override
+          emptyDir: { medium: Memory, sizeLimit: 8Mi }
+        # Hyperscan caches and downloaded maps (rebuilt after a restart).
+        - name: state
+          emptyDir: { sizeLimit: 2Gi }
+        - name: redis
+          secret: { secretName: email-gateway-redis, items: [{ key: password, path: password }] }
+        - name: secrets
+          secret:
+            secretName: email-gateway-rspamd
+            items:
+              - { key: controller-password, path: controller-password }
+              - { key: controller-enable-password, path: controller-enable-password }
+              - { key: spamhaus-dqs-key, path: spamhaus-dqs-key }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rspamd-outbound
+  labels: { app.kubernetes.io/name: rspamd-outbound, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: rspamd-outbound }
+  ports:
+    - { name: milter, port: 11332, targetPort: milter }
+---
+# DKIM signer: milter of postfix-outbound's 10027 listener only (NetworkPolicy: ingress from
+# postfix-outbound only, Compose's isolated dkim-signing network). Reads keys as dkim-reader.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rspamd-outbound
+  labels:
+    {
+      app.kubernetes.io/name: rspamd-outbound,
+      app.kubernetes.io/component: dkim-signer,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rspamd-outbound }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: rspamd-outbound,
+          app.kubernetes.io/component: dkim-signer,
+          app.kubernetes.io/part-of: email-gateway,
+        }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 11333
+        runAsGroup: 11333
+        fsGroup: 11333
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: rspamd
+          image: rspamd/rspamd:3.12
+          command: [/bin/sh, /opt/rspamd/entrypoint.sh]
+          env:
+            - { name: REDIS_DKIM_SERVERS, value: 'redis-dkim:6379' }
+            # The dkim-reader password as a file (the entrypoint renders it into the tmpfs config).
+            - name: REDIS_DKIM_READER_PASSWORD_FILE
+              value: /run/secrets/redis-dkim/reader-password
+          ports:
+            - { name: milter, containerPort: 11332 }
+          readinessProbe:
+            exec: { command: [rspamc, '-h', '127.0.0.1:11334', stat] }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: [rspamc, '-h', '127.0.0.1:11334', stat] }
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: entrypoint
+              mountPath: /opt/rspamd/entrypoint.sh
+              subPath: entrypoint.sh
+            - { name: local-d, mountPath: /opt/rspamd/local.d }
+            - { name: rendered-local, mountPath: /etc/rspamd/local.d }
+            - { name: state, mountPath: /var/lib/rspamd }
+            - { name: redis-dkim-reader, mountPath: /run/secrets/redis-dkim, readOnly: true }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: entrypoint
+          configMap: { name: rspamd-outbound-entrypoint, defaultMode: 0555 }
+        - name: local-d
+          configMap: { name: rspamd-outbound-local-d }
+        - name: rendered-local
+          emptyDir: { medium: Memory, sizeLimit: 8Mi }
+        - name: state
+          emptyDir: { sizeLimit: 512Mi }
+        # The reader password only (fsGroup 11333 makes it readable by the pod user).
+        - name: redis-dkim-reader
+          secret:
+            secretName: email-gateway-redis-dkim
+            defaultMode: 0440
+            items: [{ key: reader-password, path: reader-password }]

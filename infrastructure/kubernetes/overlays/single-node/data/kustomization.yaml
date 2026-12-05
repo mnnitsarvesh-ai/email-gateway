@@ -1,0 +1,172 @@
+# Phase `data` (step K3S-1 D1-D3): MySQL writer + replica, Redis, redis-dkim, RabbitMQ, OpenSearch,
+# Rspamd (inbound + DKIM signer) and the two Postfix StatefulSets, plus the Jobs
+# mysql-replica-setup and rabbitmq-init. Config files are read from infrastructure/** through
+# configMapGenerator (render with --load-restrictor LoadRestrictionsNone: scripts/render.sh).
+# Needs the Secrets of generated/secrets.yaml and, for Postfix, the mx-tls certificate Secret
+# (components/tls-letsencrypt in the apps phase, or a BYO Secret; deploy.sh orders this).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - mysql.yaml
+  - redis.yaml
+  - rabbitmq.yaml
+  - rspamd.yaml
+  - postfix.yaml
+components:
+  - ../components/images
+patches:
+  # Postfix queue metrics (step K3S-1 D11): a `queue-metrics` sidecar in both Postfix
+  # StatefulSets, running the same Postfix image with infrastructure/postfix/queue-metrics.sh
+  # (ConfigMap postfix-queue-metrics): `postqueue -j` every 30 s over the shared spool volume
+  # (postqueue is setgid postdrop and reaches the showq socket in public/), written atomically as
+  # postfix_<role>.prom into the node-exporter textfile directory on the host. Root in the
+  # container like the Postfix container (root/postfix-owned spool); no ports. The image is
+  # written as the release placeholder of components/images (that component runs before these
+  # patches), so deploy.sh --registry/--tag and the smoke overlay's images: rewrite it too.
+  - target: { kind: StatefulSet, name: ^postfix$ }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/-
+        value:
+          name: queue-metrics
+          image: registry.replace-per-environment.invalid/email-gateway/postfix:replace-with-release-tag
+          command: [/bin/sh, /opt/eg-queue-metrics/queue-metrics.sh]
+          env:
+            - { name: QUEUE_METRICS_ROLE, value: inbound }
+            - { name: METRICS_TEXTFILE_DIR, value: /textfile }
+            - { name: QUEUE_METRICS_INTERVAL, value: '30' }
+          volumeMounts:
+            - { name: spool, mountPath: /var/spool/postfix }
+            - { name: textfile, mountPath: /textfile }
+            - { name: queue-metrics, mountPath: /opt/eg-queue-metrics, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: textfile
+          hostPath: { path: /var/lib/eg-node-exporter/textfile, type: DirectoryOrCreate }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: queue-metrics
+          configMap: { name: postfix-queue-metrics, defaultMode: 0555 }
+  - target: { kind: StatefulSet, name: ^postfix-outbound$ }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/-
+        value:
+          name: queue-metrics
+          image: registry.replace-per-environment.invalid/email-gateway/postfix-outbound:replace-with-release-tag
+          command: [/bin/sh, /opt/eg-queue-metrics/queue-metrics.sh]
+          env:
+            - { name: QUEUE_METRICS_ROLE, value: outbound }
+            - { name: METRICS_TEXTFILE_DIR, value: /textfile }
+            - { name: QUEUE_METRICS_INTERVAL, value: '30' }
+          volumeMounts:
+            - { name: spool, mountPath: /var/spool/postfix }
+            - { name: textfile, mountPath: /textfile }
+            - { name: queue-metrics, mountPath: /opt/eg-queue-metrics, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: textfile
+          hostPath: { path: /var/lib/eg-node-exporter/textfile, type: DirectoryOrCreate }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: queue-metrics
+          configMap: { name: postfix-queue-metrics, defaultMode: 0555 }
+configMapGenerator:
+  # Non-secret site settings for the Postfix/Rspamd env (configMapKeyRef).
+  - name: email-gateway-site
+    envs: [../site.env]
+  - name: mysql-config
+    files:
+      - gateway.cnf=../../../../mysql/conf.d/gateway.cnf
+      - primary-role.cnf=../../../../mysql/primary/role.cnf
+      - replica-role.cnf=../../../../mysql/replica/role.cnf
+      - mysql/zz-production-primary.cnf
+      - mysql/zz-production-replica.cnf
+  - name: mysql-init
+    files:
+      - 01-users.sh=../../../../mysql/init/01-users.sh
+      - setup-replica.sh=../../../../mysql/replica/setup-replica.sh
+      - replica-entrypoint.sh=../../../../mysql/replica/entrypoint.sh
+  - name: redis-dkim-entrypoint
+    files:
+      - entrypoint.sh=../../../../redis-dkim/entrypoint.sh
+  # Queue-metrics sidecar script of both Postfix StatefulSets (step K3S-1 D11).
+  - name: postfix-queue-metrics
+    files:
+      - queue-metrics.sh=../../../../postfix/queue-metrics.sh
+  - name: rabbitmq-config
+    files:
+      - rabbitmq.conf=../../../../rabbitmq/rabbitmq.conf
+  - name: rabbitmq-topology
+    files:
+      - init.mjs=../../../../rabbitmq/init.mjs
+      - definitions.json=../../../../rabbitmq/definitions.json
+  - name: rspamd-entrypoint
+    files:
+      - entrypoint.sh=../../../../rspamd/entrypoint.sh
+  # One ConfigMap per Rspamd config directory (the files of each directory are flat).
+  - name: rspamd-local-d
+    files:
+      - arc.conf=../../../../rspamd/local.d/arc.conf
+      - asn.conf=../../../../rspamd/local.d/asn.conf
+      - clickhouse.conf=../../../../rspamd/local.d/clickhouse.conf
+      - composites.conf=../../../../rspamd/local.d/composites.conf
+      - elastic.conf=../../../../rspamd/local.d/elastic.conf
+      - external_services.conf=../../../../rspamd/local.d/external_services.conf
+      - groups.conf=../../../../rspamd/local.d/groups.conf
+      - hfilter.conf=../../../../rspamd/local.d/hfilter.conf
+      - history_redis.conf=../../../../rspamd/local.d/history_redis.conf
+      - metric_exporter.conf=../../../../rspamd/local.d/metric_exporter.conf
+      - mime_types.conf=../../../../rspamd/local.d/mime_types.conf
+      - neural.conf=../../../../rspamd/local.d/neural.conf
+      - reputation.conf=../../../../rspamd/local.d/reputation.conf
+      - rspamd_update.conf=../../../../rspamd/local.d/rspamd_update.conf
+      - settings.conf=../../../../rspamd/local.d/settings.conf
+      - url_redirector.conf=../../../../rspamd/local.d/url_redirector.conf
+      - worker-fuzzy.inc=../../../../rspamd/local.d/worker-fuzzy.inc
+      - worker-proxy.inc=../../../../rspamd/local.d/worker-proxy.inc
+  - name: rspamd-override-d
+    files:
+      - fuzzy_check.conf=../../../../rspamd/override.d/fuzzy_check.conf
+  - name: rspamd-maps
+    files:
+      - eg_bad_urls.map=../../../../rspamd/maps/eg_bad_urls.map
+  - name: rspamd-outbound-entrypoint
+    files:
+      - entrypoint.sh=../../../../rspamd-outbound/entrypoint.sh
+  - name: rspamd-outbound-local-d
+    files:
+      - actions.conf=../../../../rspamd-outbound/local.d/actions.conf
+      - arc.conf=../../../../rspamd-outbound/local.d/arc.conf
+      - asn.conf=../../../../rspamd-outbound/local.d/asn.conf
+      - dkim_signing.conf=../../../../rspamd-outbound/local.d/dkim_signing.conf
+      - dmarc.conf=../../../../rspamd-outbound/local.d/dmarc.conf
+      - force_actions.conf=../../../../rspamd-outbound/local.d/force_actions.conf
+      - fuzzy_check.conf=../../../../rspamd-outbound/local.d/fuzzy_check.conf
+      - greylist.conf=../../../../rspamd-outbound/local.d/greylist.conf
+      - hfilter.conf=../../../../rspamd-outbound/local.d/hfilter.conf
+      - history_redis.conf=../../../../rspamd-outbound/local.d/history_redis.conf
+      - milter_headers.conf=../../../../rspamd-outbound/local.d/milter_headers.conf
+      - neural.conf=../../../../rspamd-outbound/local.d/neural.conf
+      - options.inc=../../../../rspamd-outbound/local.d/options.inc
+      - phishing.conf=../../../../rspamd-outbound/local.d/phishing.conf
+      - ratelimit.conf=../../../../rspamd-outbound/local.d/ratelimit.conf
+      - rbl.conf=../../../../rspamd-outbound/local.d/rbl.conf
+      - replies.conf=../../../../rspamd-outbound/local.d/replies.conf
+      - spf.conf=../../../../rspamd-outbound/local.d/spf.conf
+      - url_redirector.conf=../../../../rspamd-outbound/local.d/url_redirector.conf
+      - whitelist.conf=../../../../rspamd-outbound/local.d/whitelist.conf
+      - worker-controller.inc=../../../../rspamd-outbound/local.d/worker-controller.inc
+      - worker-normal.inc=../../../../rspamd-outbound/local.d/worker-normal.inc
+      - worker-proxy.inc=../../../../rspamd-outbound/local.d/worker-proxy.inc

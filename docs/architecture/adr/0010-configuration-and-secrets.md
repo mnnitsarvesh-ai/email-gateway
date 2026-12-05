@@ -1,6 +1,6 @@
 # ADR-0010: Validated configuration, file-mounted secrets, least-privilege DB accounts
 
-**Status:** Accepted
+**Status:** Accepted (amended by [ADR-0121](0121-single-node-k3s-topology.md): on the single-node k3s target the Secrets come from `generate-secrets.mjs`, not External Secrets)
 
 **Decision.**
 

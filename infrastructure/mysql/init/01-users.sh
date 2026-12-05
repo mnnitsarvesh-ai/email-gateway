@@ -1,6 +1,6 @@
 #!/bin/bash
-# Creates the gateway's MySQL accounts. Credentials come from the environment, never from this
-# file. Idempotent (CREATE USER IF NOT EXISTS + GRANT only), so it is safe to re-run:
+# Creates the gateway's MySQL accounts. Credentials come from the environment (or from files named
+# by <VAR>_FILE), never from this file. Idempotent (CREATE USER IF NOT EXISTS + GRANT only), so it is safe to re-run:
 #
 #   - On first start of an empty data volume, the mysql image runs it from
 #     /docker-entrypoint-initdb.d and it connects over the local socket.
@@ -38,10 +38,39 @@
 #              digests; never row data. Optional: skipped with a notice while
 #              MYSQL_EXPORTER_USER / MYSQL_EXPORTER_PASSWORD are unset or empty (an .env from
 #              before ATP-9). The account replicates to the replica with the other accounts.
+#   backup     the single-node k3s backups (step K3S-1 D8, ADR-0122): the nightly mysqldump from
+#              the replica (CronJob mysql-backup) and the binlog shipper on the primary (Deployment
+#              binlog-shipper). SELECT, SHOW VIEW, TRIGGER, EVENT, LOCK TABLES on the gateway
+#              schema; RELOAD (FLUSH BINARY LOGS, the dump's brief FLUSH TABLES WITH READ LOCK),
+#              REPLICATION CLIENT (SHOW REPLICA STATUS, SHOW BINARY LOGS), REPLICATION SLAVE
+#              (mysqlbinlog --read-from-remote-server), REPLICATION_SLAVE_ADMIN (STOP/START
+#              REPLICA SQL_THREAD around the dump) and SHOW_ROUTINE on *.*. No write privilege.
+#              Optional: skipped with a notice while MYSQL_BACKUP_USER / MYSQL_BACKUP_PASSWORD are
+#              unset or empty (Compose never sets them; the k3s overlay does).
 #
 # Existing passwords are not changed (IF NOT EXISTS). After regenerating .env, see
 # docs/runbooks/local-stack.md.
 set -euo pipefail
+
+# Every password may come from a file instead: <VAR>_FILE names a mounted Secret file (the
+# single-node k3s target, step K3S-1; Compose keeps the plain variables). A set variable wins.
+# The value lands in a shell variable of this script only, never in the environment of a child.
+file_env() {
+  local var="$1" file_var="${1}_FILE"
+  if [[ -z "${!var:-}" && -n "${!file_var:-}" ]]; then
+    [[ -r "${!file_var}" ]] || {
+      echo "01-users.sh: ${file_var} (${!file_var}) is not readable" >&2
+      exit 1
+    }
+    printf -v "$var" '%s' "$(<"${!file_var}")"
+  fi
+}
+for _var in MYSQL_ROOT_PASSWORD MYSQL_APP_PASSWORD MYSQL_MIGRATOR_PASSWORD MYSQL_READER_PASSWORD \
+  MYSQL_REPLICATION_PASSWORD MYSQL_CLICK_PASSWORD MYSQL_INTEL_PASSWORD MYSQL_EXPORTER_PASSWORD \
+  MYSQL_BACKUP_PASSWORD; do
+  file_env "$_var"
+done
+unset _var
 
 : "${MYSQL_ROOT_PASSWORD:?}" "${MYSQL_DATABASE:?}"
 : "${MYSQL_APP_USER:?}" "${MYSQL_APP_PASSWORD:?}"
@@ -55,6 +84,9 @@ MYSQL_INTEL_PASSWORD="${MYSQL_INTEL_PASSWORD:-}"
 # Optional (step ATP-9): the mysqld-exporter account.
 MYSQL_EXPORTER_USER="${MYSQL_EXPORTER_USER:-}"
 MYSQL_EXPORTER_PASSWORD="${MYSQL_EXPORTER_PASSWORD:-}"
+# Optional (step K3S-1): the backup account of the single-node k3s target.
+MYSQL_BACKUP_USER="${MYSQL_BACKUP_USER:-}"
+MYSQL_BACKUP_PASSWORD="${MYSQL_BACKUP_PASSWORD:-}"
 
 # Schema names in GRANT ... ON `db`.* treat `_` and `%` as wildcards; escape `_` so the
 # throwaway-schema grants match exactly one schema each.
@@ -202,4 +234,20 @@ FLUSH PRIVILEGES;"
 
   # As above: the statements (which contain the password) go to the client on stdin.
   MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot <<<"${exporter_sql}"
+fi
+
+# Step K3S-1 (D8, ADR-0122): the backup account of the single-node k3s target. Read-only on the
+# schema plus the replication-level privileges the dump and the binlog shipper need; never a write
+# privilege. Optional, so Compose (which never sets it) behaves exactly as before.
+if [[ -z "${MYSQL_BACKUP_USER}" || -z "${MYSQL_BACKUP_PASSWORD}" ]]; then
+  echo "01-users.sh: notice: MYSQL_BACKUP_USER / MYSQL_BACKUP_PASSWORD not set; backup account skipped (single-node k3s target only)" >&2
+else
+  backup_sql="CREATE USER IF NOT EXISTS '${MYSQL_BACKUP_USER}'@'%' IDENTIFIED BY '${MYSQL_BACKUP_PASSWORD}' WITH MAX_USER_CONNECTIONS 6;
+GRANT SELECT, SHOW VIEW, TRIGGER, EVENT, LOCK TABLES ON \`${MYSQL_DATABASE}\`.* TO '${MYSQL_BACKUP_USER}'@'%';
+GRANT RELOAD, REPLICATION CLIENT, REPLICATION SLAVE ON *.* TO '${MYSQL_BACKUP_USER}'@'%';
+GRANT REPLICATION_SLAVE_ADMIN, SHOW_ROUTINE ON *.* TO '${MYSQL_BACKUP_USER}'@'%';
+FLUSH PRIVILEGES;"
+
+  # As above: the statements (which contain the password) go to the client on stdin.
+  MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql "${connection[@]}" -uroot <<<"${backup_sql}"
 fi

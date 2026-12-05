@@ -18,3 +18,17 @@ infrastructure/kubernetes
 tests/portal-e2e/.auth
 tests/portal-e2e/test-results
 tests/portal-e2e/playwright-report
+# Secrets and key material never enter an image (SEC-01, step K3S-1 D13). No Dockerfile COPYs a
+# matching path (checked against every `COPY . .` build context; the infra images build from
+# their own directories).
+secrets/
+**/secrets/
+.local/
+**/generated/
+*.pem
+**/*.pem
+*.key
+**/*.key
+*.age
+**/*.age
+**/owner-inputs.env

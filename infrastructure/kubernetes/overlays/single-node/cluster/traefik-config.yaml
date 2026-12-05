@@ -1,0 +1,34 @@
+# The Traefik that k3s bundles (kube-system/traefik, step K3S-1 D4). HelmChartConfig values merge
+# into k3s' own chart values:
+#   - web (80) permanently redirects to websecure (443). cert-manager's HTTP-01 solver Ingress has
+#     no entrypoint annotation, so Traefik routes it on websecure too; Let's Encrypt follows the
+#     redirect and does not check the certificate presented there, so HTTP-01 keeps working;
+#   - externalTrafficPolicy Local keeps the client source address (HTTP_TRUST_PROXY=1 and
+#     PORTAL_TRUST_PROXY_HOPS=1 trust exactly this one hop);
+#   - forwarded headers are trusted only from the pod network (ServiceLB hop).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        redirections:
+          entryPoint:
+            to: websecure
+            scheme: https
+            permanent: true
+      websecure:
+        forwardedHeaders:
+          trustedIPs: ["10.42.0.0/16"]
+    service:
+      spec:
+        externalTrafficPolicy: Local
+    providers:
+      kubernetesCRD:
+        allowCrossNamespace: false
+    logs:
+      access:
+        enabled: true

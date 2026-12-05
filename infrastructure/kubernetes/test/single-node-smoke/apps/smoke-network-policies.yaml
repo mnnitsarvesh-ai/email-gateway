@@ -1,0 +1,56 @@
+# TEST-ONLY: admit the smoke's MinIO (S3 stand-in) and mail sink (tenant destination).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke-allow-minio
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: minio }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - { port: 9000, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke-allow-mail-sink
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: mail-sink }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: postfix-outbound }
+      ports:
+        - { port: 25, protocol: TCP }
+---
+# Workloads with base egress policies (AWS subnets) reach the in-cluster MinIO.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke-allow-egress-minio
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          [
+            email-worker-bec,
+            email-worker-dlp,
+            email-worker-sandbox,
+            archive-worker,
+            archive-jobs,
+            mailbox-worker,
+            api-assistant,
+          ]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minio } }
+      ports:
+        - { port: 9000, protocol: TCP }

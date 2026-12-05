@@ -1,0 +1,246 @@
+# Mail edge (step K3S-1 D3; amends ADR-0006 for the single-node target, see ADR-0121): the inbound
+# Postfix and postfix-outbound as StatefulSets with a local spool PVC. hostPort through the k3s
+# portmap CNI keeps the client source address (postscreen, rate limits, the policy service).
+# TLS: the `mx` certificate (cert-manager or BYO Secret mx-tls) mounted at /etc/ssl/eg-mx (outside
+# /etc/postfix, whose symlinks `postfix check` refuses) and named by the POSTFIX_*TLS_* paths; a
+# renewed Secret is picked up by new smtpd processes (runbook smtp-tls-cert-rotation.md, k3s).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postfix
+  labels: { app.kubernetes.io/name: postfix, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: postfix }
+  ports:
+    - { name: smtp, port: 25, targetPort: smtp }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postfix
+  labels:
+    {
+      app.kubernetes.io/name: postfix,
+      app.kubernetes.io/component: mta-inbound,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  serviceName: postfix
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: postfix }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: postfix,
+          app.kubernetes.io/component: mta-inbound,
+          app.kubernetes.io/part-of: email-gateway,
+        }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # `postfix check` (the entrypoint refuses to start on a warning) wants the spool root
+        # owned by root and not group/other-writable; a fresh local-path volume is 0777.
+        - name: spool-permissions
+          image: email-gateway/postfix:latest
+          command: [sh, '-c', 'chown root:root /var/spool/postfix && chmod 0755 /var/spool/postfix']
+          volumeMounts:
+            - { name: spool, mountPath: /var/spool/postfix }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      containers:
+        - name: postfix
+          image: email-gateway/postfix:latest
+          ports:
+            - { name: smtp, containerPort: 25, hostPort: 25, protocol: TCP }
+          env:
+            - { name: SMTP_ADAPTER_HOST, value: smtp-adapter }
+            - { name: POSTFIX_MESSAGE_SIZE_LIMIT, value: '52428800' }
+            - { name: POSTFIX_CLIENT_CONNECTION_COUNT_LIMIT, value: '50' }
+            - { name: POSTFIX_CLIENT_CONNECTION_RATE_LIMIT, value: '300' }
+            - { name: POSTFIX_CLIENT_MESSAGE_RATE_LIMIT, value: '2000' }
+            - { name: POSTFIX_CLIENT_RECIPIENT_RATE_LIMIT, value: '5000' }
+            - { name: POSTFIX_CLIENT_TLS_SESSION_RATE_LIMIT, value: '300' }
+            - { name: POSTFIX_SMTPD_PROCESS_LIMIT, value: '100' }
+            - { name: POSTFIX_MINIMAL_BACKOFF_TIME, value: 300s }
+            - { name: POSTFIX_MAXIMAL_BACKOFF_TIME, value: 4000s }
+            - { name: POSTFIX_QUEUE_RUN_DELAY, value: 300s }
+            - { name: POSTFIX_MAXIMAL_QUEUE_LIFETIME, value: 5d }
+            - { name: POSTFIX_TLS_CERT_PATH, value: /etc/ssl/eg-mx/tls.crt }
+            - { name: POSTFIX_TLS_KEY_PATH, value: /etc/ssl/eg-mx/tls.key }
+            - name: POSTFIX_MYHOSTNAME
+              valueFrom: { configMapKeyRef: { name: email-gateway-site, key: POSTFIX_MYHOSTNAME } }
+            - name: RSPAMD_AUTHSERV_ID
+              valueFrom: { configMapKeyRef: { name: email-gateway-site, key: RSPAMD_AUTHSERV_ID } }
+            - name: POSTFIX_POSTSCREEN_GREET_ACTION
+              valueFrom:
+                configMapKeyRef: { name: email-gateway-site, key: POSTFIX_POSTSCREEN_GREET_ACTION }
+            - name: POSTFIX_POSTSCREEN_DNSBL_SITES
+              valueFrom:
+                configMapKeyRef: { name: email-gateway-site, key: POSTFIX_POSTSCREEN_DNSBL_SITES }
+            - name: POSTFIX_JOURNAL_INTAKE_DOMAIN
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: JOURNAL_INTAKE_DOMAIN } }
+          # exec, not a TCP probe: a probe connection is a postscreen HANGUP log line every 10 s.
+          readinessProbe:
+            exec: { command: [postfix, status] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: [postfix, status] }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - { name: spool, mountPath: /var/spool/postfix }
+            - { name: tls, mountPath: /etc/ssl/eg-mx, readOnly: true }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: tls
+          secret: { secretName: mx-tls, defaultMode: 0400 }
+  volumeClaimTemplates:
+    - metadata:
+        name: spool
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: { storage: 10Gi }
+---
+# postfix-outbound: submission 587 (hostPort 587), connector relay on container port 25 published
+# as hostPort 2525 (the inbound Postfix owns the host's port 25; a second public IP is the
+# documented alternative), reinjection 10026/10027 (ClusterIP only; NetworkPolicy: delivery-worker
+# pods only, DEP-02). Writes the delivery log the delivery-worker tails (PVC postfix-outbound-log,
+# mounted read-only there; both pods run on the one node, so ReadWriteOnce allows it).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postfix-outbound
+  labels: { app.kubernetes.io/name: postfix-outbound, app.kubernetes.io/part-of: email-gateway }
+spec:
+  selector: { app.kubernetes.io/name: postfix-outbound }
+  ports:
+    - { name: relay, port: 25, targetPort: relay }
+    - { name: submission, port: 587, targetPort: submission }
+    - { name: reinject-in, port: 10026, targetPort: reinject-in }
+    - { name: reinject-out, port: 10027, targetPort: reinject-out }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postfix-outbound-log
+  labels: { app.kubernetes.io/name: postfix-outbound, app.kubernetes.io/part-of: email-gateway }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: { storage: 5Gi }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postfix-outbound
+  labels:
+    {
+      app.kubernetes.io/name: postfix-outbound,
+      app.kubernetes.io/component: mta-outbound,
+      app.kubernetes.io/part-of: email-gateway,
+    }
+spec:
+  serviceName: postfix-outbound
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: postfix-outbound }
+  template:
+    metadata:
+      labels:
+        {
+          app.kubernetes.io/name: postfix-outbound,
+          app.kubernetes.io/component: mta-outbound,
+          app.kubernetes.io/part-of: email-gateway,
+        }
+    spec:
+      automountServiceAccountToken: false
+      # No Docker-link env (a Service `redis` would inject REDIS_PORT=tcp://..., etc.).
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # `postfix check` (the entrypoint refuses to start on a warning) wants the spool root
+        # owned by root and not group/other-writable; a fresh local-path volume is 0777.
+        - name: spool-permissions
+          image: email-gateway/postfix-outbound:latest
+          command: [sh, '-c', 'chown root:root /var/spool/postfix && chmod 0755 /var/spool/postfix']
+          volumeMounts:
+            - { name: spool, mountPath: /var/spool/postfix }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      containers:
+        - name: postfix-outbound
+          image: email-gateway/postfix-outbound:latest
+          ports:
+            - { name: relay, containerPort: 25, hostPort: 2525, protocol: TCP }
+            - { name: submission, containerPort: 587, hostPort: 587, protocol: TCP }
+            - { name: reinject-in, containerPort: 10026, protocol: TCP }
+            - { name: reinject-out, containerPort: 10027, protocol: TCP }
+          env:
+            - { name: SMTP_ADAPTER_HOST, value: smtp-adapter }
+            - { name: POSTFIX_MESSAGE_SIZE_LIMIT, value: '52428800' }
+            - { name: POSTFIX_CLIENT_CONNECTION_COUNT_LIMIT, value: '50' }
+            - { name: POSTFIX_CLIENT_CONNECTION_RATE_LIMIT, value: '300' }
+            - { name: POSTFIX_CLIENT_MESSAGE_RATE_LIMIT, value: '2000' }
+            - { name: POSTFIX_CLIENT_RECIPIENT_RATE_LIMIT, value: '5000' }
+            - { name: POSTFIX_CLIENT_TLS_SESSION_RATE_LIMIT, value: '300' }
+            - { name: POSTFIX_SMTPD_PROCESS_LIMIT, value: '100' }
+            - { name: POSTFIX_MINIMAL_BACKOFF_TIME, value: 300s }
+            - { name: POSTFIX_MAXIMAL_BACKOFF_TIME, value: 4000s }
+            - { name: POSTFIX_QUEUE_RUN_DELAY, value: 300s }
+            - { name: POSTFIX_MAXIMAL_QUEUE_LIFETIME, value: 5d }
+            - { name: POSTFIX_CLIENT_AUTH_RATE_LIMIT, value: '30' }
+            - { name: POSTFIX_DELAY_WARNING_TIME, value: 4h }
+            # The pod network; the NetworkPolicy (delivery-worker only) is the real enforcement.
+            - { name: POSTFIX_REINJECT_NETWORKS, value: 10.42.0.0/16 }
+            - { name: POSTFIX_OUTBOUND_TLS_CERT_PATH, value: /etc/ssl/eg-mx/tls.crt }
+            - { name: POSTFIX_OUTBOUND_TLS_KEY_PATH, value: /etc/ssl/eg-mx/tls.key }
+            - { name: POSTFIX_OUTBOUND_SMTP_CONNECT_TIMEOUT, value: 30s }
+            - name: POSTFIX_OUTBOUND_MYHOSTNAME
+              valueFrom:
+                configMapKeyRef: { name: email-gateway-site, key: POSTFIX_OUTBOUND_MYHOSTNAME }
+            - name: POSTFIX_BOUNCE_DOMAIN
+              valueFrom:
+                { configMapKeyRef: { name: email-gateway-site, key: POSTFIX_BOUNCE_DOMAIN } }
+          # exec, not a TCP probe: a probe connection is a postscreen HANGUP log line every 10 s.
+          readinessProbe:
+            exec: { command: [postfix, status] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: [postfix, status] }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - { name: spool, mountPath: /var/spool/postfix }
+            - { name: maillog, mountPath: /var/log/postfix-outbound }
+            - { name: tls, mountPath: /etc/ssl/eg-mx, readOnly: true }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: maillog
+          persistentVolumeClaim: { claimName: postfix-outbound-log }
+        - name: tls
+          secret: { secretName: mx-tls, defaultMode: 0400 }
+  volumeClaimTemplates:
+    - metadata:
+        name: spool
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: { storage: 10Gi }

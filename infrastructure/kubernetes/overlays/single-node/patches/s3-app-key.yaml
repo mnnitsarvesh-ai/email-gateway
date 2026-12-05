@@ -1,0 +1,20 @@
+# S3 static key of the app (step K3S-1 D6): Secret email-gateway-s3-app as files; the services'
+# <KEY>_FILE convention (packages/config load-config.ts) reads them.
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: s3-app
+    secret:
+      secretName: email-gateway-s3-app
+      items:
+        - { key: access-key-id, path: access-key-id }
+        - { key: secret-access-key, path: secret-access-key }
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value: { name: s3-app, mountPath: /var/run/secrets/s3, readOnly: true }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: S3_ACCESS_KEY_ID_FILE, value: /var/run/secrets/s3/access-key-id }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: S3_SECRET_ACCESS_KEY_FILE, value: /var/run/secrets/s3/secret-access-key }

@@ -1,0 +1,264 @@
+# Phase `apps` of the single-node k3s target (step K3S-1; docs/deployment/single-node-k3s.md,
+# ADR-0121). The unchanged base (patches only, no forked manifests) plus:
+#   - site.env merged into email-gateway-config, and the hosts copied into Ingress/TLS/env;
+#   - Traefik instead of ingress-nginx (ingressClassName, annotations, Middlewares);
+#   - the namespace ingress default-deny and per-destination allows (network-policies.yaml);
+#   - replicas 1, no HPAs, PDBs that allow drains, lowered CPU requests (D7, K8S-01);
+#   - S3 static keys as secret files in the S3-using Deployments (D6);
+#   - the in-cluster data tier and mail edge endpoints;
+#   - image pins (components/images) and the TLS component (Let's Encrypt by default).
+# Render: scripts/render.sh apps. Apply only through scripts/deploy.sh (migrations first).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: email-gateway
+resources:
+  - ../../base
+  - network-policies.yaml
+  - traefik-middlewares.yaml
+components:
+  - components/images
+  # TLS: Let's Encrypt (default). For operator-supplied certificates replace with
+  # components/tls-byo and create the four kubernetes.io/tls Secrets it documents.
+  - components/tls-letsencrypt
+  # AI assistant HTTPS egress, as in the other overlays: api-assistant reaches the LLM providers
+  # (and S3) only through this component's ipBlocks; its placeholder fails closed until patched.
+  - ../../components/assistant-llm-egress
+
+configMapGenerator:
+  - name: email-gateway-config
+    behavior: merge
+    envs: [site.env]
+    literals:
+      # In-cluster endpoints (data tier and mail edge of the data phase).
+      - SCAN_RSPAMD_URL=http://rspamd:11333
+      - RSPAMD_CONTROLLER_URL=http://rspamd:11334
+      - ARCHIVE_SEARCH_URL=http://opensearch:9200
+      - REPORT_RENDER_URL=http://report-renderer:3095
+      # Tracing belongs to step 10.3: no collector is deployed.
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+      # One Traefik hop; client addresses kept by externalTrafficPolicy Local.
+      - HTTP_TRUST_PROXY=1
+      - CLICK_TRUST_PROXY=1
+
+replacements:
+  # Ingress hosts and TLS hosts from site.env (via the merged ConfigMap).
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.PORTAL_HOST }
+    targets:
+      - select: { kind: Ingress, name: admin-portal }
+        fieldPaths: [spec.rules.0.host, spec.tls.0.hosts.0]
+      - select: { kind: Ingress, name: admin-portal-assistant }
+        fieldPaths: [spec.rules.0.host, spec.tls.0.hosts.0]
+      - select: { kind: Certificate, name: admin-portal-tls }
+        fieldPaths: [spec.dnsNames.0]
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.API_HOST }
+    targets:
+      - select: { kind: Ingress, name: api }
+        fieldPaths: [spec.rules.0.host, spec.tls.0.hosts.0]
+      - select: { kind: Ingress, name: api-assistant }
+        fieldPaths: [spec.rules.0.host, spec.tls.0.hosts.0]
+      - select: { kind: Certificate, name: api-tls }
+        fieldPaths: [spec.dnsNames.0]
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.CLICK_HOST }
+    targets:
+      - select: { kind: Ingress, name: click-service }
+        fieldPaths: [spec.rules.0.host, spec.tls.0.hosts.0]
+      - select: { kind: Certificate, name: click-service-tls }
+        fieldPaths: [spec.dnsNames.0]
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.MX_HOST }
+    targets:
+      - select: { kind: Certificate, name: mx-tls }
+        fieldPaths: [spec.dnsNames.0]
+  # Explicit container env of the base that would shadow the ConfigMap value.
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.POSTFIX_MYHOSTNAME }
+    targets:
+      - select: { kind: Deployment, name: integration-worker }
+        fieldPaths:
+          - spec.template.spec.containers.[name=integration-worker].env.[name=POSTFIX_MYHOSTNAME].value
+  - source:
+      kind: ConfigMap
+      name: email-gateway-config
+      fieldPath: data.POSTFIX_OUTBOUND_MYHOSTNAME
+    targets:
+      - select: { kind: Deployment, name: integration-worker }
+        fieldPaths:
+          - spec.template.spec.containers.[name=integration-worker].env.[name=POSTFIX_OUTBOUND_MYHOSTNAME].value
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.URL_CLICK_BASE_URL }
+    targets:
+      - select: { kind: Deployment, name: url-egress-proxy }
+        fieldPaths:
+          - spec.template.spec.containers.[name=url-egress-proxy].env.[name=URL_CLICK_BASE_URL].value
+  - source: { kind: ConfigMap, name: email-gateway-config, fieldPath: data.URL_FETCH_DENY_CIDRS }
+    targets:
+      - select: { kind: Deployment, name: url-egress-proxy }
+        fieldPaths:
+          - spec.template.spec.containers.[name=url-egress-proxy].env.[name=URL_FETCH_DENY_CIDRS].value
+        options: { create: true }
+
+patches:
+  # Pod Security: keep the cluster phase's levels when the base Namespace is re-applied.
+  - target: { kind: Namespace, name: email-gateway }
+    patch: |-
+      - op: replace
+        path: /metadata/labels
+        value:
+          pod-security.kubernetes.io/enforce: privileged
+          pod-security.kubernetes.io/warn: restricted
+          pod-security.kubernetes.io/audit: restricted
+
+  # ---------------------------------------------------------------- sizing (D7, K8S-01)
+  - target: { kind: Deployment }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  # No Docker-link env vars: the data-tier Services (clamav, redis, mysql, rabbitmq, postfix...)
+  # would inject CLAMAV_PORT=tcp://..., REDIS_PORT=... into every pod and break config parsing.
+  - target: { kind: Deployment }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+  - target: { kind: CronJob }
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/enableServiceLinks
+        value: false
+  # URL_FETCH_EGRESS_PROXY_URL is in the shared ConfigMap, but only the url engine and the
+  # click-service hold the proxy token; the other email-worker roles refuse a proxy URL without a
+  # token at start (smoke finding), so it is blanked (= unset) for them.
+  - target:
+      kind: Deployment
+      name: ^(email-worker|email-worker-scan|email-worker-attachment|email-worker-bec|email-worker-dlp|email-worker-sandbox)$
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: URL_FETCH_EGRESS_PROXY_URL, value: '' }
+  # The bec (and sandbox) engines evaluate threat intelligence with TI_CACHE_ENABLED=true (shared
+  # ConfigMap) but the base gives them no TI_CACHE_HMAC_KEY; they refuse to start (smoke finding).
+  - target: { kind: Deployment, name: ^(email-worker-bec|email-worker-sandbox)$ }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: TI_CACHE_HMAC_KEY
+          valueFrom: { secretKeyRef: { name: email-gateway-ti-cache-key, key: hmac-key } }
+  # clamav image's init links /var/lock -> /run/lock; /run is read-only in the base pod.
+  - target: { kind: Deployment, name: clamav }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value: { name: run-lock, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: { name: run-lock, mountPath: /run/lock }
+  - target: { kind: HorizontalPodAutoscaler }
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: any
+  - target: { kind: PodDisruptionBudget }
+    patch: |-
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: any
+      spec:
+        minAvailable: null
+        maxUnavailable: 1
+  - target: { kind: Deployment, name: click-service }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/topologySpreadConstraints/0/whenUnsatisfiable
+        value: ScheduleAnyway
+  # Idle-heavy workers: 100m CPU requests (no CPU limits by base convention, so they can burst).
+  - target:
+      kind: Deployment
+      name: ^(admin-portal|api-assistant|archive-jobs|archive-worker|ato-detect|ato-respond|campaign-correlator|email-worker-sandbox|event-relay|integration-worker|intel-worker|mailbox-worker|notification-worker|quarantine-worker|report-renderer|sandbox-controller|url-browser-worker|url-egress-proxy|webhook-delivery|webhook-fanout|click-service)$
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 100m
+  # Mail path and scan engines: 250m.
+  - target:
+      kind: Deployment
+      name: ^(api|email-worker|email-worker-scan|email-worker-url|email-worker-bec|email-worker-dlp|email-worker-attachment|policy-engine|delivery-worker|smtp-adapter)$
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 250m
+  - target: { kind: Deployment, name: clamav }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 500m
+  # Memory: the 2-replica scan engines' per-pod requests stay; the attachment/dlp limits drop to
+  # 1.5 GiB at one replica each (single-node budget, D7).
+  - target: { kind: Deployment, name: ^(email-worker-attachment|email-worker-dlp)$ }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 1536Mi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: 1Gi
+
+  # ---------------------------------------------------------------- Traefik ingress (D4)
+  - target: { kind: Ingress, name: ^(admin-portal|api)$ }
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: traefik
+      - op: replace
+        path: /metadata/annotations
+        value:
+          traefik.ingress.kubernetes.io/router.entrypoints: websecure
+          traefik.ingress.kubernetes.io/router.tls: 'true'
+          traefik.ingress.kubernetes.io/router.middlewares: email-gateway-security-headers@kubernetescrd,email-gateway-body-limit@kubernetescrd
+  - target: { kind: Ingress, name: ^(admin-portal-assistant|api-assistant)$ }
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: traefik
+      - op: replace
+        path: /metadata/annotations
+        value:
+          traefik.ingress.kubernetes.io/router.entrypoints: websecure
+          traefik.ingress.kubernetes.io/router.tls: 'true'
+          traefik.ingress.kubernetes.io/router.middlewares: email-gateway-security-headers@kubernetescrd
+  - target: { kind: Ingress, name: click-service }
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: traefik
+      - op: replace
+        path: /metadata/annotations
+        value:
+          traefik.ingress.kubernetes.io/router.entrypoints: websecure
+          traefik.ingress.kubernetes.io/router.tls: 'true'
+          traefik.ingress.kubernetes.io/router.middlewares: email-gateway-security-headers@kubernetescrd,email-gateway-click-rate-limit@kubernetescrd,email-gateway-body-limit@kubernetescrd
+  # Base policies admitting the ingress-nginx namespace: admit the bundled Traefik instead.
+  - target: { kind: NetworkPolicy, name: ^(api-assistant|click-service)$ }
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from/0
+        value:
+          namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: traefik }
+
+  # ---------------------------------------------------------------- endpoints and keys
+  - path: patches/api.yaml
+  - path: patches/clamav-config.yaml
+  - path: patches/mail-path.yaml
+  - path: patches/connection-limits.yaml
+  # S3 static keys (D6): the S3-using Deployments read the app key as secret files.
+  - target:
+      kind: Deployment
+      name: ^(api|api-assistant|notification-worker|smtp-adapter|delivery-worker|policy-engine|quarantine-worker|campaign-correlator|mailbox-worker|archive-worker|email-worker|email-worker-scan|email-worker-attachment|email-worker-url|email-worker-bec|email-worker-dlp|email-worker-sandbox)$
+    path: patches/s3-app-key.yaml
+  # archive-jobs: its own key (adds s3:DeleteObjectVersion for disposal).
+  - target: { kind: Deployment, name: archive-jobs }
+    path: patches/s3-archive-jobs-key.yaml

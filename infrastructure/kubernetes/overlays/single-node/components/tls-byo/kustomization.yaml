@@ -1,0 +1,21 @@
+# Operator-supplied certificates (step K3S-1 D4): no cert-manager Certificates. Before the data
+# phase, create these four kubernetes.io/tls Secrets in the namespace email-gateway (full chain in
+# tls.crt, key in tls.key), one per host of site.env:
+#   admin-portal-tls   PORTAL_HOST   (admin-portal, admin-portal-assistant Ingresses)
+#   api-tls            API_HOST      (api, api-assistant Ingresses)
+#   click-service-tls  CLICK_HOST    (click-service Ingress)
+#   mx-tls             MX_HOST       (postfix, postfix-outbound: STARTTLS on 25/587/2525)
+# e.g. kubectl --kubeconfig <file> -n email-gateway create secret tls mx-tls \
+#        --cert=fullchain.pem --key=privkey.pem
+# Renewal: replace the Secret, then `postfix reload` in both Postfix pods
+# (docs/runbooks/smtp-tls-cert-rotation.md, k3s section). The blackbox probe of WP2 alerts on
+# expiry for both components. Use it in the root kustomization in place of tls-letsencrypt.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Marks the Ingresses so an operator (and check-overlay.mjs) can tell which TLS source is in use.
+patches:
+  - target: { kind: Ingress }
+    patch: |-
+      - op: add
+        path: /metadata/annotations/email-gateway.io~1tls-source
+        value: byo
